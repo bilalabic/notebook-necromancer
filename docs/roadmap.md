@@ -250,15 +250,15 @@ Credit multipliers are from Kiro's current models page. The whole team runs on C
 | `necro-architect` | Writing specs, design review, hard bugs | Claude Opus 5.5 | 2.0x | Read, write (only `.kiro/` and `docs/`) |
 | `necro-builder` | Implements Task Runner steps | Claude Sonnet 5.5 | 1.3x | Read, write, shell (inside the sandbox) |
 | `necro-reviewer` | Diff review, rule-violation hunter | Claude Opus 5.5 | 2.0x | Read and git only |
-| `necro-tester` | Writing tests and property-based tests, running tests | Claude Haiku 5.5 | 0.06x | Read, write (only `tests/`), shell |
+| `necro-tester` | Writing tests and property-based tests, running tests | Claude Sonnet 5.5 | 1.3x | Read, write (only `tests/`), shell |
 | `necro-scout` | Demo paper scouting, link and repo checks | Claude Haiku 5.5 | 0.06x | Web, necromancer-mcp, GitHub MCP |
 | `necro-designer` | Builds panel screens according to `DESIGN.md` | Claude Sonnet 5.5 | 1.3x | Read, write (only `apps/web/`), Stitch MCP, Playwright |
 
 **Reasoning effort:** Kiro's levels are `low`, `medium`, `high`, `xhigh` and `max`. Effort is set per model, not per agent, so it is written workspace-wide via `chat.modelDefaults` in `.kiro/settings/cli.json`:
 
 - **Opus 5.5 → `xhigh`:** architect and reviewer. Spec quality and catching rule violations decide everything.
-- **Sonnet 5.5 → `medium`:** builder, designer, necro-pm. Balance of speed and credits for single-task work.
-- **Haiku 5.5 → `low`:** tester and scout. High volume, low cost.
+- **Sonnet 5.5 → `high`:** builder, tester, designer, necro-pm. Tests are the safety net, so the tester runs on Sonnet too.
+- **Haiku 5.5 → `low`:** scout. High volume, low cost.
 
 For a hard bug, use `/effort max` within the session and return to the default afterwards.
 

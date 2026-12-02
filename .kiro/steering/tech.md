@@ -29,6 +29,16 @@ Exact versions are pinned in lock files (`uv.lock`, `apps/web/package-lock.json`
 - The LLM is called only for repair suggestions and claim extraction (plus the small-model text tasks above). Decisions, comparisons and the link pulse are deterministic code.
 - Key selection: see `necro-rules.md`. A daily token counter queues new repairs for the next day at 90% of the quota.
 
+## Development models (Kiro)
+
+Kiro and Kiro Crew run on Claude models only; these spend Kiro credits, not the OpenAI quota. Reasoning effort is set per model in `.kiro/settings/cli.json` (`chat.modelDefaults`):
+
+| Model | Effort | Agents |
+| --- | --- | --- |
+| Claude Opus 5.5 | `xhigh` | necro-architect, necro-reviewer |
+| Claude Sonnet 5.5 | `high` | necro-pm, necro-builder, necro-tester, necro-designer |
+| Claude Haiku 5.5 | `low` | necro-scout |
+
 ## Commands
 
 Run from the repo root in PowerShell.
