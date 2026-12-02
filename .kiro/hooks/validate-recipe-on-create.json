@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Recipe schema validator",
+      "trigger": "PostFileCreate",
+      "description": "Validates a new recipe YAML under recipes/ against recipes/recipe.schema.json.",
+      "matcher": "recipes[\\\\/].*\\.ya?ml$",
+      "action": {
+        "type": "command",
+        "command": "python scripts/validate_recipe.py",
+        "timeout": 180
+      }
+    }
+  ]
+}

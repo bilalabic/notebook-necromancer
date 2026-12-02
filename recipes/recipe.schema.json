@@ -1,0 +1,60 @@
+{
+  "title": "Necromancer repair recipe",
+  "description": "JSON Schema (draft 2020-12, pinned in scripts/validate_recipe.py). Draft from docs/product.md (repair loop, repair memory); the repair-loop spec's design.md owns this schema and may change it. Recipes fix plumbing only and never contain a paper's target numbers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "signature", "fix", "verified_count", "status"],
+  "properties": {
+    "id": {
+      "description": "Unique slug, e.g. pandas-2-dataframe-append.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "signature": {
+      "description": "Error signature: exception type + normalized error message + related package.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exception", "message", "package"],
+      "properties": {
+        "exception": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "package": { "type": "string", "minLength": 1 },
+        "versions": {
+          "description": "Version range of the package where the error appears, e.g. '>=2.0'.",
+          "type": "string"
+        }
+      }
+    },
+    "fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "description"],
+      "properties": {
+        "kind": {
+          "description": "Plumbing breakage type from docs/product.md.",
+          "enum": [
+            "package-version",
+            "missing-dependency",
+            "dead-data-link",
+            "author-path",
+            "platform-lock-in",
+            "cell-order",
+            "hardware-fallback"
+          ]
+        },
+        "description": { "type": "string", "minLength": 1 },
+        "before": { "description": "Code pattern that breaks.", "type": "string" },
+        "after": { "description": "Replacement that was verified in the sandbox.", "type": "string" }
+      }
+    },
+    "verified_count": {
+      "description": "How many times the fix worked in the sandbox.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "status": {
+      "description": "candidate: verified at least once; library: worked on several papers.",
+      "enum": ["candidate", "library"]
+    }
+  }
+}
