@@ -1,0 +1,84 @@
+{
+  "name": "necro-builder",
+  "description": "Implements one Task Runner step at a time from a spec's tasks.md with the smallest diff that passes the tests.",
+  "model": "claude-sonnet-5.5",
+  "prompt": "file://./prompts/necro-builder.md",
+  "tools": ["read", "write", "shell"],
+  "includeMcpJson": false,
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_write",
+        "match": [
+          "apps/**",
+          "services/**",
+          "packages/**",
+          "recipes/**",
+          "supabase/**",
+          "scripts/**",
+          "demo/**"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          ".kiro/steering/**",
+          ".kiro/agents/**",
+          ".kiro/hooks/**",
+          "**/.env",
+          "**/.env.*"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_read",
+        "match": ["**/.env", "**/.env.*"],
+        "exclude": ["**/.env.example"],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "uv *",
+          "python *",
+          "ruff *",
+          "mypy *",
+          "pytest*",
+          "npm *",
+          "npx *",
+          "node *",
+          "docker compose *",
+          "docker build *",
+          "git status*",
+          "git diff*",
+          "git log*",
+          "git add *",
+          "git commit *"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "git push*",
+          "git reset --hard*",
+          "git clean*",
+          "rm -rf *",
+          "sudo *",
+          "npm publish*",
+          "uv publish*",
+          "docker system prune*"
+        ],
+        "effect": "deny"
+      }
+    ]
+  },
+  "resources": [
+    "file://.kiro/steering/product.md",
+    "file://.kiro/steering/tech.md",
+    "file://.kiro/steering/structure.md",
+    "file://.kiro/steering/necro-rules.md",
+    "file://.kiro/steering/kiroween.md"
+  ]
+}
