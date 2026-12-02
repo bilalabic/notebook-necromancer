@@ -1,0 +1,32 @@
+# Repo-level dev tooling: lint, type check and test tools for the helper scripts under scripts/
+# and shared ruff/mypy settings. Services and packages get their own pyproject.toml.
+[project]
+name = "notebook-necromancer"
+version = "0.1.0"
+description = "Repo-level dev tooling for Notebook Necromancer."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.170.27",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
