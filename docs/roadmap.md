@@ -248,7 +248,7 @@ Credit multipliers are from Kiro's current models page. The whole team runs on C
 | --- | --- | --- | --- | --- |
 | `necro-pm` (bot) | Planning, assignment, reporting | Claude Sonnet 5.5 | 1.3x | GitHub MCP, Telegram, scheduler |
 | `necro-architect` | Writing specs, design review, hard bugs | Claude Opus 5.5 | 2.0x | Read, write (only `.kiro/` and `docs/`) |
-| `necro-builder` | Implements Task Runner steps | Claude Sonnet 5.5 | 1.3x | Read, write, shell (inside the sandbox) |
+| `necro-builder` | Implements Task Runner steps | Claude Sonnet 5.5 | 1.3x | Read, write, shell (limited by its permission rules) |
 | `necro-reviewer` | Diff review, rule-violation hunter | Claude Opus 5.5 | 2.0x | Read and git only |
 | `necro-tester` | Writing tests and property-based tests, running tests | Claude Sonnet 5.5 | 1.3x | Read, write (only `tests/`), shell |
 | `necro-scout` | Demo paper scouting, link and repo checks | Claude Haiku 5.5 | 0.06x | Web, necromancer-mcp, GitHub MCP |
@@ -549,3 +549,10 @@ Fallback plans never shrink the scope; they reach the same feature by another ro
 5. **License:** Apache-2.0.
 6. **Domain:** A subdomain under ilyntlabs.com (for example `necromancer.ilyntlabs.com`) strengthens the Best Startup link.
 7. **Product models:** OpenAI's free daily quota tied to data sharing (250K tokens/day on large models, 2.5M on small ones); two API keys separate public and confidential work. Amazon Bedrock is not used.
+
+## Pending
+
+Open setup items that must not get lost. Remove an item when it is done.
+
+1. **necromancer-mcp in `mcp.json`:** Once `packages/necromancer-mcp` runs, add its server entry to `.kiro/settings/mcp.json`. `necro-scout` already selects `@necromancer-mcp`, which loads nothing until then. Agents cannot write `.kiro/settings/`, so the human adds the entry.
+2. **Crew wiring for necro-pm (in `necromancer-crew`):** necro-pm's Telegram and scheduler tools, and the Crew MCP servers that provide them, are configured in the `necromancer-crew` repo, not here. The workspace profile `.kiro/agents/necro-pm.json` only carries GitHub, read and sub-agent tools.
