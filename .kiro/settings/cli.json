@@ -1,5 +1,4 @@
 {
-  "chat.disableInheritingDefaultResources": true,
   "chat.modelDefaults": {
     "claude-opus-5.5": {
       "output_config": {
