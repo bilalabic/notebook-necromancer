@@ -1,0 +1,31 @@
+# Kiroween rule: the /.kiro folder and its subfolders are always committed.
+# Never add a pattern here that matches it; CI enforces this (scripts/check_kiro_dir.py).
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+dist/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+npm-debug.log*
+.vercel/
+
+# Environment files: only .env.example is committed
+.env*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
