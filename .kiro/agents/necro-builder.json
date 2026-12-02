@@ -3,7 +3,11 @@
   "description": "Implements one Task Runner step at a time from a spec's tasks.md with the smallest diff that passes the tests.",
   "model": "claude-sonnet-5.5",
   "prompt": "file://./prompts/necro-builder.md",
-  "tools": ["read", "write", "shell"],
+  "tools": [
+    "read",
+    "write",
+    "shell"
+  ],
   "includeMcpJson": false,
   "permissions": {
     "rules": [
@@ -33,8 +37,13 @@
       },
       {
         "capability": "fs_read",
-        "match": ["**/.env", "**/.env.*"],
-        "exclude": ["**/.env.example"],
+        "match": [
+          "**/.env",
+          "**/.env.*"
+        ],
+        "exclude": [
+          "**/.env.example"
+        ],
         "effect": "deny"
       },
       {
@@ -73,12 +82,5 @@
         "effect": "deny"
       }
     ]
-  },
-  "resources": [
-    "file://.kiro/steering/product.md",
-    "file://.kiro/steering/tech.md",
-    "file://.kiro/steering/structure.md",
-    "file://.kiro/steering/necro-rules.md",
-    "file://.kiro/steering/kiroween.md"
-  ]
+  }
 }

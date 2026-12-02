@@ -18,17 +18,15 @@
     "rules": [
       {
         "capability": "fs_read",
-        "match": ["**/.env", "**/.env.*"],
-        "exclude": ["**/.env.example"],
+        "match": [
+          "**/.env",
+          "**/.env.*"
+        ],
+        "exclude": [
+          "**/.env.example"
+        ],
         "effect": "deny"
       }
     ]
-  },
-  "resources": [
-    "file://.kiro/steering/product.md",
-    "file://.kiro/steering/tech.md",
-    "file://.kiro/steering/structure.md",
-    "file://.kiro/steering/necro-rules.md",
-    "file://.kiro/steering/kiroween.md"
-  ]
+  }
 }

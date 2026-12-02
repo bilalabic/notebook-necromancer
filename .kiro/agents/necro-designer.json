@@ -3,40 +3,54 @@
   "description": "Builds the web panel screens from the Stitch designs and design.md with shadcn/ui and Tailwind, and checks each screen with Playwright. Writes only under apps/web/.",
   "model": "claude-sonnet-5.5",
   "prompt": "file://./prompts/necro-designer.md",
-  "tools": ["read", "write", "@stitch", "@playwright"],
+  "tools": [
+    "read",
+    "write",
+    "@stitch",
+    "@playwright"
+  ],
   "includeMcpJson": true,
   "permissions": {
     "rules": [
       {
         "capability": "fs_write",
-        "match": ["apps/web/**"],
+        "match": [
+          "apps/web/**"
+        ],
         "effect": "allow"
       },
       {
         "capability": "fs_write",
-        "match": ["**"],
-        "exclude": ["apps/web/**"],
+        "match": [
+          "**"
+        ],
+        "exclude": [
+          "apps/web/**"
+        ],
         "effect": "deny"
       },
       {
         "capability": "fs_write",
-        "match": ["**/.env", "**/.env.*"],
+        "match": [
+          "**/.env",
+          "**/.env.*"
+        ],
         "effect": "deny"
       },
       {
         "capability": "fs_read",
-        "match": ["**/.env", "**/.env.*"],
-        "exclude": ["**/.env.example"],
+        "match": [
+          "**/.env",
+          "**/.env.*"
+        ],
+        "exclude": [
+          "**/.env.example"
+        ],
         "effect": "deny"
       }
     ]
   },
   "resources": [
-    "file://.kiro/steering/product.md",
-    "file://.kiro/steering/tech.md",
-    "file://.kiro/steering/structure.md",
-    "file://.kiro/steering/necro-rules.md",
-    "file://.kiro/steering/kiroween.md",
     "file://.kiro/steering/design.md"
   ]
 }
