@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Static check on Python save",
+      "trigger": "PostFileSave",
+      "description": "Level 0 static check: ruff (lint and format check) and mypy on the saved Python file, in the nearest uv project.",
+      "matcher": "\\.py$",
+      "action": {
+        "type": "command",
+        "command": "python scripts/lint_python.py",
+        "timeout": 180
+      }
+    }
+  ]
+}
