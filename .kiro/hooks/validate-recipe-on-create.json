@@ -10,7 +10,9 @@
         "type": "command",
         "command": "python scripts/validate_recipe.py",
         "timeout": 180
-      }
+      },
+      "timeout": 180,
+      "enabled": true
     }
   ]
 }
