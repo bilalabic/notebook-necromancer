@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-rules:
+    name: Repo rules (.kiro, line endings)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - name: .kiro exists and is not gitignored
+        run: python scripts/check_kiro_dir.py
+      - name: Tracked text files use LF
+        run: python scripts/check_line_endings.py
+
+  detect:
+    name: Detect non-empty projects
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      web: ${{ steps.detect.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - id: detect
+        run: python scripts/ci_detect.py
+
+  python:
+    name: Python (${{ matrix.project }})
+    needs: detect
+    if: needs.detect.outputs.python != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.python) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          activate-environment: true
+      - name: Install repo dev tools
+        run: uv sync --locked
+      - name: ruff check
+        run: ruff check "${{ matrix.project }}"
+      - name: ruff format
+        run: ruff format --check "${{ matrix.project }}"
+      - name: pytest (project environment)
+        if: hashFiles(format('{0}/pyproject.toml', matrix.project)) != ''
+        run: uv run --directory "${{ matrix.project }}" pytest
+      - name: pytest (repo environment)
+        if: >-
+          hashFiles(format('{0}/pyproject.toml', matrix.project)) == '' &&
+          hashFiles(format('{0}/**/test_*.py', matrix.project)) != ''
+        run: pytest "${{ matrix.project }}"
+
+  web:
+    name: Web (apps/web)
+    needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
