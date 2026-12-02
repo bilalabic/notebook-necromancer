@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Docs updater for architecture.md",
+      "trigger": "PostFileSave",
+      "description": "When a spec's design.md changes, rebuilds docs/architecture.md from every spec design.",
+      "matcher": "\\.kiro[\\\\/]specs[\\\\/][^\\\\/]+[\\\\/]design\\.md$",
+      "action": {
+        "type": "command",
+        "command": "python scripts/update_architecture_doc.py",
+        "timeout": 60
+      }
+    }
+  ]
+}
