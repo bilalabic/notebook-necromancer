@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Rule guard: repair agent never reads claims",
+      "trigger": "PostFileSave",
+      "description": "necro-rules 4: when a file under services/worker changes, scans all repair-agent code for any access to the claims table or verifier modules.",
+      "matcher": "services[\\\\/]worker[\\\\/].*\\.(py|sql)$",
+      "action": {
+        "type": "command",
+        "command": "python scripts/guard_claims.py",
+        "timeout": 60
+      }
+    }
+  ]
+}
