@@ -277,19 +277,27 @@ Safeguards:
 
 ### Example agent definition
 
+The real definitions are in `.kiro/agents/<name>.json` (Kiro IDE 1.0 / CLI V3 format, checked with `kiro-cli agent validate`). A shortened excerpt of the reviewer:
+
 ```json
 {
   "name": "necro-reviewer",
-  "description": "Reviews diffs against Necromancer invariants. Read-only.",
+  "description": "Reviews diffs against the Necromancer invariants. Read-only.",
   "model": "claude-opus-5.5",
+  "prompt": "file://./prompts/necro-reviewer.md",
   "tools": ["read", "shell"],
-  "permissions": { "shell": { "allow": ["git diff*", "git log*", "pytest*"] } },
-  "resources": ["file://.kiro/steering/necro-rules.md", "file://.kiro/steering/tech.md"],
-  "prompt": "file://.kiro/agents/prompts/reviewer.md"
+  "permissions": {
+    "rules": [
+      { "capability": "shell", "match": ["git diff *", "git log *", "git show *"], "effect": "allow" },
+      { "capability": "shell", "match": ["*"], "exclude": ["git diff *", "git log *", "git show *"], "effect": "deny" },
+      { "capability": "fs_write", "match": ["**"], "effect": "deny" }
+    ]
+  },
+  "resources": ["file://.kiro/steering/necro-rules.md", "file://.kiro/steering/tech.md"]
 }
 ```
 
-Field names follow the format in Kiro's custom agent docs; verify the model ID and permission syntax with Kiro's model picker and the output of `/upgrade-agent`.
+`prompt` paths resolve relative to the agent file. Rules resolve deny > ask > allow, so "only X" is a deny on everything with X excluded.
 
 ### Prompts
 
