@@ -1,0 +1,54 @@
+{
+  "name": "necro-scout",
+  "description": "Scouts real papers with broken public notebooks for the demo and checks their links and repos. Read-only on GitHub; never modifies any repo.",
+  "model": "claude-haiku-5.5",
+  "prompt": "file://./prompts/necro-scout.md",
+  "tools": [
+    "read",
+    "web",
+    "@necromancer-mcp",
+    "@github/search_repositories",
+    "@github/search_code",
+    "@github/search_commits",
+    "@github/get_file_contents",
+    "@github/list_commits",
+    "@github/get_commit",
+    "@github/list_branches",
+    "@github/list_tags",
+    "@github/get_tag",
+    "@github/list_releases",
+    "@github/get_latest_release",
+    "@github/get_release_by_tag"
+  ],
+  "includeMcpJson": true,
+  "permissions": {
+    "rules": [
+      {
+        "capability": "web_search",
+        "effect": "allow"
+      },
+      {
+        "capability": "web_fetch",
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": ["**"],
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_read",
+        "match": ["**/.env", "**/.env.*"],
+        "exclude": ["**/.env.example"],
+        "effect": "deny"
+      }
+    ]
+  },
+  "resources": [
+    "file://.kiro/steering/product.md",
+    "file://.kiro/steering/tech.md",
+    "file://.kiro/steering/structure.md",
+    "file://.kiro/steering/necro-rules.md",
+    "file://.kiro/steering/kiroween.md"
+  ]
+}
