@@ -1,0 +1,49 @@
+{
+    "mcpServers": {
+        "github": {
+            "url": "https://api.githubcopilot.com/mcp/",
+            "headers": {
+                "Authorization": "Bearer ${GITHUB_TOKEN}",
+                "X-MCP-Toolsets": "repos,issues,pull_requests,labels,projects,actions",
+                "X-MCP-Lockdown": "true"
+            },
+            "disabledTools": [
+                "push_files",
+                "create_or_update_file",
+                "delete_file",
+                "create_branch",
+                "merge_pull_request",
+                "update_pull_request_branch",
+                "create_repository",
+                "fork_repository"
+            ],
+            "disabled": true
+        },
+        "playwright": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@playwright/mcp@0.0.86"
+            ],
+            "disabled": false
+        },
+        "supabase": {
+            "url": "https://mcp.supabase.com/mcp?project_ref=YOUR_PROJECT_REF&features=database,docs",
+            "disabled": true
+        },
+        "kaggle": {
+            "url": "https://www.kaggle.com/mcp",
+            "headers": {
+                "Authorization": "Bearer ${KAGGLE_API_TOKEN}"
+            },
+            "disabled": true
+        },
+        "stitch": {
+            "url": "https://stitch.googleapis.com/mcp",
+            "headers": {
+                "X-Goog-Api-Key": "${STITCH_API_KEY}"
+            },
+            "disabled": true
+        }
+    }
+}
