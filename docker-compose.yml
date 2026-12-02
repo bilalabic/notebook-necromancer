@@ -16,8 +16,9 @@ services:
       sandbox:
         condition: service_completed_successfully
     restart: unless-stopped
-    # Open decision for the code-pulse design: how the worker starts sandbox containers
-    # (Docker socket, rootless runner, ...). Nothing is mounted until that is decided.
+    # Open decision for the code-pulse design: how the worker starts sandbox containers.
+    # Preference: no raw Docker socket in the worker; a restricted socket proxy that only
+    # allows container create/start/wait/logs/remove. Nothing is mounted until decided.
 
   # Build-only: `docker compose up` builds the sandbox image, then this container exits.
   # The worker runs one short-lived container per notebook run from this image, with networking
