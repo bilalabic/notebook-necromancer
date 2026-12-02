@@ -1,0 +1,80 @@
+{
+  "name": "necro-tester",
+  "description": "Writes and runs pytest and Hypothesis tests that pin each spec's requirements and invariants. Writes only under tests/ folders.",
+  "model": "claude-sonnet-5.5",
+  "prompt": "file://./prompts/necro-tester.md",
+  "tools": [
+    "read",
+    "write",
+    "shell"
+  ],
+  "includeMcpJson": false,
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_write",
+        "match": [
+          "tests/**",
+          "**/tests/**"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          "**"
+        ],
+        "exclude": [
+          "tests/**",
+          "**/tests/**"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_read",
+        "match": [
+          "**/.env",
+          "**/.env.*"
+        ],
+        "exclude": [
+          "**/.env.example"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "uv run pytest*",
+          "uv run --directory * pytest*",
+          "uv run ruff *",
+          "uv run mypy *",
+          "pytest*",
+          "python -m pytest*",
+          "npm --prefix apps/web run test*",
+          "git status*",
+          "git diff*",
+          "git log*"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "git push*",
+          "git reset --hard*",
+          "git clean*",
+          "rm -rf *",
+          "sudo *"
+        ],
+        "effect": "deny"
+      }
+    ]
+  },
+  "resources": [
+    "file://.kiro/steering/product.md",
+    "file://.kiro/steering/tech.md",
+    "file://.kiro/steering/structure.md",
+    "file://.kiro/steering/necro-rules.md",
+    "file://.kiro/steering/kiroween.md"
+  ]
+}
