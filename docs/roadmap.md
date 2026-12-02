@@ -292,12 +292,13 @@ The real definitions are in `.kiro/agents/<name>.json` (Kiro IDE 1.0 / CLI V3 fo
       { "capability": "shell", "match": ["*"], "exclude": ["git diff *", "git log *", "git show *"], "effect": "deny" },
       { "capability": "fs_write", "match": ["**"], "effect": "deny" }
     ]
-  },
-  "resources": ["file://.kiro/steering/necro-rules.md", "file://.kiro/steering/tech.md"]
+  }
 }
 ```
 
 `prompt` paths resolve relative to the agent file. Rules resolve deny > ask > allow, so "only X" is a deny on everything with X excluded.
+
+Workspace steering in `.kiro/steering/` always loads for custom agents too (and Crew reads the same folder), so agents do not list the always-on steering files in `resources`; listing them loads each file twice. Only `necro-designer` lists `design.md`, because that file is `fileMatch`-scoped to `apps/web/**`.
 
 ### Prompts
 
@@ -556,3 +557,5 @@ Open setup items that must not get lost. Remove an item when it is done.
 
 1. **necromancer-mcp in `mcp.json`:** Once `packages/necromancer-mcp` runs, add its server entry to `.kiro/settings/mcp.json`. `necro-scout` already selects `@necromancer-mcp`, which loads nothing until then. Agents cannot write `.kiro/settings/`, so the human adds the entry.
 2. **Crew wiring for necro-pm (in `necromancer-crew`):** necro-pm's Telegram and scheduler tools, and the Crew MCP servers that provide them, are configured in the `necromancer-crew` repo, not here. The workspace profile `.kiro/agents/necro-pm.json` only carries GitHub, read and sub-agent tools.
+3. **Hooks not yet triggered live:** PostTaskExec and PostFileCreate hooks not yet triggered live; verify on the first real spec task and the first recipe file.
+4. **Hook output does not reach the agent (Kiro CLI 3.5):** PostFileSave and PostToolUse command output never reached the agent in CLI V3 tests (exit 1, exit 2, or stdout with exit 0), while SessionStart stdout did. The hooks still run (the CLI reports them as completed). Re-check in the IDE and after Kiro updates; if feedback is needed, switch the save hooks to an agent action that asks the agent to run the script.
