@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Smoke tests when a spec task finishes",
+      "trigger": "PostTaskExec",
+      "description": "Runs the tests related to the finished spec task: tests that cover the task's spec, the suites of changed Python projects, and web tests when apps/web changed.",
+      "action": {
+        "type": "command",
+        "command": "python scripts/run_task_tests.py",
+        "timeout": 900
+      }
+    }
+  ]
+}
