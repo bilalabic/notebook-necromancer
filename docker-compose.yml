@@ -1,0 +1,33 @@
+# Notebook Necromancer engine: the Python worker and the notebook sandbox image.
+# The same file runs on Docker Desktop and on the server: `docker compose up --build`.
+# Skeleton: the Dockerfiles under services/ come from the code-pulse spec.
+name: notebook-necromancer
+
+services:
+  # Queue consumer: resolver, link pulse, code pulse, repairer, verifier, reporter.
+  worker:
+    build:
+      context: ./services/worker
+    image: notebook-necromancer/worker:local
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      sandbox:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    # Open decision for the code-pulse design: how the worker starts sandbox containers
+    # (Docker socket, rootless runner, ...). Nothing is mounted until that is decided.
+
+  # Build-only: `docker compose up` builds the sandbox image, then this container exits.
+  # The worker runs one short-lived container per notebook run from this image, with networking
+  # off, an unprivileged user, a read-only root filesystem and CPU/memory/process/disk limits.
+  # No env_file: API keys and tokens never enter the sandbox.
+  sandbox:
+    build:
+      context: ./services/sandbox
+    image: notebook-necromancer/sandbox:local
+    entrypoint: ["python", "-c", "pass"]
+    network_mode: none
+    read_only: true
+    restart: "no"
