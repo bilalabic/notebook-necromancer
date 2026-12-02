@@ -1,0 +1,82 @@
+{
+  "name": "necro-reviewer",
+  "description": "Reviews diffs against the Necromancer invariants and hunts rule violations. Read-only: reads files and runs read-only git commands, nothing else.",
+  "model": "claude-opus-5.5",
+  "prompt": "file://./prompts/necro-reviewer.md",
+  "tools": ["read", "shell"],
+  "includeMcpJson": false,
+  "permissions": {
+    "rules": [
+      {
+        "capability": "shell",
+        "match": [
+          "git diff",
+          "git diff *",
+          "git log",
+          "git log *",
+          "git show",
+          "git show *",
+          "git status",
+          "git status *",
+          "git blame *",
+          "git grep *",
+          "git ls-files",
+          "git ls-files *",
+          "git rev-parse *",
+          "git merge-base *"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "match": ["*"],
+        "exclude": [
+          "git diff",
+          "git diff *",
+          "git log",
+          "git log *",
+          "git show",
+          "git show *",
+          "git status",
+          "git status *",
+          "git blame *",
+          "git grep *",
+          "git ls-files",
+          "git ls-files *",
+          "git rev-parse *",
+          "git merge-base *"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "git *--output*",
+          "git *--ext-diff*",
+          "git *--textconv*",
+          "git *--open-files-in-pager*",
+          "git grep *-O*"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_write",
+        "match": ["**"],
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_read",
+        "match": ["**/.env", "**/.env.*"],
+        "exclude": ["**/.env.example"],
+        "effect": "deny"
+      }
+    ]
+  },
+  "resources": [
+    "file://.kiro/steering/product.md",
+    "file://.kiro/steering/tech.md",
+    "file://.kiro/steering/structure.md",
+    "file://.kiro/steering/necro-rules.md",
+    "file://.kiro/steering/kiroween.md"
+  ]
+}
