@@ -39,7 +39,7 @@ Kiro and Kiro Crew run on Claude models only; these spend Kiro credits, not the 
 | Claude Sonnet 5.5 | `high` | necro-pm, necro-builder, necro-tester, necro-designer |
 | Claude Haiku 5.5 | `low` | necro-scout |
 
-Agent limits come from each agent's permission rules in `.kiro/agents/<name>.json`; Kiro's local command sandbox is not used. Notebook execution never runs on the dev machine's shell: it always runs in the product's Docker sandbox (`services/sandbox`).
+Agent limits come from each agent's permission rules in `.kiro/agents/<name>.json`; Kiro's local command sandbox is not used. Workspace steering always loads for every agent, so agent `resources` never list the always-on steering files (that loads them twice); only necro-designer lists the `fileMatch`-scoped `design.md`. Notebook execution never runs on the dev machine's shell: it always runs in the product's Docker sandbox (`services/sandbox`).
 
 ## Commands
 
