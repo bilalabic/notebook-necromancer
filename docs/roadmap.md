@@ -45,7 +45,7 @@ Ilynt Labs · Kiroween 2026
 | Google Stitch | Screen designs and `DESIGN.md` | Free, exportable to code via MCP |
 | Claude (chat) | Product document, brand and screen drafts, write-up and video script | Design and text |
 
-**Golden rule:** Kiro (IDE or Crew) writes the product code. Anything written with Claude Code or Antigravity stays in a separate commit, is marked in the commit message, and is disclosed in `docs/disclosure.md` and in the Kiro write-up under "Other tools".
+**Golden rule:** Kiro (IDE or Crew) writes the product code. Anything written with Claude Code or Antigravity stays in a separate commit and is disclosed in `docs/disclosure.md` (the single disclosure record) and in the Kiro write-up under "Other tools". Commit messages stay neutral: no tool names or attribution.
 
 ## Repo structure and Kiro IDE setup
 
