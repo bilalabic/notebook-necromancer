@@ -119,8 +119,9 @@ Tables: none. The package has no database access. Tests cite these requirements 
 2. THE package SHALL apply a configurable rate limit per source (defaults, proposal: OpenAlex 10 requests/s, Zenodo 1 request/s, Wayback 1 request/s, Software Heritage 1 request/30 s, arXiv 1 request/3 s).
 3. WHEN a source answers HTTP 429 with a `Retry-After` header THEN the package SHALL wait that long, up to a configurable limit (default 120 s, proposal), before the next request to that source.
 4. WHILE a source's rate limit is reached the package SHALL delay the next request to that source and SHALL NOT fail the call.
+5. THE package SHALL apply rate limits per process and SHALL read each source's limit from configuration, so that an operator running N workers sets each to the source's published limit divided by N; THE package SHALL NOT need a shared limiter service.
 
-**Test:** unit - with a faked clock, a burst of calls per source is spaced by the configured limits and a timeout stub returns `unavailable` with reason `timeout`.
+**Test:** unit - with a faked clock, a burst of calls per source is spaced by the configured limits, a limit set from configuration is applied, and a timeout stub returns `unavailable` with reason `timeout`.
 
 ### R9: Exponential backoff on network errors only
 
@@ -146,8 +147,9 @@ Tables: none. The package has no database access. Tests cite these requirements 
 4. WHEN a cached result is served THEN it SHALL carry the provenance of the original retrieval.
 5. THE cache SHALL persist across calls and process restarts in a configurable location.
 6. THE package SHALL NOT cache file downloads (arXiv files, Software Heritage archives).
+7. THE cache SHALL be a single SQLite file in the configured location, needing no separate service.
 
-**Test:** unit - with a faked clock, a second identical call within the TTL sends no request and returns the original provenance; an `unavailable` result is never served from the cache.
+**Test:** unit - with a faked clock, a second identical call within the TTL sends no request and returns the original provenance; an `unavailable` result is never served from the cache; a new package instance on the same cache file serves the earlier result.
 
 ### R11: Local stdio MCP server
 
@@ -173,13 +175,10 @@ Tables: none. The package has no database access. Tests cite these requirements 
 2. THE package SHALL send only GET requests, except the Software Heritage Vault request in R4.4, which only asks the Vault to prepare an archive.
 3. THE package SHALL offer no operation that creates, edits or deletes anything at a source (for example no Wayback "Save Page Now", no Zenodo deposit).
 4. THE package SHALL NOT log request headers or cookies.
+5. WHERE the environment variable `SWH_API_TOKEN` is set the package SHALL send it as a bearer token to the Software Heritage API only, SHALL NOT log it, and SHALL keep working without it per criterion 1; the variable SHALL be listed with an empty placeholder in `.env.example`.
 
-**Test:** unit - an HTTP stub records every request across the test suite and finds only GET requests plus the Vault request; a review test lists the tool names and finds no write operation.
+**Test:** unit - an HTTP stub records every request across the test suite and finds only GET requests plus the Vault request; a review test lists the tool names and finds no write operation; with `SWH_API_TOKEN` set only Software Heritage requests carry it and captured logs never contain it; without it every operation still works.
 
 ## Open questions
 
-1. Whether the worker imports the library or calls the MCP server. - Recommendation: import the library; it avoids a second process per worker and the server stays a thin wrapper, so both paths run the same code (R1).
-2. Whether the Crossref, ROR, DataCite and figshare clients should also move into necromancer-mcp (contract ambiguity). - Recommendation: no for the hackathon build; product.md names five sources for the MCP server, and the other clients are used by one spec each; revisit if Kiro or Crew agents need them.
-3. Rate limits are per process (R8), so several workers together can exceed a source's limit. - Recommendation: keep per-process limits and set each worker's limits to the source limit divided by the configured worker count; a shared limiter in Postgres is not needed at the planned scale.
-4. Software Heritage's anonymous rate limit is low. - Recommendation: allow an optional Software Heritage token from an environment variable later, never logged; keep R12.1 (works without it) for the hackathon build.
-5. Cache backend (R10.5). - Recommendation: an on-disk SQLite cache in the configured directory; no new service and safe across worker restarts.
+None. Every earlier question is settled: the worker imports the library (a design decision in this spec's `design.md`; R1 makes both paths equal), the Crossref, ROR, DataCite and figshare clients stay in `services/worker` (contract ownership matrix), per-process rate limits (R8.5), the optional Software Heritage token (R12.5) and the SQLite cache (R10.7) are criteria.
