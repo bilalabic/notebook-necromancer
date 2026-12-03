@@ -1,0 +1,29 @@
+[Unit]
+Description=Notebook Necromancer engine (docker compose)
+Documentation=https://github.com/bilalabic/notebook-necromancer/blob/main/docs/deploy.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/notebook-necromancer/.env
+StartLimitIntervalSec=900
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=necro
+Group=necro
+SupplementaryGroups=docker
+Environment=HOME=/home/necro
+WorkingDirectory=/opt/notebook-necromancer
+# Images are built on the box so they match its architecture (arm64). The first build is slow.
+ExecStartPre=/opt/notebook-necromancer/scripts/deploy/ec2/compose.sh build
+ExecStart=/opt/notebook-necromancer/scripts/deploy/ec2/compose.sh up --no-build --remove-orphans
+ExecStop=/opt/notebook-necromancer/scripts/deploy/ec2/compose.sh stop --timeout 30
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=1800
+TimeoutStopSec=90
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
