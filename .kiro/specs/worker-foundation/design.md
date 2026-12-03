@@ -96,7 +96,7 @@ Blob stores are named. `from_env` loads one `BlobStoreSettings` for each name li
 
 - `main`: code snapshots, executions, figures, lock files, downloaded data, and logs of stages outside the verifier pool. Every engine process gets it.
 - `paper_texts`: stored paper texts and manuscripts, which carry target numbers (necro-rules 2 and 4, resolver R10.5). Its root or bucket and its credentials differ from `main`; only the resolver and verifier processes list it in `NECRO_BLOB_STORES` and receive its variables.
-- `reports`: report PDFs, resurrection specs and the logs of verifier-pool stages (`verifying`, `claim_mapping`, `reported`), which can carry claim values. Its root or bucket and its credentials differ from the other two; only the process that runs reports' stages lists it.
+- `reports`: report PDFs, resurrection specs and the logs of verifier-pool stages (`verifying`, `claim_mapping`, `reported`), which can carry claim values. Its root or bucket and its credentials differ from the other two; only the verifier-pool process (which runs the verifier and reports stages) lists it, and the repairer never does.
 
 The repairer's environment lists `main` only. In production `main` and `reports` are private Supabase Storage buckets reached through the S3-compatible endpoint; the panel signs short-lived links to them and never to `paper_texts`. Store names are generic, so a new store needs no code change here.
 

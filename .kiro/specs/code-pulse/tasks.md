@@ -176,7 +176,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
 
 - [ ] 35. Repair trial service
   - Files: `W/repair_service.py`, `T/test_code_pulse_repair_service.py`
-  - Test: a fix is applied to a copy (original snapshot byte-identical), rebuilds the environment when dependencies change, returns execution id and records; `run_cell(run_id, fix, cell_id, deps)` runs with the fix applied and returns that cell's record; `trial_deps_from_env` reads only `NECRO_DB_URL_CODE_PULSE` and store `main`; a trial completing the level updates `achieved_level` through `levels`
+  - Test: a fix is applied to a copy (original snapshot byte-identical), rebuilds the environment when dependencies change, returns execution id and records; `run_cell(run_id, fix, cell_id, deps)` runs with the fix applied and returns that cell's record; `trial_deps_from_env` ignores every database URL other than `NECRO_DB_URL_CODE_PULSE` and every blob store other than `main`, and uses the link checker it is given; a level-2 trial request is refused; a trial completing the level updates `achieved_level` through `levels`
   - _Requirements: R10.6, R11.8, R18.1-R18.5_
 
 - [ ] 36. Stage functions and CLI

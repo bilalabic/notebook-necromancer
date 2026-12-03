@@ -331,11 +331,14 @@ class TrialDeps:                       # everything a trial needs; no other spec
     link_checker: LinkChecker
     sandbox: SandboxSettings           # limits from the CODE_PULSE_* settings
 
-def trial_deps_from_env(env: Mapping[str, str]) -> TrialDeps
-    # builds TrialDeps from NECRO_DB_URL_CODE_PULSE and the `main` blob store variables only
+def trial_deps_from_env(env: Mapping[str, str], *, link_checker: LinkChecker) -> TrialDeps
+    # database: NECRO_DB_URL_CODE_PULSE only; blob store: `main` only; sandbox limits and gate URL
+    # from the CODE_PULSE_* and NECRO_GATE_URL settings. Every other database URL and store is ignored.
 ```
 
-The repair process calls the trial service in-process with `trial_deps_from_env`, so trial rows are written as `necro_code_pulse` (repair-loop Decision 3). The import-to-package table is read with `deps_imports.load_import_map()`.
+The repair process calls the trial service in-process with `trial_deps_from_env`, so trial rows are written as `necro_code_pulse` (repair-loop Decision 3). `trial_deps_from_env` never builds a link checker: the caller passes the `LinkChecker` it built from link-pulse's registered factory with its own link-pulse credentials, and code-pulse uses it only through the port. The import-to-package table is read with `deps_imports.load_import_map()`.
+
+A trial runs at most level 1 (or up to one cell with `run_cell`). Levels 2 and 3 need the verifier's critical-cell record, which the repair process never reads, so they never run inside a trial; `achieved_level` from a trial is therefore at most 1.
 
 `try_fix` returns `TrialResult(execution_id, records, failing_cell, achieved_level)`; when the trial completes the requested level, it calls `levels.record_achieved(...)` so code-pulse stays the only writer of `achieved_level` (R18.5).
 
