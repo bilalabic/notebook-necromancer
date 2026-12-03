@@ -1,0 +1,326 @@
+# Crew Task Runner plan for .kiro/specs/worker-foundation (same steps and order as tasks.md).
+# Steps t01, t13, t14 and t15 carry force_approval: run them attended from the dashboard.
+agents:
+  t01-project-skeleton:
+    agent: necro-builder
+    timeout: "45m"
+    force_approval: true
+    description: "ATTENDED, needs a shell. Create services/worker uv project, lock file and package skeleton."
+    prompt: |
+      ATTENDED STEP: this step needs a shell (uv add, uv lock) and must be run with a human present.
+      Read .kiro/specs/worker-foundation/requirements.md and design.md (sections Architecture,
+      core.settings variable table, Dependencies). Then:
+      1. Write services/worker/pyproject.toml: project name necromancer-worker, version 0.1.0,
+         requires-python ">=3.12,<3.13", src layout with package necromancer_worker (hatchling
+         build backend), [tool.ruff] extend = "../../pyproject.toml", [tool.mypy] strict = true,
+         python_version = "3.12", mypy_path = "src", overrides ignore_missing_imports for nbformat
+         and kaggle, [tool.pytest.ini_options] testpaths = ["tests"] and markers db and docker.
+      2. Add every runtime and dev package listed in design.md "Dependencies" (runtime includes
+         cryptography for code-pulse's per-run CA) with
+         `uv add --directory services/worker "<name>==<version>"` (dev: add `--group dev`), choosing
+         the newest stable release that supports Python 3.12 on linux/amd64 and linux/arm64. Every
+         pin is exact (==). Run `uv lock --directory services/worker`.
+      3. Create src/necromancer_worker/__init__.py, py.typed and empty __init__.py files for core,
+         resolver, link_pulse, code_pulse, code_pulse/sandbox, repair, model, verifier, reports,
+         scheduler. Delete services/worker/.gitkeep.
+      4. tests/conftest.py: skip tests marked db unless NECRO_TEST_DATABASE_URL is set, and tests
+         marked docker unless NECRO_DOCKER_TESTS == "1".
+      5. tests/test_core_boundaries.py: AST scan of src/necromancer_worker failing when core imports
+         another necromancer_worker subpackage, repair imports verifier, a module outside model
+         imports openai, a module outside code_pulse.sandbox imports docker, or any module calls
+         print; include a test that builds a violating tree in tmp_path and asserts the scan fails.
+      6. tests/test_core_project.py: every dependency in pyproject.toml is pinned with ==.
+      7. Read the repo-root .env.example (it holds placeholders only) and append, with empty
+         values, every variable listed in design.md "core.settings": the worker-foundation table
+         (NECRO_*, including NECRO_BLOB_STORES and the NECRO_BLOB_MAIN_* and
+         NECRO_BLOB_PAPER_TEXTS_* store variables) and the resolver and code-pulse table
+         (RESOLVER_*, CODE_PULSE_*, NECRO_GATE_URL, NECRO_EGRESS_URL). Keep the existing
+         KAGGLE_API_TOKEN line; do not add KAGGLE_USERNAME or KAGGLE_KEY; skip any variable that
+         is already present. Never write a real value.
+      8. Run `python scripts/verify.py` and fix until it passes.
+      Test docstrings: "Covers worker-foundation R1." (or R8, R12). Do not run git; Crew commits.
+
+  t02-clock-ids:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-project-skeleton]
+    description: "Add core.clock and core.ids."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/clock.py and core/ids.py exactly as in
+      .kiro/specs/worker-foundation/design.md (sections core.clock and core.ids): Clock Protocol
+      with now() (timezone-aware UTC) and monotonic(), SystemClock, FakeClock(start) with
+      advance(delta), NaiveDatetimeError, ensure_aware(); new_id(), content_hash(data),
+      stable_key(*parts) with length-prefixed parts. Write tests/test_core_clock.py and
+      tests/test_core_ids.py: Hypothesis tests that FakeClock never goes backwards and that
+      stable_key is deterministic and injective on generated tuples (including tuples whose plain
+      concatenations are equal); unit test that naive datetimes are rejected. Docstrings
+      "Covers worker-foundation R11." Edit files only; no dependency changes; code must pass ruff
+      (line length 100), ruff format and mypy strict. Do not run git.
+
+  t03-logging:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-clock-ids]
+    description: "Add core.logging with the masking filter."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/logging.py as in
+      .kiro/specs/worker-foundation/design.md (section core.logging): configure_logging(level,
+      stream), get_logger(name), register_secret_values(values), register_secret_patterns(patterns),
+      mask(text), MaskingFilter that formats the message once, masks it, clears args and masks
+      exc_text; UTC ISO timestamps; values shorter than 4 characters are not registered; registry
+      guarded by a lock. register_secret_values accepts any object with a reveal() -> str method
+      (a small Protocol in this module) so core.logging does not import core.settings. Write
+      tests/test_core_logging.py: Hypothesis test that generated secrets placed in messages, format
+      args and exception messages never appear in the captured stream; unit tests for a registered
+      regex pattern masking a synthetic token and for the 4-character minimum. Docstrings
+      "Covers worker-foundation R12." Edit files only; no dependency changes; ruff and mypy strict
+      clean. Do not run git.
+
+  t04-settings:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t03-logging]
+    description: "Add core.settings with Secret and WorkerSettings."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/settings.py as in
+      .kiro/specs/worker-foundation/design.md (section core.settings): Secret (masked repr, str and
+      format; reveal(); bool), SettingsError (names the variable, never the value), env_str,
+      env_int, env_float, env_bool, env_secret, the frozen dataclass BlobStoreSettings with
+      from_env(name, env) reading NECRO_BLOB_<NAME>_* variables, and the frozen dataclass
+      WorkerSettings with from_env(env) using the variable table and defaults in design.md;
+      blob_stores holds one BlobStoreSettings per name in NECRO_BLOB_STORES (default "main"), and
+      from_env raises SettingsError when two configured stores share an fs root, an S3 endpoint
+      plus bucket, or an S3 access key id. from_env registers every
+      loaded Secret with core.logging.register_secret_values. Never read .env files. Write
+      tests/test_core_settings.py: Hypothesis test that repr, str, f-strings and SettingsError
+      text never contain a generated secret value; unit tests for missing and malformed variables,
+      defaults, s3 fields required only when a store's backend is s3, only listed stores loaded,
+      aliasing rejected, and secret registration.
+      Docstrings "Covers worker-foundation R2." (and R9 for the store tests). Edit files only; no
+      dependency changes; ruff and mypy strict clean. Do not run git.
+
+  t05-cache:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t04-settings]
+    description: "Add core.cache (SQLite with TTL)."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/cache.py as in
+      .kiro/specs/worker-foundation/design.md (section core.cache): DiskCache(path, clock) with get,
+      set(ttl), delete, purge_expired; one SQLite file, table entries(namespace, key, value,
+      expires_at), WAL mode, busy_timeout 5000, a new connection per call, expiry from
+      clock.now().timestamp(). Use only the stdlib sqlite3 module. Write tests/test_core_cache.py:
+      Hypothesis test of set/get sequences on core.clock.FakeClock (fresh values returned, expired
+      ones not); purge_expired returns the count; two multiprocessing processes writing to one
+      file in tmp_path both succeed. Docstrings "Covers worker-foundation R5." Edit files only; no
+      dependency changes; ruff and mypy strict clean. Do not run git.
+
+  t06-http-policy:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t05-cache]
+    description: "Add core.http: timeout, per-host spacing, backoff with jitter, Unavailable."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/http.py as in
+      .kiro/specs/worker-foundation/design.md (section core.http) without the cache feature (a
+      later step adds it; accept the cache parameters but ignore them for now): Unavailable,
+      HttpPolicy, HttpClient(policy, clock, sleep, rng, cache, transport, user_agent) with
+      request/get/post/close over httpx.Client. Retry only on httpx.TimeoutException,
+      httpx.TransportError, 429 and 5xx, up to max_attempts, sleeping
+      min(cap, rng.uniform(0, base * 2**attempt)); a numeric Retry-After replaces the delay, capped;
+      other 4xx are returned after one attempt; after the last failed attempt return Unavailable
+      (kind timeout, connect_error, rate_limited or server_error) and never raise. Per-host spacing
+      on clock.monotonic() with a lock per host. Never log headers or bodies. Write
+      tests/test_core_http.py with httpx.MockTransport, core.clock.FakeClock, a recording sleep that
+      advances the fake clock, and a seeded random.Random: Hypothesis over generated result
+      sequences checks attempts, sleep bounds, final type and spacing; unit tests for Retry-After,
+      the default timeout and the User-Agent header. Docstrings "Covers worker-foundation R3."
+      Edit files only; no dependency changes; ruff and mypy strict clean. Do not run git.
+
+  t07-http-cache:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-http-policy]
+    description: "Add the optional response cache to core.http."
+    prompt: |
+      Extend services/worker/src/necromancer_worker/core/http.py with the response cache described
+      in .kiro/specs/worker-foundation/design.md (section core.http, "Cache" bullet): GET only, key
+      core.ids.stable_key(method, url, sorted params, Accept header), value JSON with status,
+      headers and base64 body, stored in core.cache.DiskCache for cache_ttl, only 2xx stored, no
+      caching of Unavailable, 429 or 5xx, and no caching of requests with an Authorization header
+      unless cache_private=True. Write tests/test_core_http_cache.py with a counting
+      httpx.MockTransport and FakeClock: a second GET within the TTL makes no transport call,
+      expiry refetches, errors and authorized requests are not cached. Docstrings
+      "Covers worker-foundation R4." Edit files only; no dependency changes; ruff and mypy strict
+      clean. Do not run git.
+
+  t08-blobstore-fs:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-http-cache]
+    description: "Add core.blobstore Protocol, key validation, memory and filesystem stores."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/blobstore.py as in
+      .kiro/specs/worker-foundation/design.md (section core.blobstore) without the S3 store:
+      InvalidBlobKey, BlobNotFound, BlobRef, BlobStore Protocol (put, get, exists, delete,
+      delete_prefix, list_prefix), validate_key (non-empty, max 512, no leading "/", no "..", no
+      backslash, only [a-z0-9._/-]), MemoryBlobStore, FilesystemBlobStore(root) writing to a temp
+      file then os.replace. Write tests/test_core_blobstore.py: Hypothesis tests that both stores
+      behave identically for generated keys and data (round trip, size, sha256, list and prefix
+      delete counts) and reject invalid keys before touching storage; missing get raises
+      BlobNotFound; delete of a missing key succeeds; no temp file remains after put. Docstrings
+      "Covers worker-foundation R9." Edit files only; no dependency changes; ruff and mypy strict
+      clean. Do not run git.
+
+  t09-blobstore-s3:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-blobstore-fs]
+    description: "Add the S3-compatible blob store and the named-store factory."
+    prompt: |
+      Extend services/worker/src/necromancer_worker/core/blobstore.py with S3BlobStore(bucket,
+      client), UnknownBlobStore, make_blobstore(store: BlobStoreSettings),
+      make_blobstores(settings: WorkerSettings) and blobstore_named(stores, name) as in
+      .kiro/specs/worker-foundation/design.md (section core.blobstore): put_object, get_object,
+      head_object, delete_object, list_objects_v2 paging and delete_objects in pages of 1000;
+      NoSuchKey or 404 maps to BlobNotFound; make_blobstore returns FilesystemBlobStore for backend
+      fs and builds a separate boto3 S3 client per store with that store's endpoint_url, region
+      and two revealed secrets for backend s3, raising core.settings.SettingsError when an s3
+      setting is missing; make_blobstores builds only the stores in settings.blob_stores;
+      blobstore_named raises UnknownBlobStore for a name not built. Use the boto3-stubs types
+      already in the dev group. Write tests/test_core_blobstore_s3.py with botocore.stub.Stubber
+      covering every call above and the BlobNotFound mapping, plus make_blobstore for both
+      backends, and a test that a repairer configuration (NECRO_BLOB_STORES=main) raises
+      UnknownBlobStore for "paper_texts" while a blob written to paper_texts by a resolver
+      configuration (NECRO_BLOB_STORES=main,paper_texts, distinct roots in tmp_path) cannot be
+      read through any key of main. Docstrings
+      "Covers worker-foundation R9." Edit files only; no dependency changes; ruff and mypy strict
+      clean. Do not run git.
+
+  t10-stage:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t09-blobstore-s3]
+    description: "Add core.stage: StageContext, StageResult, error classes, run_cli."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/stage.py as in
+      .kiro/specs/worker-foundation/design.md (section core.stage): StageName literal, ErrorClass
+      (network_external, environment, code, infrastructure), RETRYABLE = {network_external,
+      infrastructure}, TO_REPAIR = {environment, code}, JsonValue, StageResult (outcome "failed"
+      requires an error class, other outcomes must have none, details must be JSON-serializable,
+      to_json()), StageContext (including target_id: str | None and payload: Mapping[str,
+      JsonValue], blobs: Mapping[str, BlobStore]), StageFn and run_cli(stage, fn, argv) parsing
+      --paper-id, --target-id, --payload-json (must be a JSON object, default {}), --run-id and
+      --job-id (default core.ids.new_id()), --confidential, --level (default 1); at least one of
+      --paper-id and --target-id is required; a non-object payload or no identifier exits 2
+      without calling fn. Build the context from WorkerSettings.from_env(), SystemClock,
+      make_blobstores and get_logger, writing result.to_json() and a newline to sys.stdout (no
+      print), returning 1 for outcome failed and 0 otherwise. Write tests/test_core_stage.py:
+      validation cases, the two sets, run_cli with a synthetic stage function, a temporary
+      environment (monkeypatch) and captured stdout, a target-level run passing target_id and
+      payload, and the two exit-2 cases. Docstrings "Covers worker-foundation R10."
+      Edit files only; no dependency changes; ruff and mypy strict clean. Do not run git.
+
+  t11-migrate:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-stage]
+    description: "Add core.migrate and the db fixtures."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/migrate.py as in
+      .kiro/specs/worker-foundation/design.md (section core.migrate) using psycopg: MIGRATION_NAME,
+      MigrationError, default_migrations_dir() (walk up to the folder holding supabase/migrations,
+      override NECRO_MIGRATIONS_DIR), migration_files() (validate every name first, then sort),
+      ensure_supabase_roles() (create anon, authenticated, service_role NOLOGIN when absent),
+      apply_migrations() (one transaction per file, stop at the first failure with the file name),
+      fresh_database(admin_url) (create necro_test_<hex>, yield its URL, DROP ... WITH (FORCE) in
+      finally), as_role(conn, role) (SET LOCAL ROLE inside a transaction). Extend
+      tests/conftest.py with fixtures migrated_db (session) and db_conn (function, rolled back),
+      both db-marked. Write tests/test_core_migrate.py: unit tests for name validation and order on
+      tmp_path; db-marked tests for role creation, a failing synthetic migration, and dropping after
+      a failing body. Docstrings "Covers worker-foundation R8." Edit files only; no dependency
+      changes; ruff and mypy strict clean. Do not run git.
+
+  t12-db:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t11-migrate]
+    description: "Add core.db: roles, DSN per role, role check, transaction."
+    prompt: |
+      Implement services/worker/src/necromancer_worker/core/db.py as in
+      .kiro/specs/worker-foundation/design.md (section core.db): DbRole StrEnum with the seven
+      necro_* roles, DbConfigError, dsn_for(role, env) reading NECRO_DB_URL_<SUFFIX> as a Secret,
+      connect(role, env, statement_timeout_ms) that parses the DSN with
+      psycopg.conninfo.conninfo_to_dict, refuses a user different from the role (message names the
+      role, never the DSN), and sets application_name necromancer-<role>, TimeZone UTC and
+      statement_timeout (default NECRO_DB_STATEMENT_TIMEOUT_MS or 30000); transaction(conn) commits
+      on success and rolls back and re-raises on error. Write tests/test_core_db.py: unit tests for
+      the role check and missing variables (assert the DSN text is absent from the error);
+      db-marked tests inside core.migrate.fresh_database for the session settings and rollback.
+      Docstrings "Covers worker-foundation R6." Edit files only; no dependency changes; ruff and
+      mypy strict clean. Do not run git.
+
+  t13-migration-roles:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-db]
+    force_approval: true
+    description: "ATTENDED, new migration: roles and the engine and verifier_private schemas."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL before it is committed.
+      Create supabase/migrations/20261203000000_worker-foundation_roles_schemas.sql with exactly
+      the SQL in .kiro/specs/worker-foundation/design.md (section Data model): the seven roles as
+      LOGIN NOINHERIT without password when absent, schemas engine and verifier_private, revoke all
+      on both from PUBLIC, anon, authenticated and service_role, USAGE on engine to the seven
+      roles, USAGE on verifier_private to necro_verifier and necro_reporter only, default
+      privileges revoked. No password, key or connection string. Write
+      tests/test_core_migration_roles.py: unit tests that this file sorts before every other file
+      in supabase/migrations, contains no PASSWORD clause, and that supabase/config.toml (only when
+      it exists) does not list engine or verifier_private in [api] schemas; db-marked tests with
+      core.migrate (fresh database, apply twice) that the roles exist and that anon, authenticated,
+      service_role and necro_repairer lack USAGE on verifier_private while necro_verifier and
+      necro_reporter have it. Docstrings "Covers worker-foundation R7." Edit files only. Do not
+      run git.
+
+  t14-ci:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t13-migration-roles]
+    force_approval: true
+    description: "ATTENDED: switch the verify job's Postgres service to supabase/postgres."
+    prompt: |
+      ATTENDED STEP: the CI service image must be pinned by digest, which needs a human or a shell
+      to look up the current digest of the supabase/postgres image.
+      Read .github/workflows/ci.yml. It has ONE job that runs checks, `verify` (needs repo-rules,
+      a postgres service on postgres:17.6, env NECRO_TEST_DATABASE_URL and no NECRO_DOCKER_TESTS,
+      step `python scripts/verify.py`, which already runs mypy and pytest per project). In that
+      job only, replace the service image with supabase/postgres@sha256:<digest>, set that image's
+      own superuser/password environment and a matching pg_isready health check, and update
+      NECRO_TEST_DATABASE_URL to the new user, password and database. Keep needs, every other
+      step and all action pins unchanged; do not add NECRO_DOCKER_TESTS (docker tests run in the
+      separate docker-tests job); add no per-project job and no mypy
+      step. Write services/worker/tests/test_core_ci.py that parses ci.yml with yaml.safe_load and
+      asserts the verify job, its service image starting with "supabase/postgres@sha256:",
+      NECRO_TEST_DATABASE_URL, no NECRO_DOCKER_TESTS in that job, the `python scripts/verify.py`
+      step, and that no other job runs scripts/verify.py or pytest without `-m docker`.
+      Docstrings "Covers worker-foundation R13." Edit files only. Do not run git.
+
+  t15-dockerfile:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t14-ci]
+    force_approval: true
+    description: "ATTENDED: worker Dockerfile for linux/amd64 and linux/arm64."
+    prompt: |
+      ATTENDED STEP: base images must be pinned by digest, which needs a human or a shell.
+      Create services/worker/Dockerfile: python:3.12-slim pinned by digest; install git and
+      ca-certificates; copy the uv binary from the official uv image pinned by digest; copy
+      pyproject.toml, uv.lock and src; `uv sync --locked --no-dev`; create and switch to a
+      non-root user; ENTRYPOINT ["python", "-m", "necromancer_worker"]. No ENV with secrets, no
+      .env copy. Add services/worker/.dockerignore (.venv, .cache, .data, tests, __pycache__,
+      .env). Add src/necromancer_worker/__main__.py that logs "no stage selected" through
+      core.logging and exits 2. Write services/worker/tests/test_core_image.py: unit test that the
+      Dockerfile copies no .env and sets no variable whose name contains KEY, TOKEN, SECRET or
+      PASSWORD; docker-marked test that `docker build` succeeds and `docker image inspect` reports
+      a non-root user. Docstrings "Covers worker-foundation R13." Edit files only; no dependency
+      changes. Do not run git.

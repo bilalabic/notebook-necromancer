@@ -2,7 +2,7 @@
 
 ## Introduction
 
-scheduler-events is the engine's backbone: the job queue, the run state machine, schedules, the ecosystem event trigger, missed-job catch-up, retries, worker scale and heartbeats, run duration and cost totals, deferral, journal submission intake, the daily run limit per account and the enqueue interface that the panel and Kiro Crew use. It owns the transitions between all run stages (`queued` -> `resolving` -> `link_check` -> `building_environment` -> `running` -> `repairing` -> `verifying` -> `reported`) and the final-outcome decision; the work inside each stage belongs to the stage's spec. Every terminal stage result (for example `data_missing`, unrepairable, "missing: notebook", "missing: code link", no level completed) goes to `verifying` and then `reported`, and after `repairing` the next stage is `verifying` (D2). An `environment` or `code` error always goes to `repairing` first; "no level completed" is terminal only after repair ended, and repair-loop's `network_external` failures are retried at the same stage (D29). Event-triggered code pulses do not wait for the target's schedule, but like scheduled code pulses they run in the night window (R2.2, R11.4). Journal submission intake inserts the submission's `targets` row, owned by the journal space's editor (D25). For confidential runs the `confidential_cleanup` job (enqueued once the report JSON is stored and PDF rendering and `recipe_learning` are terminal) calls every owner's deletion; this spec deletes the stored intake payload files and is the only deleter of stage log files (D22, D30, D34). It lives in `services/worker` (queue consumer, scheduler, event trigger, missed jobs), with migrations under `supabase/`.
+scheduler-events is the engine's backbone: the job queue, the run state machine, schedules, the ecosystem event trigger, missed-job catch-up, retries, worker scale and heartbeats, run duration and cost totals, deferral, journal submission intake, the daily run limit per account and the enqueue interface that the panel and Kiro Crew use. It owns the transitions between all run stages (`queued` -> `resolving` -> `link_check` -> `building_environment` -> `running` -> `repairing` -> `verifying` -> `reported`) and the final-outcome decision; the work inside each stage belongs to the stage's spec. Every terminal stage result (for example `data_missing`, unrepairable, "missing: notebook", "missing: code link", no level completed) goes to `verifying` and then `reported`, and after `repairing` the next stage is `verifying` (D2). An `environment` or `code` error always goes to `repairing` first; "no level completed" is terminal only after repair ended, and repair-loop's `network_external` failures are retried at the same stage (D29). Event-triggered code pulses do not wait for the target's schedule, but like scheduled code pulses they run in the night window (R2.2, R11.4). Journal submission intake inserts the submission's `targets` row, owned by the journal space's editor (D25). For confidential runs the `confidential_cleanup` job (enqueued once the report JSON is stored and PDF rendering and `recipe_learning` are terminal) calls every owner's deletion; this spec deletes the stored intake payload files and is the only deleter of stage log files (D22, D30, D34). It lives in `services/worker` (queue consumer, scheduler, event trigger, missed jobs), with migrations under `supabase/`; where the submission intake endpoint is hosted is a design decision of this spec's `design.md`. Every final outcome carries a reason code from the list owned here (R7.9); `could_not_check` is a link state only, and an infrastructure failure ends the job `check_failed` with no run outcome (R8, O6). Requested levels follow O4 (R18).
 
 Not covered here: the work inside each stage (resolver, link-pulse, code-pulse, repair-loop, verifier, reports); writing `achieved_level` (code-pulse only); the daily token counter and the 90% quota rule (repair-loop; it calls the deferral interface here); notification text and delivery (reports); the panel screens for frequency, the run timeline and queued requests, the `targets` table where frequency and `active` are stored (no due-time columns), `subunit_approvals` and `journal_spaces` (web-panel); recipe learning itself (repair-loop, run as the `recipe_learning` job); Crew's cron, heartbeat and HTTP bridge definitions (`necromancer-crew` repo). The engine keeps scheduling on its own when Crew is down.
 
@@ -12,12 +12,14 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 
 - **Job kind:** `resolve_target` (resolve a newly added target's paper list; enqueued by the panel, handled by the resolver), `institution_search` (ROR name search; enqueued by the panel, handled by the resolver), `target_check` (refresh a target's paper list and enqueue its per-paper runs), `link_pulse`, `code_pulse`, `full_replication` (the three run types), `claim_mapping` (the verifier's extraction-then-mapping job of R19), `recipe_learning` (enqueued for every run when it closes, handled by repair-loop under the repairer's role; R20), `confidential_cleanup` (calls each owner's deletion for a confidential run; R20.6) and `ecosystem_scan`.
 - **Terminal (job):** a job that is `done`, or `failed` after its retry limit; used for `recipe_learning`, PDF rendering and `confidential_cleanup` conditions.
-- **Job status:** `queued`, `claimed`, `deferred`, `done`, `failed`. Panel and API callers see `queued`, `claimed` and `deferred` as "queued".
+- **Job status:** `queued`, `claimed`, `deferred`, `done`, `failed`, `check_failed` (a run job whose infrastructure retries are exhausted, R8.2). Panel and API callers see `queued`, `claimed` and `deferred` as "queued". A refused enqueue (R16.9) creates no job and returns `refused`.
+- **Reason code:** the one code stored with every final outcome; the list is owned here (R7.9).
+- **`check_retry_limit`:** the job-level retry limit for infrastructure and exhausted `network_external` failures (default 3, proposal; R8.1).
 - **Request source:** `panel`, `schedule`, `event`, `catch_up`, `crew`, `submission`.
 - **Night window:** the configured daily time range in which `code_pulse` jobs from schedules and events and all `full_replication` jobs may be claimed (default 01:30-07:30 Europe/Istanbul, proposal; aligned with Crew's 01:30 night-queue start).
 - **Lease:** the time a claimed job stays owned by one worker unless renewed.
 - **Error class:** `network_external`, `environment`, `code`, `infrastructure`, set by the stage that failed.
-- **Infrastructure failure:** the engine itself (not the paper) could not complete a run.
+- **Infrastructure failure:** the engine itself (not the paper) could not complete a run; it is never a paper state (O6): the job ends `check_failed`, the run gets no outcome and the paper keeps its previous state (R8).
 - **Terminal stage result:** a stage result after which no further execution makes sense for the run: `data_missing`, unrepairable, "missing: notebook", "missing: code link", or no level completed after `repairing` ended. An `environment` or `code` error is never a terminal stage result by itself (R4.9).
 - **`worker_stale_after`:** the one named setting for worker staleness (R14.3); web-panel cites it.
 
@@ -78,14 +80,14 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 2. WHEN a claimed `code_pulse` or `full_replication` job starts THEN the system SHALL create a `runs` row that moves through `queued` -> `resolving` -> `link_check` -> `building_environment` -> `running` -> (`repairing` only on error) -> `verifying` -> `reported`.
 3. WHEN a stage starts or ends THEN the system SHALL write its `run_stages` row with start time, end time, duration, outcome, error class if any, log location and cost.
 4. IF a stage reports an `environment` or `code` error in a `code_pulse` or `full_replication` run THEN the system SHALL move the run to `repairing`, and when `repairing` ends (fixed, limits reached or rejected) SHALL move it to `verifying`.
-5. IF a transition skips a stage, or goes back to an earlier stage, other than the routes of criteria 4, 7 and 8 and the closes of R5.4, R8.1, R12.3 and R12.4 (failing stage -> `reported` with run status `could_not_check`), THEN the system SHALL reject it and leave the run unchanged.
+5. IF a transition skips a stage, or goes back to an earlier stage, other than the routes of criteria 4, 7 and 8 and the closes of R5.4, R8.1, R12.3 and R12.4 (failing stage -> run closed `check_failed` under R8.2, no outcome), THEN the system SHALL reject it and leave the run unchanged.
 6. WHEN a run is created THEN the system SHALL store its `requested_level`; THE system SHALL NOT write `achieved_level`, which code-pulse alone writes.
 7. WHEN a stage of a `code_pulse` or `full_replication` run ends with a terminal stage result THEN the system SHALL move the run directly to `verifying` and then to `reported`, so that the verifier always writes verdicts.
 8. WHEN a stage of a `link_pulse` run ends THEN the system SHALL move the run to the next stage of R4.1, with `reported` after `link_check`.
 9. WHEN a stage of a `code_pulse` or `full_replication` run reports an `environment` or `code` error THEN the system SHALL move the run to `repairing` before any terminal routing, and SHALL treat "no level completed" as a terminal stage result only after `repairing` has ended.
 10. WHEN `repairing` reports failure class `network_external` THEN the system SHALL retry `repairing` per R12.1 and SHALL NOT treat it as a repair outcome or move the run to `verifying`; only the repair outcomes fixed, limits reached and rejected lead to `verifying`.
 
-**Test:** property-based (Hypothesis) - for generated sequences of stage events, every accepted run history follows the stage order for its type, every `environment` or `code` error is followed by `repairing`, every terminal stage result and every repair outcome is followed by `verifying` then `reported`, a repair `network_external` failure is followed by `repairing` again, the only other way to `reported` is the R5.4/R8.1/R12.3/R12.4 close with status `could_not_check`, every invalid transition is rejected, and no scheduler code path writes `achieved_level`.
+**Test:** property-based (Hypothesis) - for generated sequences of stage events, every accepted run history follows the stage order for its type, every `environment` or `code` error is followed by `repairing`, every terminal stage result and every repair outcome is followed by `verifying` then `reported`, a repair `network_external` failure is followed by `repairing` again, the only other way to close a run is the R8.2 `check_failed` close with no outcome, every invalid transition is rejected, and no scheduler code path writes `achieved_level`.
 
 ### R5: Resume after interruption
 
@@ -108,11 +110,12 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 
 #### Acceptance Criteria
 
-1. THE system SHALL enforce with a database constraint that at most one `runs` row per paper has a stage other than `reported`.
+1. THE system SHALL enforce with a database constraint that at most one `runs` row per paper is open: its stage is not `reported` and it is not closed `check_failed`.
 2. WHILE a paper has an open run the system SHALL NOT claim another run job for that paper, and that job SHALL stay `queued`.
 3. WHEN a paper's open run reaches `reported` THEN the system SHALL make that paper's next queued run job claimable.
+4. THE system SHALL count a run closed `check_failed` (R8.2) as not open for criteria 1-3.
 
-**Test:** property-based (Hypothesis) plus integration against a real Postgres - for generated concurrent claims of run jobs over a small set of papers, no paper ever has two open runs.
+**Test:** property-based (Hypothesis) plus integration against a real Postgres - for generated concurrent claims of run jobs over a small set of papers, no paper ever has two open runs, and a `check_failed` run never blocks the paper's next run.
 
 ### R7: Final outcome decision
 
@@ -126,10 +129,13 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 4. WHEN a paper is run again (for example with recovered data) THEN the system SHALL create a new `runs` row and leave earlier runs' outcomes unchanged.
 5. WHEN a `link_pulse` run reaches `reported` THEN the system SHALL leave its final outcome empty.
 6. WHEN the verifier has set any fix of the run to `rejected_target_constant` THEN the system SHALL set the outcome `unrepairable` unless `data_missing` applies.
-7. WHEN the paper has no code artifact (resolver `code_link_not_found`) or its code link is `dead` with Software Heritage `not_found` THEN the system SHALL set the outcome `data_missing`.
+7. WHEN the paper has no code artifact (resolver `code_link_not_found`) or link-pulse returns `lost = true` for its code artifact (D26) THEN the system SHALL set the outcome `data_missing`.
 8. IF a required artifact's link is `dead` with recovery status `could_not_check` THEN the system SHALL treat it as error class `network_external` under R12, never as `data_missing`.
+9. WHEN a final outcome is set THEN the system SHALL also store exactly one reason code from this list, owned here: `working` -> none; `repaired` -> `fix_tested`; `unrepairable` -> `fix_rejected` (criterion 6), `limits_reached`, `external_service_discontinued`, `scientific_change_needed` or `environment_not_installable`; `data_missing` -> `data_unavailable` (a lost data artifact) or `code_unavailable` (criterion 7).
+10. IF a stage signal carries a reason code not in criterion 9's list, or one that does not belong to the chosen outcome, THEN the system SHALL reject the outcome write and leave the run without an outcome.
+11. WHEN several reason codes of the chosen outcome apply THEN the system SHALL store the first in the order of criterion 9's list.
 
-**Test:** property-based (Hypothesis) - for generated signal sets the decision follows the precedence, any signal set containing a lost required artifact or missing code yields `data_missing`, a cheat-check rejection without lost data yields `unrepairable`, `dead` + `could_not_check` never yields `data_missing`, and no sequence of updates, retries or new runs changes a stored `data_missing` outcome.
+**Test:** property-based (Hypothesis) - for generated signal sets the decision follows the precedence, any signal set containing a lost required artifact or missing code yields `data_missing` (`data_unavailable` or `code_unavailable`), a cheat-check rejection without lost data yields `unrepairable` / `fix_rejected`, `dead` + `could_not_check` never yields `data_missing`, every stored outcome carries exactly one reason code of its own outcome (none for `working`), an unknown or mismatched code is rejected, and no sequence of updates, retries or new runs changes a stored `data_missing` outcome.
 
 ### R8: Infrastructure failures are not paper outcomes
 
@@ -137,11 +143,15 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 
 #### Acceptance Criteria
 
-1. WHEN a run ends because its stage failed with error class `network_external` after all retries, or `infrastructure`, or because of R5.4, THEN the system SHALL close it at `reported` with no final outcome and the run status `could_not_check`, naming the failing stage and service.
-2. THE system SHALL NOT set `unrepairable` or any other final outcome on a run closed under criterion 1.
-3. WHEN a run is closed under criterion 1 THEN the system SHALL keep the target's schedule unchanged so the next check is due at its normal time.
+1. WHEN a run's stage fails with error class `infrastructure`, or with `network_external`, or because of R5.4, THEN the system SHALL retry the job with exponential backoff (default, proposal: 60 s base, factor 2), resuming the same run per R5, until the job has used `check_retry_limit` retries (default 3, proposal); this is ONE budget per job shared by stage-level `network_external` retries (R12.1, R12.5) and job-level retries, never a separate count per stage.
+2. WHEN the last allowed retry fails THEN the system SHALL set the job status `check_failed`, close the run with `closed_reason = check_failed`, the failure date, the failing stage and the failing service, and no final outcome; THE system SHALL NOT run `verifying` or report generation for that run.
+3. WHEN a run is closed under criterion 2 THEN the system SHALL keep the target's `target_schedules` row unchanged, so the paper waits for its next scheduled check.
+4. WHEN a run is closed under criterion 2 THEN the system SHALL leave the paper's latest outcome-bearing run unchanged, so the paper keeps its previous state, and SHALL expose the failure date on the closed run so reports and web-panel show "Last check failed on <date>".
+5. THE system SHALL NOT set `unrepairable` or any other final outcome on a run closed under criterion 2, and SHALL NOT enqueue a change notification for it.
+6. WHEN a confidential job ends `check_failed` THEN the system SHALL still enqueue `recipe_learning` and then `confidential_cleanup` (R20.6, with no report JSON or PDF required) and SHALL record the `check_failed` event (job, run, date, stage, service) for reports; THE system SHALL NOT write the editor's "check failed" outbox row itself (reports R15.8 writes it).
+7. THE retry count used by criterion 1 SHALL be stored on the job (`attempt_count`) and incremented once per retry of any kind, so that a job never exceeds `check_retry_limit` retries in total.
 
-**Test:** unit - for a stubbed stage failing with `infrastructure`, the run closes with status `could_not_check`, empty outcome and the stage named, and never with `unrepairable`.
+**Test:** unit - for a stubbed stage failing with `infrastructure`, the job is retried 3 times with backoff on the same run, then ends `check_failed` with the run closed, no outcome, the stage and service named, no `verifying` stage, no notification, an unchanged `target_schedules` row and the paper's previous outcome-bearing run unchanged; a job with two `network_external` stage retries and then an `infrastructure` failure gets only one more retry before `check_failed`; a confidential job ending `check_failed` gets `recipe_learning`, `confidential_cleanup` and one recorded `check_failed` event, and scheduler code writes no outbox row.
 
 ### R9: Per-target schedules
 
@@ -182,7 +192,7 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 3. WHEN a new event is stored THEN the system SHALL enqueue a `code_pulse` job with request source `event` for every paper whose most recent stored lock file contains that release or uses that Python version.
 4. WHEN an event-triggered job is enqueued THEN the system SHALL make it independent of the target's next scheduled time (it is claimable in the next night window per R2.2), and SHALL record the event ID on the job.
 5. THE system SHALL enqueue at most one job per paper per event.
-6. THE PyPI and end-of-life clients SHALL apply a timeout (default 30 s, proposal), a rate limit (default 5 requests/s, proposal), exponential backoff on network errors only and caching (default 6 h, proposal); IF a source is unavailable THEN the scan SHALL store no event for it and record `could_not_check` on the job.
+6. THE PyPI and end-of-life clients SHALL apply a timeout (default 30 s, proposal), a rate limit (default 5 requests/s, proposal), exponential backoff on network errors only and caching (default 6 h, proposal); IF a source is unavailable THEN the scan SHALL store no event for it and record `source_unavailable` with the source name on the job.
 
 **Test:** integration - with recorded PyPI and end-of-life responses and synthetic lock files, exactly the papers using the yanked release or the end-of-life Python get one `code_pulse` job each, and a rerun of the scan enqueues none.
 
@@ -192,13 +202,13 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 
 #### Acceptance Criteria
 
-1. WHEN a stage fails with error class `network_external` THEN the system SHALL set the job back to `queued` with `available_at` after an exponential backoff (default, proposal: 60 s base, factor 2, at most 5 attempts) and resume at the same stage.
+1. WHEN a stage fails with error class `network_external` THEN the system SHALL set the job back to `queued` with `available_at` after an exponential backoff (default, proposal: 60 s base, factor 2) and resume at the same stage, counting the retry against the job's single `check_retry_limit` budget (R8.1, R8.7).
 2. WHEN a stage fails with error class `environment` or `code` THEN the system SHALL NOT retry it and SHALL route the run to `repairing` per R4.4.
-3. WHEN a `link_pulse` run's stage fails with error class `environment` or `code` THEN the system SHALL end the run under R8.1, since a link pulse has no repair stage.
-4. WHEN retries for `network_external` are exhausted THEN the system SHALL end the run under R8.1.
+3. WHEN a `link_pulse` run's stage fails with error class `environment` or `code` THEN the system SHALL treat it as an infrastructure failure under R8, since a link pulse has no repair stage.
+4. WHEN retries for `network_external` are exhausted THEN the system SHALL close the run under R8.2.
 5. WHEN the `repairing` stage fails with error class `network_external` (for example the model API is down) THEN the system SHALL retry it at `repairing` per criterion 1, and SHALL NOT count the failure as a repair outcome.
 
-**Test:** unit - for each error class, a stubbed stage failure leads to the stated retry count and waits, the repair route or the infrastructure close; a `network_external` failure inside `repairing` resumes at `repairing`.
+**Test:** unit - for each error class, a stubbed stage failure leads to the stated retry count and waits, the repair route or the infrastructure close; a `network_external` failure inside `repairing` resumes at `repairing`; `network_external` retries at different stages of one job add up to at most `check_retry_limit` in total.
 
 ### R13: Deferring a job
 
@@ -253,8 +263,10 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 6. THE system SHALL NOT log the shared secret or the signature, and SHALL NOT write the submission's files anywhere a public run can read.
 7. WHEN a valid request arrives THEN the system SHALL insert the submission's `targets` row with the journal space's editor as owner in the editor's journal space (`journal_spaces`, owned by web-panel), or link to the existing target of the same submission ID, and SHALL link the resulting paper and run to that journal space.
 8. WHEN the `confidential_cleanup` job (R20.6) runs for a confidential run THEN the system SHALL delete the stored intake payload files and clear the object reference, keeping the `submission_intakes` metadata row.
+9. IF a confidential job arrives at the intake endpoint or the enqueue operation while `OPENAI_API_KEY_PRIVATE` is empty THEN the system SHALL refuse it with reason `private_key_missing` (intake: HTTP 503 with that reason; enqueue: `status = refused`, `reason = private_key_missing`), create no job and no run, and store no payload file or code.
+10. THE intake's shared secret SHALL be read from the environment variable `SUBMISSION_WEBHOOK_SECRET`, listed with an empty placeholder in `.env.example`.
 
-**Test:** integration - signed synthetic payloads create one confidential job and one editor-owned target in the editor's journal space, with the paper and run linked to it and `submission_intakes` holding only metadata and a reference; an unsigned, wrongly signed or stale request gets 401; a replay returns the same job ID and the same target; after `confidential_cleanup` runs the payload object is gone and not before.
+**Test:** integration - signed synthetic payloads create one confidential job and one editor-owned target in the editor's journal space, with the paper and run linked to it and `submission_intakes` holding only metadata and a reference; an unsigned, wrongly signed or stale request gets 401; a replay returns the same job ID and the same target; after `confidential_cleanup` runs the payload object is gone and not before; with `OPENAI_API_KEY_PRIVATE` empty a valid signed submission gets HTTP 503 `private_key_missing` and no job, run, `submission_intakes` row or stored object exists afterwards, and a confidential enqueue returns `refused` / `private_key_missing`.
 
 ### R17: Daily run limit per account
 
@@ -276,11 +288,13 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 
 #### Acceptance Criteria
 
-1. WHEN a `code_pulse` job is created from a schedule, an event or catch-up THEN the system SHALL set its requested level to a configurable default (default 1, proposal).
-2. WHEN a `code_pulse` job is created from the panel, Crew or a submission THEN the system SHALL use the requested level given by the caller, or the configured default if none is given.
-3. WHEN a `full_replication` job is created THEN the system SHALL set its requested level to 3.
+1. WHEN a `code_pulse` job is created from a schedule, an event or catch-up THEN the system SHALL set its requested level to 1.
+2. WHEN a `code_pulse` job is created from the panel or Crew THEN the system SHALL use the requested level given by the caller (0, 1 or 2), or 1 if none is given.
+3. WHEN a `full_replication` job is created THEN the system SHALL set its requested level to 3, and SHALL create it only on an explicit request from the panel or Crew (R2.5), claimable only in the night window (R2.3).
+4. WHEN a `code_pulse` job is created from a journal submission THEN the system SHALL set its requested level to 2 unless the intake payload names a lower level.
+5. IF a `code_pulse` request names level 3 THEN the system SHALL create a `full_replication` job instead.
 
-**Test:** unit - jobs created from each request source carry the stated requested level.
+**Test:** unit - jobs created from each request source carry the stated requested level: schedule, event and catch-up 1; panel and Crew the given level or 1; submission 2; a level-3 request becomes a night-only `full_replication` job.
 
 ### R19: Claim-mapping sub-step for levels 2 and 3
 
@@ -303,15 +317,15 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 
 #### Acceptance Criteria
 
-1. WHEN any run closes (a `code_pulse` or `full_replication` run after `verifying`, a `link_pulse` run after `link_check`, or any run with run status `could_not_check` (R8.1)) THEN the system SHALL enqueue exactly one `recipe_learning` job for that run, handled by repair-loop code connected with the repairer's database role; for a run that never reached `verifying` the job only records that it ran.
+1. WHEN any run closes (a `code_pulse` or `full_replication` run after `verifying`, a `link_pulse` run after `link_check`, or any run whose job ended `check_failed` after its last retry (R8.2)) THEN the system SHALL enqueue exactly one `recipe_learning` job for that run, handled by repair-loop code connected with the repairer's database role; for a run that never reached `verifying` the job only records that it ran.
 2. THE `recipe_learning` job SHALL carry only the run ID and the paper ID.
 3. WHEN a run is `confidential` THEN the `recipe_learning` job SHALL still be enqueued and SHALL only record that it ran (repair-loop creates no candidates for confidential runs).
 4. THE system SHALL start no confidential deletion for a run (R16.8, R21 and the other specs' deletions) except through that run's `confidential_cleanup` job.
 5. WHEN a `recipe_learning` job fails THEN the system SHALL retry it up to a configurable limit (default 3, proposal) and then mark it `failed`, which counts as terminal.
-6. WHEN a confidential run's report JSON is stored, its PDF rendering is terminal and its `recipe_learning` job is terminal THEN the system SHALL enqueue exactly one `confidential_cleanup` job, which calls each owner's deletion (code-pulse, repair-loop, resolver, verifier, reports, link-pulse, and R16.8 and R21 here) and records each call's result.
+6. WHEN a confidential run's report JSON is stored, its PDF rendering is terminal and its `recipe_learning` job is terminal, or its job ended `check_failed` and its `recipe_learning` job is terminal (R8.6), THEN the system SHALL enqueue exactly one `confidential_cleanup` job, which calls each owner's deletion (code-pulse, repair-loop, resolver, verifier, reports, link-pulse, and R16.8 and R21 here) and records each call's result.
 7. WHEN a run is not confidential THEN the system SHALL NOT enqueue a `confidential_cleanup` job.
 
-**Test:** integration - a run's end of `verifying`, a `link_pulse` run's end of `link_check` and a `could_not_check` close each create one `recipe_learning` job claimed under the repairer role; a job failing 3 times becomes `failed`; for a confidential run (including a confidential `link_pulse` run) `confidential_cleanup` is enqueued only once the report JSON is stored and PDF rendering and `recipe_learning` are terminal (including `failed` after retries), calls every owner's stubbed deletion once, and no deletion happens before it; a public run gets no cleanup job.
+**Test:** integration - a run's end of `verifying`, a `link_pulse` run's end of `link_check` and a job ending `check_failed` after its last retry each create one `recipe_learning` job claimed under the repairer role; a job failing 3 times becomes `failed`; for a confidential run (including a confidential `link_pulse` run) `confidential_cleanup` is enqueued only once the report JSON is stored and PDF rendering and `recipe_learning` are terminal (including `failed` after retries), calls every owner's stubbed deletion once, and no deletion happens before it; a public run gets no cleanup job.
 
 ### R21: Confidential stage logs
 
@@ -328,14 +342,6 @@ Tables: owns `jobs`, `runs`, `run_stages`, `target_schedules` (target, run type,
 
 ## Open questions
 
-1. Default requested level for a scheduled code pulse (contract ambiguity). - Recommendation: level 1 (R18.1); product.md says most jobs finish at levels 0 and 1, and level 2 needs claim extraction tokens on every run.
-2. "Two runs are never open for the same target" (contract ambiguity). - Recommendation: read target as paper (R6); a person or institution target fans out to many papers, and a per-target lock would serialize a whole lab's runs.
-3. Whether on-demand code pulses (panel, Crew, submission) wait for the night window. - Recommendation: no (R2.4); product.md promises editors "minutes" and the demo adds a paper live; the daily run limit bounds the cost.
-4. Confirm: event-triggered code pulses skip the target's schedule but wait for the night window (R2.2, R11.4), while product.md says affected papers are re-run "without waiting for the schedule". - Recommendation: confirm; the event still beats the monthly schedule by weeks, and the night window keeps expensive runs off the day queue.
-5. Confirm (D6, owned here): a fix rejected by the cheat check makes the run `unrepairable` unless `data_missing` applies (R7.6). - Recommendation: confirm; a run whose only working path hit a target constant has no honest fix to report.
-6. Confirm (D8, owned here): a run the engine itself cannot finish closes with status `could_not_check` and no outcome (R8), although product.md (Lifecycle of a run) says "The final state is one of four". - Recommendation: confirm; calling an outage `unrepairable` would break the honesty rule that "could not be checked" is distinct, and the four outcomes stay the only paper verdicts. The D7 missing-code rule (R7.7) is confirmed under code-pulse's Open questions.
-7. A deferred run (R13.5, also used while `claim_mapping` is pending per R19.4) holds the paper's one open run for up to a day and delays that paper's weekly link pulse until it reports. - Recommendation: accept; the delay is at most one day against a weekly cycle, and letting a link pulse run beside an open code pulse would break R6's single-writer guarantee for findings and reports.
-8. Webhook authentication (R16.2). - Recommendation: HMAC-SHA256 with a shared secret; OJS has no built-in signed webhook, so the test installation sends through a small plugin or Crew's bridge, both of which can sign. The secret's variable name must be added to `.env.example` by the task that implements R16.
-9. Whether submission intake belongs in the post-hackathon list (product.md Roadmap lists "webhook integration with journal submission systems (e.g. OJS)" as after the hackathon, while "what is real" shows it with a test OJS installation). - Recommendation: build it against the test installation as the contract says; a real journal integration stays post-hackathon.
-10. Which accounts own scheduled jobs for the daily limit (R17). - Recommendation: the target owner's account; demo and operator accounts are in the exempt list so the 30 demo papers always run.
-11. Where the intake endpoint runs (panel route handler or worker HTTP service). - Recommendation: a route handler in `apps/web` that only validates and enqueues; it fits "the panel only enqueues" and needs no public port on the worker host. Decide in design with web-panel.
+1. Cost: on-demand code pulses (panel, Crew, submission) do not wait for the night window. - Default applied: claimable at any time (R2.4); product.md promises editors minutes, and the daily run limit (R17) bounds the cost.
+2. Product: event-triggered code pulses skip the target's schedule but wait for the next night window, while product.md says affected papers are re-run "without waiting for the schedule". - Default applied: night window (R2.2, R11.4); the event still beats the monthly schedule by weeks and keeps expensive runs off the day queue.
+3. Policy: scheduled jobs count against the target owner's daily run limit; operator and demo accounts are exempt. - Default applied: R17 with the owner as requesting account and the exempt list R17.5, so the 30 demo papers always run.

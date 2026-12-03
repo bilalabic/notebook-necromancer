@@ -31,9 +31,9 @@ Run final states: **working**, **repaired**, **unrepairable**, **data missing**.
 - Necromancer fixes the plumbing, not the science. Formulas, parameters and data cleaning rules are never changed; such problems are flagged "needs the author's attention".
 - It never touches anyone's repository: no PRs, no pushes, no published code copies. The report carries the tried fixes; the decision stays with the scientist.
 - "Replicated" comes from measurement, not from the LLM. The repairer never sees target numbers; only the verifier does.
-- "Replicated on a sample" means the code runs and the method is consistent, not that the paper's number is exactly right. The report says so.
+- "Replicated on critical cells" means the cells behind the main results ran on the full data and matched; the rest of the notebook was not run. Level 2 never falls back to a sample; over its budget the claims are "could not be checked". The report says so.
 - Qualitative claims are labeled "LLM assessment, low confidence"; a human makes the final call.
 - "Link dead" and "could not be checked" are different states. If an external service is down, the report says so.
-- Public wording: "most of the code does not run", never "the papers are wrong". The board says "awaiting repair", not "dead".
+- Public wording: "most of the code does not run", never "the papers are wrong". Public labels are "Reproducible", "Reproducible with a tested fix", "Code or data unavailable", "Not automatically repairable" and "Not checked yet"; never "dead". No author pre-approval for the public board; every paper page has a one-click removal request.
 
 The full invariant list for code lives in `necro-rules.md`.

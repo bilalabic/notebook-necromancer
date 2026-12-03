@@ -205,9 +205,4 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 
 ## Open questions
 
-1. Whether HTTP 401 and 403 should be `could_not_check` (R2.4). - Recommendation: yes; many data hosts block bots or require sign-in, and calling those links dead would break the "dead vs could not check" rule.
-2. "Soft 404s" (a dead data URL that redirects to a host's home page with HTTP 200) are `alive` under R2. - Recommendation: accept for the hackathon; code-pulse's pre-download fails on such a URL and records it with evidence, without adding page-text heuristics to the link pulse.
-3. Which Wayback snapshot to choose (R4.2). - Recommendation: the 2xx snapshot closest to the publication date; it is the version the paper's code most likely read.
-4. Whether a dead code link on a code host should also try Wayback or a Zenodo–GitHub release. - Recommendation: no; product.md names Software Heritage for code, and a Zenodo release found by the resolver is already its own artifact; only code links outside code hosts use Wayback (R5.6).
-5. Whether `alive` -> `recovered` should count as `died` in change notifications (R8.3). - Recommendation: yes; the original address did die, and the card already says a copy was found.
-6. A dead Kaggle or Drive-hosted Colab notebook is `lost` at once (`no_archive_source`, R6.6). - Recommendation: accept; no public archive covers those hosts, and calling it "could not be checked" would retry forever.
+1. Wording: a link that was `alive` and is now `recovered` counts as "died" in change counts and notifications ("2 links died since last week"). - Default applied: R8.3 counts it as `died`; the finding card (R7.1) says a copy was found.

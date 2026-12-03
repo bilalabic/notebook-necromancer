@@ -1,0 +1,358 @@
+# Crew Task Runner plan for code-pulse (Crew 0.14.1 decompose_yaml). Same steps and order as tasks.md.
+# Prerequisite: worker-foundation is merged. Every step edits files only; the runner runs
+# `python scripts/verify.py` and commits. W = services/worker/src/necromancer_worker/code_pulse,
+# T = services/worker/tests.
+agents:
+  t01-types:
+    agent: necro-builder
+    timeout: "45m"
+    description: "Shared types for code_pulse"
+    prompt: |
+      Task 1 of .kiro/specs/code-pulse/tasks.md. Create services/worker/src/necromancer_worker/code_pulse/__init__.py and code_pulse/types.py with the enums and frozen slots dataclasses listed in design.md "Components and interfaces / types.py" (RevisionSource, RevisionRole, InstallPath, CellStatus, ReasonCode, Commit, RevisionChoice, LinkResult, Artifact, PaperInfo, Cell, CellRecord, ExecutionResult, EnvironmentRecord, CodeRun). Add services/worker/tests/test_code_pulse_types.py: enum values equal the contract strings (pinned_to_publication_date, unpinned, repaired; publication_date, earliest_commit, current; ok, error, timeout, not_run; code_unavailable, data_unavailable) and dataclasses are frozen. Requirements: R9.6, R1.10, R14.3.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t02-ports:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Ports (Protocols) and in-memory fakes"
+    prompt: |
+      Task 2 of .kiro/specs/code-pulse/tasks.md. Create W/ports.py with the runtime_checkable Protocols PaperStore, CodeSource, LinkChecker, CriticalCellSource, PackageIndex, CodePulseStore and RunLevelWriter exactly as in design.md "ports.py" (W = services/worker/src/necromancer_worker/code_pulse). Create W/testing.py with in-memory fakes FakePaperStore, FakeCodeSource (synthetic repo trees with scripted commit lists), FakeLinkChecker (scripted LinkResult per artifact, records every call and its force_fresh flag), FakeCriticalCells, FakePackageIndex (release histories with upload times), FakeRunLevelWriter (records calls), NoopRunLevelWriter and FakeCodePulseStore (claim_environment_build grants one claim per lock hash). Import only code_pulse.types and necromancer_worker.core. Tests in services/worker/tests/test_code_pulse_testing.py: each fake is an instance of its Protocol, force_fresh is recorded, a second build claim for the same lock hash returns False. Requirements: R1.9, R2.5, R4.2, R10.3, R16.3.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t03-migration:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    force_approval: true
+    description: "Migration: code-pulse tables in schema engine (adds a migration)"
+    prompt: |
+      Task 3 of .kiro/specs/code-pulse/tasks.md. This step adds a database migration and needs human approval. Create supabase/migrations/20261204010000_code-pulse_tables.sql with the tables engine.code_runs, engine.cells, engine.environments, engine.executions, engine.cell_runs and engine.downloads exactly as in design.md "Data model" (types, primary keys, check constraints, unique lock_hash, engine.code_runs.achieved_level with a 0-3 check). No foreign key or any other reference to a table this spec does not own (in particular none to runs, papers or artifacts: those come from other specs' later migrations, and a reference would break the migration). Add the grants listed there (necro_code_pulse all DML; necro_verifier, necro_repairer, necro_reporter SELECT on cells; necro_scheduler, necro_reporter, necro_repairer SELECT on environments and code_runs; necro_repairer, necro_reporter SELECT on cell_runs and executions). The roles and schema engine come from worker-foundation's first migration; do not create or alter other specs' tables. Add services/worker/tests/test_code_pulse_migration.py marked `db` that applies migrations with necromancer_worker.core.migrate and asserts the tables, check constraints and per-role privileges, and that no column is named like a claim value, unit or tolerance, and that no foreign key points outside the code-pulse tables. Requirements: R2.5, R9.6, R10.4, R10.7, R14.3, R16.4, R19.2, R21.2.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t04-pg-store:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports, t03-migration]
+    description: "Postgres CodePulseStore for own tables"
+    prompt: |
+      Task 4 of .kiro/specs/code-pulse/tasks.md. Create W/pg_store.py: PgCodePulseStore implementing ports.CodePulseStore on necromancer_worker.core.db with role necro_code_pulse, using parameterized queries only. claim_environment_build inserts a `building` row with ON CONFLICT DO NOTHING and returns whether this call inserted it. set_achieved_level updates engine.code_runs.achieved_level only (never the runs table). delete_run_rows deletes only the run's cells, cell_runs, executions, downloads and its confidential environment. Add services/worker/tests/test_code_pulse_pg_store.py marked `db`: round trips, two concurrent connections racing for one lock hash give exactly one True, delete_run_rows leaves other runs untouched. Requirements: R2.5, R10.3, R10.4, R10.7, R14.3, R19.5.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t05-secrets-mask:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Shared secret-pattern list, masking, truncation"
+    prompt: |
+      Task 5 of .kiro/specs/code-pulse/tasks.md. Create W/data/secret_patterns.json (regexes for OpenAI, AWS, GitHub, Google, Kaggle and Hugging Face key formats and key|token|secret|password = "<value>" assignments) and W/secrets_mask.py with load_patterns(), mask(text) -> str using one fixed mask text, truncate(text, max_bytes) -> Truncated(text, original_size, truncated), and register_logging_hook() that passes the loaded patterns to necromancer_worker.core.logging.register_secret_patterns. This list is the shared one reports will cite. Tests in T/test_code_pulse_secrets_mask.py: Hypothesis - generated text with embedded synthetic key-shaped strings never keeps them after mask; mask is idempotent; truncation records size and marker; a log record passing through the hook is masked. Use only obviously fake key strings built in the test. Requirements: R13.2, R13.3.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t06-revision:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Primary revision choice"
+    prompt: |
+      Task 6 of .kiro/specs/code-pulse/tasks.md. Create W/revision.py with choose_revision(commits, publication_date) -> RevisionChoice. First normalise every commit date to UTC (astimezone(timezone.utc)); reject naive datetimes with ValueError. Then: the last commit whose UTC commit date is on or before the publication date (source publication_date); if none, the earliest commit with source earliest_commit and reason "no_commit_before_publication"; for an empty history source current with sha None. Tests in T/test_code_pulse_revision.py with Hypothesis over generated timezone-aware commit lists (mixed UTC offsets) and dates, plus examples for each branch and one where the local date and the UTC date differ. Requirements: R1.10, R1.11, R1.12.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t07-notebook-links:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "GitHub notebook URL mapping"
+    prompt: |
+      Task 7 of .kiro/specs/code-pulse/tasks.md. Create W/notebook_links.py with map_notebook_url(url) -> GitHubNotebookRef | None (owner, repo lowercased, ref or None, path) for github.com blob URLs, raw.githubusercontent.com URLs, nbviewer.org/github URLs and colab.research.google.com/github URLs; return None for Drive-hosted Colab and Kaggle URLs. Standard library only (urllib.parse). Tests in T/test_code_pulse_notebook_links.py with synthetic owner/repo/path values: the four forms of one notebook map to the same repo and path; other URLs give None. Requirement: R1.13.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t08-snapshot:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports, t06-revision, t07-notebook-links]
+    description: "Snapshot fetch decision and fetch"
+    prompt: |
+      Task 8 of .kiro/specs/code-pulse/tasks.md. Create W/snapshot.py with decide_code_address(link, paper) and fetch_snapshot(ctx, ports, retry_after_outage) as in design.md: alive -> original address, recovered -> recovered address and source recorded, dead with lost -> level-0 label "missing: code link", outcome data_missing, reason code_unavailable, finding with the original address; code_link_not_found without a notebook artifact -> same data_missing result; any could_not_check -> error class network_external, never data_missing; notebook targets (Kaggle, Colab, GitHub notebook) use the notebook artifact; on retry after dead + could_not_check call check_and_recover with force_fresh=True first; check out the revision from revision.choose_revision; record sha, commit date and revision_source; infrastructure errors from the blobstore or fetch dest give error class infrastructure and no outcome. Use only ports, types, revision, notebook_links and core. Tests in T/test_code_pulse_snapshot.py with the fakes cover each branch and assert FakeCodeSource saw no write. Requirements: R1.1-R1.9, R1.14.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t09-notebooks:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports]
+    description: "Notebook selection and cells rows"
+    prompt: |
+      Task 9 of .kiro/specs/code-pulse/tasks.md. Create W/notebooks.py: select_notebooks(root, artifacts, cap) (notebook artifacts win; else every .ipynb outside .ipynb_checkpoints in lexical order, cap optional with skipped paths recorded; no notebook -> label "missing: notebook"), kernel_language(nb) and "missing: Python kernel (<language>)" labels, and cells_of(path, nb_json, snapshot_id) -> list[Cell] with stable ids (nbformat cell id when present, else sha256 of path, index and source, first 16 hex chars), written through CodePulseStore.put_cells. Parse notebooks with the stdlib json module. Tests in T/test_code_pulse_notebooks.py with synthetic notebooks in tmp_path. Requirements: R2.1-R2.5.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t10-static-scan:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Level-0 static scan"
+    prompt: |
+      Task 10 of .kiro/specs/code-pulse/tasks.md. Create W/static_scan.py with scan(root, notebooks) -> ScanResult (imports with top-level module names, data URLs, file paths read by the code, `%pip`/`!pip install` lines, and per-cell lists for later level-2 budgets). Use ast.parse only; strip lines starting with % or ! before parsing and record them; never import, exec or eval anything. Data URLs are string literals starting with http:// or https:// that end with a data suffix or are passed to reader calls (read_csv, read_excel, read_parquet, read_json, open, urlretrieve, get, load); file paths are string literals passed to those readers. Tests in T/test_code_pulse_static_scan.py with synthetic notebooks and .py files, including one whose module would create a marker file on import: the marker must not exist after the scan. Requirements: R3.1, R3.2, R3.6, R6.4.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t11-level0:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-static-scan]
+    description: "Level-0 label"
+    prompt: |
+      Task 11 of .kiro/specs/code-pulse/tasks.md. Create W/level0.py with level0_label(scan, resolvable, links, data_files, duration_s) -> Level0(label, achieved, missing). Label "Ready to run" only when every package is resolvable, no data URL is dead and no file path is missing (missing = absent from the snapshot and from the paper's data artifacts); else "missing: " followed by groups "packages: a, b; data links: ...; files: ..." in that order, items sorted. achieved is True only for "Ready to run"; duration is kept. Tests in T/test_code_pulse_level0.py assert exact label strings. Requirements: R3.3, R3.4, R3.5.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t12-code-urls:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports, t10-static-scan]
+    description: "Data URLs found in code become artifacts"
+    prompt: |
+      Task 12 of .kiro/specs/code-pulse/tasks.md. Create W/code_urls.py with register_code_urls(paper_id, run_id, scan, store: PaperStore, checker: LinkChecker) -> list[LinkResult]: normalize each data URL (lowercase scheme and host, drop fragment), add it through PaperStore.add_code_data_url only if no artifact of the paper has that normalized URL, then call checker.check_and_recover for every code-found URL. Tests in T/test_code_pulse_code_urls.py with the fakes: new URLs added once, existing not duplicated, every URL checked, two scans leave the same artifact set. Requirements: R4.1-R4.4.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t13-deps-requirements:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "requirements.txt parser and printer"
+    prompt: |
+      Task 13 of .kiro/specs/code-pulse/tasks.md. Create W/deps_requirements.py with parse_requirements(text, include) -> ParsedDeps(requirements, missing) using packaging.requirements.Requirement (packaging is pinned by worker-foundation), honouring specifiers, extras, markers and `-r` includes (include callback returns the included text or None), ignoring comments and blank lines; unparseable lines and local-path or VCS lines not present in the snapshot go to missing; and format_requirements(deps) -> str. Results are deterministic (sorted by canonical name). Tests in T/test_code_pulse_deps_requirements.py: Hypothesis strategies generate requirement sets and files; parse(format(x)) == x; invalid lines land in missing. Requirements: R5.2, R5.5, R5.6.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t14-deps-files:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t13-deps-requirements]
+    description: "Dependency file order, environment.yml, pyproject.toml"
+    prompt: |
+      Task 14 of .kiro/specs/code-pulse/tasks.md. Create W/deps_files.py: find_dependency_file(root, notebook_dir) searching from the notebook directory up to the root, nearest first, in the order requirements.txt, environment.yml, pyproject.toml, returning the file and its kind; parse_environment_yml(text, mapping) with yaml.safe_load (PyYAML pinned by worker-foundation) reading the pip section and conda dependencies, mapping conda names through the import-to-package mapping passed in and recording unmapped names as missing; parse_pyproject(text) with tomllib reading project.dependencies and tool.poetry.dependencies (python key excluded). Tests in T/test_code_pulse_deps_files.py with synthetic files in tmp_path. Requirements: R5.1, R5.3, R5.4, R5.6.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t15-deps-imports:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-static-scan, t13-deps-requirements]
+    description: "Import-derived dependencies and data tables"
+    prompt: |
+      Task 15 of .kiro/specs/code-pulse/tasks.md. Create W/data/import_to_package.json (at least sklearn->scikit-learn, cv2->opencv-python, PIL->Pillow, yaml->PyYAML, bs4->beautifulsoup4, plus common conda-name entries; no paper values), W/data/stdlib_modules.json (top-level stdlib module names per Python minor 3.7-3.12) and W/deps_imports.py with load_import_map(), load_stdlib(minor) and derive_from_imports(scan, local_modules, stdlib, mapping) -> ParsedDeps (mapped top-level imports minus stdlib minus local modules, plus packages from pip lines, deterministic) and cutoff_for_imports(publication_date, commit_date). Tests in T/test_code_pulse_deps_imports.py: Hypothesis - result equals the set formula independent of order and duplicates; the five required entries exist; cutoff is the earlier date. Requirements: R6.1-R6.6.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t16-pyversion:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Python version choice"
+    prompt: |
+      Task 16 of .kiro/specs/code-pulse/tasks.md. Create W/data/python_releases.json (first stable release date per CPython minor 2.7 and 3.5-3.12) and W/pyversion.py with choose_python(publication_date, declared, available, releases) -> PythonChoice(chosen, used, declared, reason): if declared (environment.yml python=, requires-python, runtime.txt, .python-version) is satisfiable by an available image, use the newest such; else reason declared_python_unavailable and the date rule (newest minor released on or before the date); if that image is missing, use the oldest available newer one and keep both. Also parse_declared(root) reading those four sources. Tests in T/test_code_pulse_pyversion.py use a synthetic release table passed in. Requirements: R7.1-R7.3, R7.5, R7.6, R20.3.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t17-timemachine:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports, t13-deps-requirements]
+    description: "Time machine cutoff, commands, lock verification"
+    prompt: |
+      Task 17 of .kiro/specs/code-pulse/tasks.md. Create W/timemachine.py with cutoff_date(paper, revision, derived_from_imports) (never later than the publication date), compile_command(cutoff, python, req_file, index_url) and install_command(...) returning argument lists for `uv pip compile`/`uv pip install` with --exclude-newer <cutoff>T23:59:59Z when a cutoff is given, parse_lock(text) -> list[Pin], verify_cutoff(pins, cutoff, index: PackageIndex) -> CutoffCheck (fails naming the first pin uploaded after the cutoff; an Unavailable answer gives error class network_external), and lock_hash(lock_text, python, platform). Tests in T/test_code_pulse_timemachine.py: Hypothesis over FakePackageIndex histories and dates - every accepted lock has all upload times at or before the cutoff and the cutoff never exceeds the publication date; a newer-only requirement fails with that name; commands contain --exclude-newer. Requirements: R8.1-R8.4.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t18-sandbox-spec:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types, t05-secrets-mask]
+    description: "Container specs with isolation and limits"
+    prompt: |
+      Task 18 of .kiro/specs/code-pulse/tasks.md. Create W/sandbox/__init__.py and W/sandbox/spec.py with Limits, RunMounts, ContainerSpec (a dataclass plus to_api_body() producing the Docker Engine create body) and builders notebook_spec, sample_spec, probe_spec and install_spec following design.md "Sandbox": user 10001:10001, ReadonlyRootfs, CapDrop ALL, no-new-privileges, not privileged, NetworkMode none (install: necro_index plus HTTPS_PROXY), PidsLimit, NanoCpus, Memory = MemorySwap, tmpfs /tmp and /work sized by the disk limit, only volume mounts of necro_runs, necro_envs, necro_data with a subpath, label necro.managed=true, ExtraHosts and the sysctl net.ipv4.ip_unprivileged_port_start for the data server. Env: build it only from the exact name list in design.md "Sandbox" (HOME, LANG, PYTHONHASHSEED, SSL_CERT_FILE, REQUESTS_CA_BUNDLE, NECRO_CELL_TIMEOUT_S, NECRO_KERNEL_NAME, NECRO_LEVEL, NECRO_CELL_IDS, NECRO_UNTIL_CELL, NECRO_CHECKPOINT, NECRO_OUT_MAX_BYTES, NECRO_FILE_TYPES; install only HTTPS_PROXY, HTTP_PROXY, UV_INDEX_URL, UV_EXCLUDE_NEWER); never accept a name by prefix; raise SpecError for any other name or for a value matching the shared secret patterns; builders take all values as arguments and never read os.environ. Tests in T/test_code_pulse_sandbox_spec.py: Hypothesis over generated requests asserts every invariant; a Hypothesis test draws from the worker-foundation secret variable names (database URLs, S3 access and secret keys, OPENAI_API_KEY_PUBLIC, OPENAI_API_KEY_PRIVATE, TELEGRAM_BOT_TOKEN and any other Secret field of core.settings) plus synthetic secret-shaped values and asserts each is refused; a monkeypatched os.environ with secrets leaves the built spec unchanged; an unknown NECRO_-prefixed name is refused. Requirements: R9.7, R12.1, R12.2, R12.5, R13.1.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t19-sandbox-engine:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports, t18-sandbox-spec]
+    description: "ContainerEngine Protocol and gate client"
+    prompt: |
+      Task 19 of .kiro/specs/code-pulse/tasks.md. Create W/sandbox/engine.py with the ContainerEngine Protocol (create, start, wait, logs, remove only) and GateEngine(base_url, client: httpx.Client) calling POST /containers/create, POST /containers/{id}/start, POST /containers/{id}/wait, GET /containers/{id}/logs, DELETE /containers/{id}?force=true&v=true on the gate URL from settings NECRO_GATE_URL; 403 or connection failures raise EngineUnavailable (mapped to error class infrastructure); a 404 on create for a missing image raises ImageMissing. Add FakeContainerEngine to W/testing.py (records specs and operations, scripted wait results). Tests in T/test_code_pulse_sandbox_engine.py use httpx.MockTransport. Requirements: R12.4, R12.6.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t20-gate-policy:
+    agent: necro-builder
+    timeout: "45m"
+    description: "Docker socket gate policy (pure, stdlib)"
+    prompt: |
+      Task 20 of .kiro/specs/code-pulse/tasks.md. Create services/sandbox/conftest.py that inserts the services/sandbox directory at the front of sys.path (pathlib, no other side effects) so tests can import gate, egress and necro_sandbox. Create services/sandbox/gate/__init__.py and services/sandbox/gate/policy.py (standard library only, Python 3.12) with decide(method, path, query, body, labels_of) -> Decision(allowed, reason, rewritten_body) implementing design.md Decision 1: only POST /containers/create, POST /containers/{id}/start, POST /containers/{id}/wait, GET /containers/{id}/logs, DELETE /containers/{id} and GET /_ping (optional /v1.xx prefix). Create bodies are checked against allow-lists of keys, not deny-lists: a top-level key outside the design's list or a HostConfig key outside its list is refused (this covers Privileged, CapAdd, Devices, Binds, Runtime, CgroupParent, PidMode, IpcMode, UsernsMode, VolumesFrom, DeviceRequests and any unknown key); values are checked as in Decision 1: SecurityOpt exactly ["no-new-privileges"], CapDrop exactly ["ALL"], Sysctls only net.ipv4.ip_unprivileged_port_start, Ulimits only nofile and nproc within policy maxima, Mounts only named volumes necro_runs, necro_envs, necro_data with a subpath or tmpfs, NetworkMode none or necro_index, numeric non-root User, ReadonlyRootfs true, image in the allow-list, limits present and within GatePolicyConfig maxima. The managed label is added on create; the other four operations require it (labels_of callback). Tests in services/sandbox/tests/test_gate_policy.py with Hypothesis: random methods and paths outside the allow-list are refused; one property test per allowed key mutates only that key to a disallowed value and asserts refusal; a property test adds a random unknown top-level or HostConfig key (and each named dangerous key) to a valid body and asserts refusal; a valid body is allowed and labelled. Requirement: R12.4.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t21-gate-server:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-gate-policy]
+    force_approval: true
+    description: "Gate HTTP server and its Dockerfile pinned by digest (attended, with shell)"
+    prompt: |
+      Task 21 of .kiro/specs/code-pulse/tasks.md. ATTENDED step with a shell: a human approves it and you may run `docker buildx imagetools inspect` to resolve digests and `docker build` to check the image; do not run git. Create services/sandbox/gate/necro_gate.py: a stdlib http.server ThreadingHTTPServer that applies policy.decide to each request and forwards allowed ones to the Docker Engine over a Unix socket (path from NECRO_GATE_DOCKER_SOCKET, default /var/run/docker.sock) using http.client with a socket-connected HTTPConnection subclass; refused requests get 403 with the reason and never reach upstream; container labels are looked up through the upstream inspect call internally (not exposed). Create services/sandbox/gate.Dockerfile FROM python:3.12-slim@sha256:<multi-arch index digest you resolved>, copying gate/ and running it as a non-root user in the docker group by GID argument. Tests in services/sandbox/tests/test_gate_server.py run the server on a loopback port with a fake upstream (an in-process HTTP server reachable through an injected connection factory) and check forwarding and refusal; services/sandbox/tests/test_dockerfile.py (create or extend) asserts every FROM in gate.Dockerfile carries an @sha256: digest. Requirement: R12.4.
+      Rules: run shell commands only with argument lists for the docker checks above; no git, no push. Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any services/worker dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Run `python scripts/verify.py` before finishing. Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t22-egress-proxy:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-gate-policy]
+    description: "Allow-listing CONNECT proxy for install containers"
+    prompt: |
+      Task 22 of .kiro/specs/code-pulse/tasks.md. Create services/sandbox/egress/__init__.py and services/sandbox/egress/necro_egress.py (stdlib only): is_allowed(method, target, allowed_hosts) and a threading CONNECT proxy that tunnels only `CONNECT host:443` for hosts in NECRO_EGRESS_ALLOWED_HOSTS (comma-separated, exact host match) and answers 403 to everything else (other hosts, ports, plain HTTP methods). Tests in services/sandbox/tests/test_egress.py: is_allowed table tests plus a loopback test where an allowed CONNECT reaches a local echo server through an injected resolver and a refused one gets 403. Requirement: R9.7.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t23-sandbox-image:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-gate-policy]
+    force_approval: true
+    description: "Sandbox Dockerfile pinned by digest and hashed tool lock (attended, with shell)"
+    prompt: |
+      Task 23 of .kiro/specs/code-pulse/tasks.md. ATTENDED step with a shell: a human approves it; you may run `docker buildx imagetools inspect`, `uv pip compile --generate-hashes` and `docker buildx build --platform linux/amd64,linux/arm64` (no push); do not run git. It adds pinned dependencies of the sandbox image only; it does not touch services/worker dependencies or any uv lock. Create services/sandbox/tool-requirements.in listing papermill, nbclient, nbformat, ipykernel, jupyter_client, pyarrow and dill with exact `==` versions, and generate services/sandbox/tool-requirements.lock from it with `uv pip compile --python-version 3.12 --generate-hashes` (full transitive lock, every line with --hash). Create services/sandbox/Dockerfile per design.md Decision 4: FROM python:3.12-slim@sha256:<multi-arch index digest>, COPY --from=ghcr.io/astral-sh/uv@sha256:<digest> /uv /usr/local/bin/uv, ARG PAPER_PYTHON, create /opt/necro venv and install tool-requirements.lock with --require-hashes, `uv python install ${PAPER_PYTHON}` into /opt/python, copy necro_sandbox/, create user 10001, no ENV holding secrets, ENTRYPOINT the in-container runner. Build it once for both platforms to confirm. Tests in services/sandbox/tests/test_dockerfile.py (create or extend) parse the files: ARG present, non-root USER, every FROM and COPY --from carries an @sha256: digest, every requirement in the .in file uses ==, every package line in the .lock has at least one --hash. Requirements: R20.1, R20.2, R14.1.
+      Rules: run shell commands only with argument lists for the checks above; no git, no push. Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any services/worker dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Run `python scripts/verify.py` before finishing. Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t24-incontainer-runner:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t23-sandbox-image]
+    description: "In-container runner: papermill execution and records"
+    prompt: |
+      Task 24 of .kiro/specs/code-pulse/tasks.md. Create services/sandbox/necro_sandbox/__init__.py and necro_sandbox/run.py. Import papermill only inside functions with importlib.import_module (the module must import with the standard library alone). Implement: clear_outputs(nb_json), build_records(executed_nb_json, timeout_cells) -> list of dicts (cell_id, status ok|error|timeout|not_run, duration from papermill metadata, error type, message, traceback), select_out_files(dir, allowed_suffixes, max_bytes), and main() that copies /input to /work, runs papermill with execution_timeout from NECRO_CELL_TIMEOUT_S and the given kernel, stops at the first error and writes /out/executed.ipynb and /out/cells.json. Tests in services/sandbox/tests/test_run_records.py use synthetic executed-notebook JSON (no papermill needed). Requirements: R14.1-R14.5, R13.4.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t25-dataserver:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t24-incontainer-runner]
+    description: "Loopback data server inside the sandbox"
+    prompt: |
+      Task 25 of .kiro/specs/code-pulse/tasks.md. Create services/sandbox/necro_sandbox/dataserver.py (stdlib only): load_manifest(path) mapping (scheme, host, path, query) to a file under the data root, resolve(manifest, url) -> Path | None, and serve(manifest, data_root, cert_file, key_file) starting HTTP on 127.0.0.1:80 and HTTPS on 127.0.0.1:443 (ssl module) in threads; unknown URLs close the connection; files are served read-only, no directory listing. Tests in services/sandbox/tests/test_dataserver.py: resolve table tests, and a loopback HTTP server on a free port serves a manifest file and refuses an unknown path; assert the bind address is 127.0.0.1. Requirements: R11.3, R11.10.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t26-datacert:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Per-run CA and leaf certificate"
+    prompt: |
+      Task 26 of .kiro/specs/code-pulse/tasks.md. Uses the `cryptography` package, which worker-foundation pins (design.md Decision 10); do not add it. Create W/datacert.py with make_run_certificates(hosts, clock, dest_dir) -> RunCerts(ca_pem_path, cert_path, key_path): a new CA key and certificate and a leaf certificate with exactly the given DNS names as SANs, both valid for one day from clock.now(), files written only under dest_dir with mode 0o600 for keys. Tests in T/test_code_pulse_datacert.py with a fixed clock and synthetic host names verify SANs, validity window, issuer chain and file locations. Requirement: R11.10.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t27-checkpoint:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t24-incontainer-runner]
+    description: "Level-3 checkpoints in the sandbox"
+    prompt: |
+      Task 27 of .kiro/specs/code-pulse/tasks.md. Create services/sandbox/necro_sandbox/checkpoint.py (stdlib at import time; dill only through the kernel): CheckpointStore(dir) writing after each completed cell the cell records so far and, when the kernel's dill.dump_session succeeds, a state file; resume_plan(store, n_cells) -> ResumePlan(start_index, restore_state, resumed_from_checkpoint); a serializer callback so tests can fail serialization, which records snapshot_unavailable. Tests in services/sandbox/tests/test_checkpoint.py with a fake serializer: resume at k+1 with state, at 0 without and resumed_from_checkpoint False, snapshot_unavailable recorded on failure. Requirements: R17.2, R17.3, R17.4, R17.6.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t28-sample:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types, t24-incontainer-runner]
+    description: "Level-1 row-limited samples"
+    prompt: |
+      Task 28 of .kiro/specs/code-pulse/tasks.md. Create W/sample.py with build_sample(src, dest, n_records) -> SampleResult(sample_applied, records_kept) for .csv, .tsv (header kept, csv module) and .jsonl (first n lines); other suffixes return sample_applied False and copy nothing; .parquet returns a request for the sandbox helper. Create services/sandbox/necro_sandbox/sample_parquet.py (pyarrow imported with importlib inside main) writing the first n rows of a Parquet file. Tests in T/test_code_pulse_sample.py: Hypothesis over generated rows - the sample is header plus a prefix of the source and never contains a row absent from the source; unknown formats are not sampled. Requirements: R15.2, R15.3, R15.8.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t29-sandbox-runner:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-sandbox-engine, t05-secrets-mask, t24-incontainer-runner]
+    description: "SandboxRunner on top of ContainerEngine"
+    prompt: |
+      Task 29 of .kiro/specs/code-pulse/tasks.md. Create W/sandbox/runner.py with SandboxRunner(engine, blob, settings, clock) and methods run_install, run_notebook, run_until, run_sample_helper and probe_images as in design.md. Each run: build the spec (sandbox.spec), create, start, wait with the level's wall time (on timeout remove the container and set stopped_by "time_limit"), read logs (capped), always remove, read /out from the run directory, drop files outside the allow-list or above CODE_PULSE_FILE_MAX_MB (record name and size), truncate cell outputs above CODE_PULSE_OUTPUT_MAX_KB, mask all text with secrets_mask, upload to the blobstore, return ExecutionResult. EngineUnavailable gives error class infrastructure; probe_images uses only create and remove; nothing pulls images. Add FakeSandboxRunner to W/testing.py. Tests in T/test_code_pulse_sandbox_runner.py use FakeContainerEngine and a tmp run directory. Requirements: R12.3, R13.3-R13.5, R14.3, R14.6, R14.7, R20.3, R20.4.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t30-environment:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t29-sandbox-runner, t17-timemachine, t16-pyversion, t14-deps-files, t15-deps-imports]
+    description: "Install chain and environment cache"
+    prompt: |
+      Task 30 of .kiro/specs/code-pulse/tasks.md. Create W/environment.py with build_environment(ctx, plan, runner, store, index) -> EnvOutcome and environment_info(env, log_excerpt). Chain: compile with cutoff, verify_cutoff, hash, cache lookup (hit: no install), claim the build (lost claim: return deferred with not_before now+30 s), install -> pinned_to_publication_date; else compile and install without cutoff keeping specifiers -> unpinned; else environment error with the install log excerpt; a repairer-changed dependency list records repaired. Store lock file and logs in the blobstore, package list in the store, engine-added packages separately, environment id and lock hash on the code run. Environments built by confidential runs are saved with confidential true and never returned by lookups; confidential runs may reuse non-confidential ones. Tests in T/test_code_pulse_environment.py with FakeSandboxRunner, FakeCodePulseStore and FakePackageIndex. Requirements: R7.4, R9.1-R9.6, R10.1-R10.7, R19.4, R19.7.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t31-datafetch:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports, t05-secrets-mask]
+    description: "Data pre-download in the worker"
+    prompt: |
+      Task 31 of .kiro/specs/code-pulse/tasks.md. Create W/datafetch.py with predownload(ctx, artifacts, checker, http, blob, budget_bytes, retry_after_outage) -> DataOutcome and request_predownload_for(address, ...) used by the repair service. Use necromancer_worker.core.http.HttpClient (an Unavailable result means network_external); download from the alive or recovered address; write files by sha256 with a manifest (URL, file, size, hash); lost -> data_missing with reason data_unavailable and the artifact named; could_not_check anywhere -> network_external, never data_missing; on retry after dead + could_not_check call check_and_recover with force_fresh=True; stop and report budget_exceeded:download when the byte budget is passed (check Content-Length first, then stream). Never execute snapshot code; never create or substitute data. Tests in T/test_code_pulse_datafetch.py with httpx.MockTransport injected into core.http.HttpClient and FakeLinkChecker. Requirements: R11.1, R11.2, R11.4-R11.9, R16.6.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t32-celldeps:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-static-scan]
+    description: "Cell def-use graph and level-2 closure"
+    prompt: |
+      Task 32 of .kiro/specs/code-pulse/tasks.md. Create W/celldeps.py with defs_uses(source) -> (defined names, used names, imports, files written, files read) via ast, and closure(cells, critical_ids) -> list of cell ids in notebook order containing each critical cell and every earlier cell that defines a name, import or file used by a selected cell (transitively), never a later cell. Tests in T/test_code_pulse_celldeps.py: Hypothesis over generated def-use graphs asserts the result contains the critical cells, is closed under dependencies, contains no later definer and keeps order. Requirements: R16.1, R16.2.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t33-levels:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t29-sandbox-runner, t28-sample, t32-celldeps, t31-datafetch, t30-environment]
+    description: "Level orchestration and achieved_level"
+    prompt: |
+      Task 33 of .kiro/specs/code-pulse/tasks.md. Create W/levels.py with run_levels(ctx, deps) -> LevelsOutcome and record_achieved(run_id, level, store, writer: RunLevelWriter), the single writer of achieved_level: it sets engine.code_runs.achieved_level through store.set_achieved_level and then calls writer.write_achieved_level (FakeRunLevelWriter in tests). Run levels 1..requested in order, skipping levels already in code_runs.levels_completed (resume), stopping at the first level that does not complete. Level 1: every selected notebook on samples. Level 2: if no critical_cells and no no_mapped_claims yet, return deferred with not_before now + CODE_PULSE_MAPPING_RECHECK_S (default 60) until CODE_PULSE_MAPPING_TIMEOUT_S (default 600) from the first deferral, then skip with "critical cells timeout"; no_mapped_claims skips; else run celldeps.closure on full data only, within the level-2 wall time and download budget, recording budget_exceeded with the budget name. Pass only cell identifiers to the runner. Level 3: full data with checkpoints. Never write achieved_level above requested or completed; store the verified name==version list when a level completes. Tests in T/test_code_pulse_levels.py with fakes. Requirements: R10.5, R15.1, R15.4-R15.7, R16.1, R16.3-R16.7, R17.1, R17.5.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t34-current-version:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t33-levels, t06-revision]
+    description: "Current-version check at level 1"
+    prompt: |
+      Task 34 of .kiro/specs/code-pulse/tasks.md. Create W/current_version.py with check_current_version(ctx, deps) -> CurrentVersionResult: when the default-branch head differs from the primary revision and the source has history, check out the head, build the environment with the same chain and run level 1 on samples; store the execution with role current_version, head sha and date; never change outcome, reason code or achieved_level and never request repair; same commit or revision_source current: record "current version equals the primary revision" without a second run; network_external or infrastructure: record "current version could not be checked". Tests in T/test_code_pulse_current_version.py with fakes. Requirements: R21.1-R21.5.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t35-repair-service:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t33-levels]
+    description: "Trial service for the repairer"
+    prompt: |
+      Task 35 of .kiro/specs/code-pulse/tasks.md. Create W/repair_service.py with try_fix(run_id, fix, deps) -> TrialResult, run_cell(run_id, cell_id, deps) -> CellRecord, request_predownload(run_id, artifact_id, deps) and environment_info(run_id, deps). try_fix copies the workspace, applies changed files, rebuilds the environment through environment.build_environment when the dependency list changed (install path repaired), runs the notebook with the same isolation and limits, stores the execution (kind trial) and, when the requested level completed, calls levels.record_achieved. The original snapshot is never modified. Tests in T/test_code_pulse_repair_service.py with fakes assert the original files are byte-identical afterwards. Requirements: R10.6, R11.8, R18.1-R18.5.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t36-stage-cli:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-snapshot, t09-notebooks, t11-level0, t12-code-urls, t30-environment, t31-datafetch, t33-levels, t34-current-version]
+    description: "Stage functions and CLI"
+    prompt: |
+      Task 36 of .kiro/specs/code-pulse/tasks.md. Create W/stage.py with run_building_environment(ctx: StageContext) -> StageResult (snapshot, notebooks and cells, static scan, level 0, code URLs, dependencies, Python version, environment, pre-download) and run_running(ctx) -> StageResult (levels, then the current-version check), returning core.stage StageResult with outcome completed, data_missing (with reason code), deferred (details.not_before) or failed with error class network_external, environment, code or infrastructure (never outcome None). Read the job input from StageContext.target_id and StageContext.payload. Create W/__main__.py that builds real ports from core.settings and hands both stage functions to necromancer_worker.core.stage.run_cli (which parses --paper-id, --run-id and --level); do not write a separate argparse parser. Tests in T/test_code_pulse_stage.py drive both stages with all fakes through each result kind (asserting outcome "failed" plus the error class for every failure) and check that __main__ registers both functions with run_cli without running a stage. Requirements: R1.14, R14.6, R14.7, R15.1.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t37-cleanup:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-ports, t30-environment]
+    force_approval: true
+    description: "Confidential cleanup (deletes data)"
+    prompt: |
+      Task 37 of .kiro/specs/code-pulse/tasks.md. This step implements data deletion and needs human approval. Create W/cleanup.py with cleanup_confidential_run(run_id, deps) -> CleanupResult, called by scheduler-events' confidential_cleanup job: delete blob prefixes runs/<run_id>/ and data/<run_id>/, the confidential environment built by the run (envs/<lock_hash>/ and its row), the run's workspace and execution directories on the worker volume, and the run's cells, cell_runs, executions and downloads rows; leave stage logs (scheduler-events deletes them) and any non-confidential environment the run reused; record deleted_at and deleted_objects; on failure set deletion_state pending and re-raise for the job's backoff. Refuse to run for a non-confidential run. Tests in T/test_code_pulse_cleanup.py with an in-memory blobstore, FakeCodePulseStore and tmp directories. Requirements: R19.1-R19.7.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t38-compose:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t21-gate-server, t22-egress-proxy, t23-sandbox-image]
+    description: "Compose wiring: gate, egress, networks, volumes"
+    prompt: |
+      Task 38 of .kiro/specs/code-pulse/tasks.md. Edit docker-compose.yml (keep existing comments accurate; the file has project `name: notebook-necromancer`, so every network and volume gets an explicit `name:` to stop Compose from prefixing it): add service gate (build services/sandbox with gate.Dockerfile, mounts /var/run/docker.sock, network necro_control only, restart unless-stopped), service egress (build services/sandbox, command running egress/necro_egress.py, networks necro_index and default, NECRO_EGRESS_ALLOWED_HOSTS=pypi.org,files.pythonhosted.org), networks necro_control (internal, name: necro_control) and necro_index (internal, name: necro_index), named volumes necro_runs, necro_envs, necro_data each with the same explicit name; worker joins necro_control and default, mounts the three volumes, gets NECRO_GATE_URL and NECRO_EGRESS_URL, and never mounts the socket; the sandbox build gets platforms linux/amd64 and linux/arm64, build arg PAPER_PYTHON (default 3.12) and image tag notebook-necromancer/sandbox:py3.12 (the `py<ver>` tag the gate allow-list and design.md Decision 4 use). Also create docker-compose.test.yml (override for the CI docker step, design.md Decision 11) that publishes the gate on 127.0.0.1:2376 only. Replace the old "open decision" comment with a pointer to code-pulse design.md Decision 1. Tests in T/test_code_pulse_compose.py load both files with yaml.safe_load and assert these properties, including that each network and volume has `name:` equal to its key (the names the gate policy and sandbox specs use) and that the override binds only 127.0.0.1. Requirements: R9.7, R12.4, R20.1.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.
+
+  t39-boundaries-docker:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t36-stage-cli, t38-compose, t25-dataserver, t26-datacert, t27-checkpoint]
+    force_approval: true
+    description: "Boundary tests, docker-marked integration tests and the CI docker job (attended: edits .github/workflows/ci.yml, outside necro-builder's write scope)"
+    prompt: |
+      Task 39 of .kiro/specs/code-pulse/tasks.md. Tests only. Create T/test_code_pulse_boundaries.py: walk the code_pulse package with ast and assert only modules under code_pulse.sandbox reference GateEngine, Docker endpoints or NECRO_GATE_URL; code_pulse imports no other necromancer_worker subpackage than core; CriticalCells and every code-pulse dataclass have no claim value, unit or tolerance field; snapshot code never configures a git remote for writing. Create T/test_code_pulse_docker_isolation.py marked `docker` (skips unless NECRO_DOCKER_TESTS=1). These tests do not build or start anything themselves: CI runs them in a separate step after `docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build gate egress` and tears down with `down -v` (design.md Decision 11); a module-level check skips with a clear message when NECRO_GATE_URL is unset or the gate's /_ping does not answer. Use the real GateEngine against that gate: a notebook that opens a socket fails, a write to / fails, the container env holds no engine secret, an install reaches pypi hosts only through egress, a pre-downloaded URL is served by the data server and an unknown one fails, papermill records per-cell status and a sleeping cell times out, a level-3 run killed after cell k resumes at k+1. Also add a short "Docker tests" section to services/worker/tests/README.md stating the CI step and the local command, and add to .github/workflows/ci.yml a separate job `docker-tests` (ubuntu-latest, runs after the main checks, using the same commit-SHA-pinned checkout and setup-uv actions as the other jobs) that first runs `docker compose build sandbox` (image tag notebook-necromancer/sandbox:py3.12, which the isolation tests start through the gate), then the compose up command above, then `uv run --locked --directory services/worker pytest -m docker` with NECRO_DOCKER_TESTS=1 and NECRO_GATE_URL=http://127.0.0.1:2376, and always runs `docker compose ... down -v`; leave the existing jobs unchanged. Requirements: R1.6, R9.7, R11.10, R12.1, R12.6, R13.1, R14.2, R16.4, R17.3.
+      Rules: edit files only; do not run shell commands, uv, pytest or git (the runner runs `python scripts/verify.py` and commits). Write ruff-formatted code (line length 100) with full type hints for mypy strict; use pathlib and logging, no print. Do not add or change any dependency, pyproject or lock file. Never put values from a real paper in code, data or tests; all test data is synthetic. Every test docstring starts with `Covers code-pulse R<n>.` Read .kiro/specs/code-pulse/requirements.md and design.md first.

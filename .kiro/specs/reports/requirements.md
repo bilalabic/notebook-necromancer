@@ -2,16 +2,17 @@
 
 ## Introduction
 
-The reporter turns a finished run into a report: the report JSON with the sections Summary, Findings, Environment, Links and Result comparison, its diff against the previous report, a PDF for journals and reviewers, a short notification that says only what changed, the per-run resurrection spec and the data behind the reproducibility badge. This spec also owns the `findings` card schema that link-pulse, code-pulse, repair-loop and the verifier write, secret masking in every report output and the public-wording rules. It implements the `reported` run stage. Code lives in `services/worker` (reporter stage; exact package names in `design.md`).
+The reporter turns a finished run into a report: the report JSON with the sections Summary, Findings, Environment, Links and Result comparison, its diff against the previous report, a PDF for journals and reviewers, a short notification that says only what changed, the per-run resurrection spec and the data behind the reproducibility badge. This spec also owns the `findings` card schema that link-pulse, code-pulse, repair-loop and the verifier write, secret masking in every report output, the public labels and wording rules, the `paper_status` view the panel reads, the `notifications` outbox with its message content, and the engine's notifier, which is the only deliverer of outbox rows (Slack incoming webhook, Discord webhook, Telegram Bot API). It implements the `reported` run stage. Code lives in `services/worker` (subpackage `reports`).
 
-Not covered here: link states and recovery (link-pulse); environments, install paths, the `cells` table and the shared secret-pattern list (code-pulse); fixes and fix statuses (repair-loop); claim verdicts (verifier); the final run outcome and the terminal status `could_not_check` (scheduler-events); the model adapter and key selection (repair-loop); rendering the report page, history, PDF button, badge image and public pages, journal spaces and their notification channel, and RLS for panel reads (web-panel). This spec owns the `notifications` outbox and the message content; the single notifier that delivers outbox rows runs in Crew or in the engine (Open question 1) and follows the outbox lifecycle in R16.
+Not covered here: link states and recovery (link-pulse); environments, install paths, the `cells` table and the shared secret-pattern list (code-pulse); fixes and fix statuses (repair-loop); claim verdicts (verifier); the final run outcome, its reason code, the job status `check_failed` and its retries (scheduler-events); the model adapter and key selection (repair-loop); rendering the report page, history, PDF button, badge image and public pages, journal spaces, channel destinations and RLS for panel reads (web-panel). Crew's Telegram bot serves only the development night shift and delivers no product notification.
 
-Tables owned: `reports`, `findings` (schema; rows written by the stages above), `notifications`, `resurrection_specs`. Reads: `runs`, `run_stages`, `papers`, `artifacts`, `targets`, `link_checks`, `environments`, `cells`, fix records, `claim_results` (never `claims`). Files: report PDFs and resurrection spec documents in object storage. Tests cite these requirements as `Covers reports R<n>`; a single criterion is cited as `R<n>.<m>`.
+Tables owned: `reports`, `findings` (schema; rows written by the stages above), `notifications`, `resurrection_specs`, and the view `paper_status`. Reads: `runs` (outcome and reason code), `run_stages`, `jobs` (`check_failed` jobs), `papers`, `artifacts`, `targets`, `journal_spaces` (channel destinations, server-side only), `link_checks`, `environments`, `cells`, fix records, `claim_results` (never `claims`). Files: report PDFs and resurrection spec documents in object storage. Tests cite these requirements as `Covers reports R<n>`; a single criterion is cited as `R<n>.<m>`.
 
 ## Glossary
 
 - **Report JSON:** the stored report document; validated against a versioned JSON Schema owned by this spec.
-- **Public status label:** the paper-level wording used in public outputs, derived from the overall status (R13).
+- **Public status label:** the paper-level wording used in every output, derived from the paper state (R13).
+- **Paper state:** the outcome of the paper's latest reported `code_pulse` or `full_replication` run (`working`, `repaired`, `unrepairable`, `data_missing`) with its reason code; "Not checked yet" when no such run exists.
 - **Report output:** any of the report JSON, the PDF, a notification message, the resurrection spec and the badge data.
 - **Previous report:** the most recent earlier report of the same paper that contains the section being compared.
 
@@ -27,7 +28,7 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 2. IF the report JSON does not validate against the report schema THEN the reporter SHALL store no report, mark the reported stage outcome as failed and record the validation errors in the stage log.
 3. IF a report already exists for a run THEN the reporter SHALL NOT store a second report for it.
 4. IF any write tries to change a stored report's JSON THEN the system SHALL reject the write.
-5. WHEN a `link_pulse` run is reported THEN the report SHALL contain the Summary and Links sections, and its Summary SHALL repeat the overall status and achieved level of the paper's latest code-pulse report with that report's date.
+5. WHEN a `link_pulse` run is reported THEN the report SHALL contain the Summary and Links sections, and its Summary SHALL repeat the paper state, reason code and achieved level of the paper's latest code-pulse report with that report's date.
 
 **Test:** integration - seeded synthetic runs of each type produce one schema-valid report; a second reporting attempt and an update attempt are rejected.
 
@@ -37,14 +38,16 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 
 #### Acceptance Criteria
 
-1. WHEN a `code_pulse` or `full_replication` run is reported THEN the Summary SHALL hold the overall status mapped from the run outcome: `working` <- working, `repairable` <- repaired, `unrepairable` <- unrepairable, `data_missing` <- data_missing.
-2. WHEN a report is stored THEN the Summary SHALL hold the run's `requested_level`, `achieved_level` and the achieved level's label ("Ready to run" or "missing: ..." for 0, "Code runs" for 1, "Replicated on a sample" for 2, "Fully replicated" for 3).
+1. WHEN a `code_pulse` or `full_replication` run is reported THEN the Summary SHALL hold the overall status mapped from the run outcome: `working` <- working, `repairable` <- repaired, `unrepairable` <- unrepairable, `data_missing` <- data_missing, together with the run's reason code from scheduler-events.
+2. WHEN a report is stored THEN the Summary SHALL hold the run's `requested_level`, `achieved_level` and the achieved level's label ("Ready to run" or "missing: ..." for 0, "Code runs" for 1, "Replicated on critical cells" for 2, "Fully replicated" for 3).
 3. WHEN the achieved level is 0 and the static check found missing items THEN the label SHALL list each missing item after "missing: ".
 4. WHEN a report is stored THEN the Summary SHALL hold "changes since the previous report" computed by R10.
 5. WHEN the overall status is `repairable` THEN the Summary SHALL state that the fix was tried in the sandbox and that the author's repository was not changed.
-6. WHEN a run closes with the terminal status `could_not_check` THEN the reporter SHALL store a report whose Summary status is "Could not be checked", with no overall status derived from an outcome.
+6. IF a run's job ended with status `check_failed` THEN the reporter SHALL store no report for that run.
+7. WHEN code-pulse recorded a "Current version" result (the default-branch head checked at level 1) for the run THEN the Summary SHALL show it in a separate "Current version" block, and that result SHALL NOT change the overall status.
+8. WHEN a report is stored THEN the Summary SHALL show the publication date used and its `publication_date_source` (`journal` or `preprint`), and the revision used with its reason (`no_commit_before_publication` or `revision_source = current` when recorded).
 
-**Test:** unit - for each outcome and level, the Summary holds the mapped status, the level label and the change list; a `could_not_check` run yields Summary status "Could not be checked".
+**Test:** unit - for each outcome and level, the Summary holds the mapped status, reason code, level label and change list; a `check_failed` job yields no report; a synthetic head result appears only in the "Current version" block and leaves the status unchanged; the date source and revision reason render.
 
 ### R3: Findings card schema
 
@@ -57,8 +60,9 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 3. WHEN a finding carries evidence THEN the evidence SHALL be an excerpt of the recorded error output of at most `REPORT_EVIDENCE_MAX_LINES` lines (default 40, proposal) plus the log location.
 4. WHEN a finding has a fix THEN the before and after snippets SHALL be taken from the fix diff with `REPORT_DIFF_CONTEXT_LINES` lines of context (default 3, proposal).
 5. WHEN a report is built THEN its Findings section SHALL contain every finding of the run ordered by priority `high`, `medium`, `low`.
+6. WHEN the reporter assigns a priority THEN it SHALL use: `high` for a finding that blocks the run, a lost data or code item, or class `scientific`; `medium` for a finding resolved by a `works_in_sandbox` fix; `low` for a non-blocking finding (for example a dead supplementary link).
 
-**Test:** unit - schema validation accepts complete synthetic cards and rejects incomplete ones; evidence is truncated to the limit; cards are ordered by priority.
+**Test:** unit - schema validation accepts complete synthetic cards and rejects incomplete ones; evidence is truncated to the limit; cards are ordered by priority; synthetic findings of each kind get the stated priority.
 
 ### R4: Only sandbox-proven fixes appear as working
 
@@ -119,10 +123,11 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 1. WHEN a report is stored THEN the Result comparison section SHALL list each claim result from `claim_results` with the claim, its table or figure, the verdict, the paper value, the produced value and the tolerance for numeric claims.
 2. WHEN a claim result is a figure comparison THEN its row SHALL carry the label "low confidence".
 3. WHEN a claim result is qualitative THEN its row SHALL carry the label "LLM assessment, low confidence" and the note that a human makes the final call.
-4. WHEN any claim result has the `sample_level` flag THEN the section SHALL include the text "Replicated on a sample means the code runs and the method is consistent, not that the paper's number is exactly right."
+4. WHEN a claim result has reason `budget_exceeded` THEN its row SHALL show "could not be checked" with the text "level 2 exceeded its time or download budget".
 5. THE reporter SHALL read claim data only from `claim_results` and SHALL NOT query `claims`.
+6. WHEN a numeric claim result is shown THEN its row SHALL show the partial factor stored in the result.
 
-**Test:** unit - synthetic claim results render with verdicts, confidence labels and the caveat; an import and query test shows the reporter never references `claims`.
+**Test:** unit - synthetic claim results render with verdicts, confidence labels, partial factors and the budget text; an import and query test shows the reporter never references `claims`.
 
 ### R9: Data missing reports
 
@@ -130,12 +135,12 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 
 #### Acceptance Criteria
 
-1. WHEN the run outcome is `data_missing` THEN the report SHALL contain a finding card per lost data item naming the item, its original address and each archive searched with its result.
+1. WHEN the run outcome is `data_missing` THEN the report SHALL contain a finding card per lost data or code item naming the item, its original address and each archive searched with its result.
 2. IF an archive search for a lost item could not be checked THEN that card SHALL state that the archive could not be checked.
-3. IF the overall status is `data_missing` THEN no report output SHALL contain the verdict `replicated` or `partial`, the label "Replicated on a sample", the label "Fully replicated" or the badge text "Revived".
+3. IF the overall status is `data_missing` THEN no report output SHALL contain the verdict `replicated` or `partial`, the labels "Replicated on critical cells", "Fully replicated", "Reproducible" or "Reproducible with a tested fix".
 4. IF a report JSON with overall status `data_missing` contains a claim verdict `replicated` or `partial` THEN schema validation SHALL fail.
 
-**Test:** property-based (Hypothesis) - for generated runs with outcome `data_missing` and arbitrary claim results, no rendered output contains the listed verdicts or labels.
+**Test:** property-based (Hypothesis) - for generated runs with outcome `data_missing` and arbitrary claim results, no rendered output (JSON, PDF text, notification, badge data) contains the listed verdicts or labels.
 
 ### R10: Diff against the previous report
 
@@ -162,8 +167,9 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 3. IF generated text contains a phrase from the banned-phrase list of R13 THEN the reporter SHALL discard it and use the deterministic template text.
 4. IF the model call fails or is deferred by the quota guard THEN the reporter SHALL store the report with the deterministic template text.
 5. THE generated text SHALL never set or change a status, fix status, verdict or level stored in the report JSON.
+6. WHEN the reporter makes a model call THEN the call SHALL store metadata and token counts only in `model_calls`, never prompt or response text (D33).
 
-**Test:** unit - a faked adapter returning text with a changed verdict, an extra number or a banned phrase leads to the template text; the structured fields are identical in all cases.
+**Test:** unit - a faked adapter returning text with a changed verdict, an extra number or a banned phrase leads to the template text; the structured fields are identical in all cases; reporter `model_calls` rows hold no prompt or response text.
 
 ### R12: Secret masking
 
@@ -183,12 +189,13 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 
 #### Acceptance Criteria
 
-1. THE reporter SHALL derive the public status label from the run result, verbatim: working -> "Working", repaired -> "Repairable", unrepairable -> "Awaiting repair", data_missing -> "Data missing", could_not_check -> "Could not be checked".
+1. THE reporter SHALL derive the public status label from the paper state, verbatim: working -> "Reproducible", repaired -> "Reproducible with a tested fix", data_missing -> "Code or data unavailable", unrepairable -> "Not automatically repairable", no completed check -> "Not checked yet".
 2. THE reporter SHALL NOT use "dead" as a paper or notebook status in any report output; "dead" is used only as a link state.
 3. WHEN text is generated for a report output THEN the reporter SHALL check it against a configurable banned-phrase list (default, proposal: "the paper is wrong", "papers are wrong", "fraud", "fake").
 4. THE aggregate text about non-running code in board and notification templates SHALL come only from templates worded "N of M notebooks do not run" or "most of the code does not run".
+5. WHEN a paper state is shown in any report output THEN its reason code (scheduler-events' list) SHALL be shown with it, except for `working`, which has none.
 
-**Test:** unit - each run result maps to its label verbatim; generated outputs for all statuses contain no banned phrase and no paper-level "dead"; every aggregate template string matches one of the two allowed wordings.
+**Test:** unit - each paper state maps to its label verbatim and carries its reason code; generated outputs for all states contain no banned phrase and no paper-level "dead"; every aggregate template string matches one of the two allowed wordings.
 
 ### R14: PDF
 
@@ -196,13 +203,13 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 
 #### Acceptance Criteria
 
-1. WHEN a report is stored THEN the reporter SHALL render a PDF containing the paper identifiers, the report date, the five sections present in the report JSON, the achieved level label and the sample-level caveat when it applies.
+1. WHEN a report is stored THEN the reporter SHALL render a PDF containing the paper identifiers, the report date, the five sections present in the report JSON, the public status label with its reason code and the achieved level label.
 2. WHEN the PDF is rendered THEN the reporter SHALL store it in object storage at a non-public location and record its location in the `reports` row.
 3. IF PDF rendering fails THEN the reporter SHALL keep the stored report, record the failure in the stage log, leave the PDF location empty and retry up to `REPORT_PDF_MAX_ATTEMPTS` (default 3, proposal).
 4. WHEN PDF rendering has failed `REPORT_PDF_MAX_ATTEMPTS` times THEN the reporter SHALL set the report's PDF state to `failed` (terminal) and make no further attempt; the report page then shows the PDF as unavailable (web-panel R12.4).
 5. WHEN PDF rendering succeeds THEN the reporter SHALL set the report's PDF state to `done` (terminal).
 
-**Test:** integration - a synthetic report renders to a PDF whose extracted text contains every section heading and the caveat; the object is not readable without credentials; a renderer faked to always fail is called exactly 3 times and leaves PDF state `failed` with an empty location.
+**Test:** integration - a synthetic report renders to a PDF whose extracted text contains every section heading, the label and the reason code; the object is not readable without credentials; a renderer faked to always fail is called exactly 3 times and leaves PDF state `failed` with an empty location.
 
 ### R15: Notification messages
 
@@ -210,16 +217,18 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 
 #### Acceptance Criteria
 
-1. WHEN reports of a target's papers have unsent changes THEN the reporter SHALL create at most one notification per target per `NOTIFY_DIGEST_WINDOW` (default 60 minutes, proposal) covering all those changes.
+1. WHEN reports of a non-confidential target's papers have unsent changes THEN the reporter SHALL create at most one notification per target per `NOTIFY_DIGEST_WINDOW` (default 60 minutes, proposal) covering all those changes.
 2. WHEN a notification is created THEN its text SHALL state only non-zero counts of changes (links died, links recovered, notebooks broke, fixes ready, data missing, verdict changes), for example "Since last week, 2 links died and 1 notebook broke; a fix is ready.", plus a link to the panel.
 3. IF the diffs since the last notification are empty THEN the reporter SHALL create no notification.
 4. WHEN a notification is created THEN its text SHALL be at most `NOTIFY_MAX_CHARS` characters (default 500, proposal).
 5. WHEN a notification is created THEN it SHALL be built from the diffs by a deterministic template.
-6. IF a run closed with the terminal status `could_not_check` THEN the reporter SHALL create no change notification for it.
+6. IF a job ended with status `check_failed` THEN the reporter SHALL create no change notification for it.
+7. WHEN a confidential report is stored THEN the reporter SHALL create its notification at once, without the digest window.
+8. WHEN scheduler-events records that a confidential job ended `check_failed` after its retries THEN the reporter SHALL create one `notifications` row to the journal space's channel with the text "Check failed for submission <submission reference> on <date>." and no other content; this criterion is the only writer of that row, and scheduler-events records only the `check_failed` event and writes no `notifications` row.
 
-**Test:** property-based (Hypothesis) - for generated diffs, the message lists exactly the non-zero counts, no notification is created for empty diffs or `could_not_check` runs and the text stays within the length limit.
+**Test:** property-based (Hypothesis) - for generated diffs, the message lists exactly the non-zero counts, no notification is created for empty diffs or `check_failed` jobs and the text stays within the length limit; integration - a confidential report notifies immediately, an exhausted confidential `check_failed` job yields exactly one "Check failed" row written by the reporter, and a scheduler-events role test shows it writes no `notifications` row.
 
-### R16: Notification outbox lifecycle
+### R16: Notification outbox lifecycle and the engine notifier
 
 **User Story:** As a lab team member, I want the message delivered once to the channel I chose, so that I see it where I work.
 
@@ -231,8 +240,11 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 4. WHEN the notifier reports success THEN the row's status SHALL become `delivered` with the delivery time.
 5. IF delivery fails with a network or channel-service error THEN the notifier SHALL retry with exponential backoff up to `NOTIFY_MAX_ATTEMPTS` (default 5, proposal) and then write status `failed` with the last error.
 6. IF a row with the same idempotency key is already `delivered` THEN no notifier SHALL deliver it again.
+7. THE engine's notifier in `services/worker` SHALL be the only component that delivers `notifications` rows: a Slack row is POSTed as JSON `{"text": ...}` to the destination's Slack incoming webhook URL; a Discord row is POSTed as JSON `{"content": ...}` to the destination's Discord webhook URL; a Telegram row is sent with the Telegram Bot API `sendMessage` method using the token from `TELEGRAM_BOT_TOKEN` and the destination's chat ID.
+8. THE notifier SHALL read webhook URLs, chat IDs and `TELEGRAM_BOT_TOKEN` only at send time and SHALL write none of them into `notifications`, logs or error texts.
+9. IF `TELEGRAM_BOT_TOKEN` is empty THEN the notifier SHALL mark Telegram rows `failed` with error `telegram_token_missing` and make no request.
 
-**Test:** integration - with two fake notifiers and faked Slack, Telegram and Discord endpoints, each pending row is claimed by exactly one notifier, delivered once with its channel format, failures retry and end as `failed`, and duplicates are not resent.
+**Test:** integration - with two fake notifiers and faked Slack, Telegram and Discord endpoints, each pending row is claimed by exactly one notifier, delivered once with its channel's request format, failures retry and end as `failed`, duplicates are not resent; synthetic webhook URLs and a synthetic token never appear in rows or captured logs; an empty token gives `telegram_token_missing`.
 
 ### R17: Confidential reports
 
@@ -269,13 +281,13 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 
 #### Acceptance Criteria
 
-1. WHEN a non-confidential `code_pulse` or `full_replication` report is stored THEN the reporter SHALL store badge data for the paper: badge text, achieved level label, report date, report identifier, issuer ("Notebook Necromancer, Ilynt Labs") and the criteria page path.
-2. WHEN the overall status is `working` or `repairable` and the achieved level is 1 or higher THEN the badge text SHALL be "Necromancer: Revived".
-3. IF the overall status is `unrepairable` or `data_missing`, or the achieved level is 0 THEN the badge text SHALL be "Necromancer: " followed by the public status label.
+1. WHEN a non-confidential `code_pulse` or `full_replication` report is stored THEN the reporter SHALL store badge data for the paper: badge text, achieved level label, check date, report identifier, issuer ("Notebook Necromancer, Ilynt Labs") and the criteria page path.
+2. WHEN badge data is stored THEN the badge text SHALL be "Necromancer: " followed by the public status label of R13.1, and the check date SHALL be the date of the run that produced that label.
+3. IF a paper has no reported `code_pulse` or `full_replication` run THEN its badge data SHALL hold the label "Not checked yet" and no check date.
 4. WHEN badge data is stored THEN it SHALL replace the paper's previous badge data and keep the earlier report's data unchanged.
-5. IF a run closed with the terminal status `could_not_check` THEN the reporter SHALL leave the paper's badge data unchanged.
+5. IF a job ended with status `check_failed` THEN the reporter SHALL leave the paper's badge data unchanged.
 
-**Test:** unit - each combination of status and level yields the specified badge text; a `data_missing` report never yields "Revived"; a `could_not_check` run leaves the previous badge data unchanged.
+**Test:** unit - each paper state yields "Necromancer: <label>" with the producing run's date; a paper without a check yields "Not checked yet"; a `data_missing` report never yields "Reproducible"; a `check_failed` job leaves the previous badge data unchanged.
 
 ### R20: Access to reports by engine roles
 
@@ -285,14 +297,24 @@ Tables owned: `reports`, `findings` (schema; rows written by the stages above), 
 
 1. THE migration SHALL grant no privileges on `reports`, `notifications` and `resurrection_specs` to the repairer's role.
 2. IF the repairer's role queries `reports` THEN the database SHALL return a permission error.
-3. THE reporter's role SHALL hold no privileges on `claims`; its SELECT on `claim_results` comes from the verifier's migration (verifier R13).
+3. THE reporter's role SHALL hold no privileges on `claims`; its privileges on `claim_results` come from the verifier's migration (verifier R17).
 
 **Test:** migration/RLS test - against a local Supabase, the repairer's role is denied on the three tables and the reporter's role is denied on `claims`.
 
+### R21: Current paper status and failed checks
+
+**User Story:** As a researcher, I want the paper's current state and the date of a failed check shown together, so that an engine failure never looks like a change in my paper.
+
+#### Acceptance Criteria
+
+1. THE migration SHALL create the view `paper_status` with, per paper: the paper state, its reason code, the public status label, the date of the run that produced the label, the latest report identifier and `last_check_failed_at`.
+2. WHEN a paper has a `check_failed` job newer than its latest report THEN `paper_status.last_check_failed_at` SHALL hold that job's end time, and the report page and board SHALL show "Last check failed on <date>" next to the unchanged label (web-panel).
+3. WHEN a report newer than the paper's latest `check_failed` job is stored THEN `paper_status.last_check_failed_at` SHALL be empty.
+4. IF a paper has no reported `code_pulse` or `full_replication` run THEN `paper_status` SHALL show the label "Not checked yet".
+5. THE `paper_status` view SHALL expose no confidential paper to `anon` or to users who are not editors of its journal space.
+
+**Test:** migration/RLS test - with seeded reports and `check_failed` jobs in both orders, `last_check_failed_at` is set or empty as stated and the label stays the previous one; a paper with no check shows "Not checked yet"; `anon` sees no confidential row.
+
 ## Open questions
 
-1. Who runs the notifier that delivers `notifications` rows: Crew or the engine (D14, confirm; reports owns this question, other specs cite it). - Recommendation: Crew's notifier, since product.md assigns notifications to Crew; pending rows survive while Crew is down and the outbox lifecycle (R16) is the same either way.
-2. Public labels (D13, confirm; reports owns this question, other specs cite it): working -> "Working", repaired -> "Repairable", unrepairable -> "Awaiting repair", data_missing -> "Data missing", could_not_check -> "Could not be checked". - Recommendation: confirm; they match design.md's distinct states, never say "dead" and state data missing explicitly as product.md requires.
-3. Badge text for a paper that works as published ("Revived" when nothing was dead). - Recommendation: keep one badge text "Necromancer: Revived" for working and repairable at level >= 1, matching the badge named in roadmap.md; the criteria page explains it.
-4. Priority rules for finding cards; product.md names the field but no rule. - Recommendation: `high` = blocks the run, data missing or scientific; `medium` = resolved by a `works_in_sandbox` fix; `low` = non-blocking (for example a dead supplementary link).
-5. Notification digest window (default 60 minutes, proposal): a journal editor may want each submission report at once. - Recommendation: send confidential submission reports without the digest window; keep the window for scheduled checks.
+None. The owner decisions settle labels, badge text and the notification path; finding priority (R3.6) and the digest window (R15.1, R15.7) are engineering choices written as criteria.

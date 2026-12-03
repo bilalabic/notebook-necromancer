@@ -17,7 +17,7 @@ Exact versions are pinned in lock files (`uv.lock`, `apps/web/package-lock.json`
 | Engine | Python 3.12 managed with uv. Workers: resolver, link pulse, code pulse, repairer, verifier, reporter. |
 | Notebook execution | papermill with a per-cell time limit, inside the Docker sandbox. |
 | Containers | Docker; `docker-compose.yml` at the repo root defines the worker and the sandbox image. Dev on Docker Desktop (Windows), server on AWS EC2 t4g.large, so images must build for `linux/amd64` and `linux/arm64`. |
-| Orchestration | Kiro Crew (separate repo `necromancer-crew`): scheduling, heartbeats, memory, Slack and Telegram notifications. |
+| Orchestration | Kiro Crew (separate repo `necromancer-crew`): scheduling, heartbeats, memory, Telegram for the team's night shift. User notifications (Slack, Telegram, Discord webhooks) are sent by the engine. |
 | External sources | `packages/necromancer-mcp`: Wayback, Software Heritage, Zenodo, arXiv, OpenAlex. |
 | Tests | pytest and Hypothesis (Python), ESLint and `next build` (web), Playwright (browser). |
 
@@ -47,6 +47,7 @@ Run from the repo root in PowerShell.
 
 ```powershell
 uv sync                                   # repo dev tools
+python scripts/verify.py                  # every Python and web check below in one command (CI, night shift)
 uv run ruff check .                       # lint
 uv run ruff format --check .              # format check (drop --check to fix)
 uv run mypy scripts                       # type check (strict)
@@ -60,7 +61,7 @@ docker compose config                     # validate compose
 docker compose up --build                 # run the engine
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same checks and skips projects that are still empty.
+CI (`.github/workflows/ci.yml`) runs the repo rules and then `python scripts/verify.py`, which skips projects that are still empty; it provides a Postgres service (`NECRO_TEST_DATABASE_URL`) for tests marked `db`. Tests marked `docker` run only where `NECRO_DOCKER_TESTS=1` is set, in a separate CI job that starts the compose test stack.
 
 ## Code style
 

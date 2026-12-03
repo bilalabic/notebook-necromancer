@@ -26,6 +26,7 @@ Each spec under `.kiro/specs/<name>/` owns one area; code for that area lives in
 
 | Spec | Lives in |
 | --- | --- |
+| worker-foundation | `services/worker` (`core`: settings, HTTP policy, cache, database roles and migrations runner, blob store, stage contract) |
 | resolver | `services/worker` (resolver stage, Kaggle and Colab adapters) |
 | link-pulse | `services/worker` (link pulse stage) |
 | code-pulse | `services/worker` (environment, cache, execution) and `services/sandbox` |
