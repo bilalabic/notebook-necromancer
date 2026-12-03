@@ -162,23 +162,23 @@ Apply new migrations first (step 1) when the new commit has some; a migration is
 
 ## 5. Demo data: the seed
 
-The panel must work when the engine is down, without inventing any result (necro-rules rule 1). A seed holds only two things.
+The panel must work when the engine is down, without inventing any result (necro-rules rule 1). A seed holds only two things. Import them in this order: real reports first, then the demo paper metadata. The other order fails: the demo papers would take the DOIs first with new ids, the export's papers would then be skipped as existing, and its reports would point at paper ids the target does not have, so the whole import rolls back.
 
-**Demo paper metadata** (`scripts/deploy/seed/demo_papers.json`): title, DOI, arXiv id and publication date of the nine papers in `docs/demo-papers.md`. They have no run and no report, so the panel's `paper_status` shows them as "Not checked yet" until the engine runs them. A file of this kind can only contain the `papers` table; the importer refuses anything else. Repositories and venues are kept in the file's `reference` list only, because `papers` has no such columns and the resolver discovers the code link itself. The roadmap speaks of 30 demo papers; `docs/demo-papers.md` lists nine.
-
-```powershell
-# SEED_TARGET_DB_URL: the project's direct URL as the postgres user (psql runs from your machine, so it needs IPv6 or the IPv4 add-on; otherwise run it on the EC2 box)
-python scripts/deploy/seed/reports_seed.py import --demo-papers            # dry run
-python scripts/deploy/seed/reports_seed.py import --demo-papers --apply
-```
-
-**Real reports exported from a database where the engine ran** (for example the local Docker database after the demo runs):
+**1. Real reports exported from a database where the engine ran** (for example the local Docker database after the demo runs). The source must be a database the real engine ran against. Never export from a test or E2E database, or from any database seeded with synthetic rows: the export copies whatever reports it finds, and synthetic reports on the public board would be a fabricated result.
 
 ```powershell
 # SEED_SOURCE_DB_URL: that database; a read-only role is enough
 python scripts/deploy/seed/reports_seed.py export --out reports-export.json
 python scripts/deploy/seed/reports_seed.py import --file reports-export.json            # dry run
 python scripts/deploy/seed/reports_seed.py import --file reports-export.json --apply
+```
+
+**2. Demo paper metadata** (`scripts/deploy/seed/demo_papers.json`): title, DOI, arXiv id and publication date of the nine papers in `docs/demo-papers.md`. Papers already loaded by step 1 are left as they are. The others have no run and no report, so the panel's `paper_status` shows them as "Not checked yet" until the engine runs them. A file of this kind can only contain the `papers` table; the importer refuses anything else. Repositories and venues are kept in the file's `reference` list only, because `papers` has no such columns and the resolver discovers the code link itself. The roadmap speaks of 30 demo papers; `docs/demo-papers.md` lists nine.
+
+```powershell
+# SEED_TARGET_DB_URL: the project's direct URL as the postgres user (psql runs from your machine, so it needs IPv6 or the IPv4 add-on; otherwise run it on the EC2 box)
+python scripts/deploy/seed/reports_seed.py import --demo-papers            # dry run
+python scripts/deploy/seed/reports_seed.py import --demo-papers --apply
 ```
 
 The export takes public papers (not confidential, no accepted removal request) that have a public report, with their artifacts, authorships, runs, run stages, report, findings and badge. It never reads `claims`. It leaves out `runs.target_id`, `runs.journal_space_id` and `papers.submission_id`, which point at the source database's owners. The file is written to the path you give; do not commit it unless you have checked it. The import checks the row counts, refuses confidential rows and unknown tables, stops with the name of the owning migration if a table is missing in the target, runs as one transaction, and leaves existing rows untouched (`ON CONFLICT DO NOTHING`). It is written against the resolver, scheduler-events and reports designs; the tables of the last two are not on `main`, so the import of reports is untested against a real schema.
