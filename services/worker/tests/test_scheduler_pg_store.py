@@ -45,10 +45,10 @@ Conn = psycopg.Connection[Any]
 
 
 class _AsRole:
-    """A connection view whose statements run as one database role (queue functions only).
+    """A connection view whose every statement runs as one database role.
 
-    The store's own statements run on the plain test connection: the test admin is not filtered
-    by row level security, while the pool roles are (see the xfail test below).
+    The store and the queue client both get one for ``necro_scheduler``, so the direct statements
+    of the store pass row level security as that role (the test admin would not be filtered).
     """
 
     def __init__(self, conn: Conn, role: str) -> None:
@@ -106,7 +106,11 @@ def rig(db_conn: Conn) -> Iterator[Rig]:
     row = db_conn.execute("SELECT now()").fetchone()
     assert row is not None
     now: datetime = row[0]
-    store = PgSchedulerStore(db_conn, queue=_queue(db_conn), clock=FakeClock(now))
+    store = PgSchedulerStore(
+        cast("Conn", _AsRole(db_conn, "necro_scheduler")),
+        queue=_queue(db_conn),
+        clock=FakeClock(now),
+    )
     yield Rig(store=store, now=now, key_workers=lambda: _key_workers(db_conn))
 
 
@@ -393,25 +397,17 @@ def test_cleanup_port_round_trip(rig: Rig, db_conn: Conn) -> None:
     assert all(r.log_key is None for r in store.stage_rows(run.id))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=StoreError,
-    reason=(
-        "public.jobs, runs and run_stages have row level security without a policy: a pool "
-        "role sees no rows through direct statements. Remove this mark when a migration gives "
-        "necro_scheduler a way to reach them."
-    ),
-)
-def test_direct_statements_need_row_access(rig: Rig, db_conn: Conn) -> None:
-    """Covers scheduler-events R1.1, R24.3: the store's direct statements as necro_scheduler."""
+def test_direct_statements_run_as_the_scheduler_role(rig: Rig) -> None:
+    """Covers scheduler-events R1.1, R24.3: the store's direct statements pass row security."""
     store = _store(rig)
     store.enqueue(_link(), rig.now)
     job = store.claim("w1", Pool.GENERAL, rig.now)
     assert job is not None
     run = store.open_run(job, rig.now)
-    with as_role(db_conn, "necro_scheduler"):
-        assert store.run(run.id).id == run.id
-    db_conn.execute("RESET ROLE")
+    assert store.run(run.id).id == run.id
+    role = store._conn.execute("SELECT current_user::text").fetchone()
+    assert role == ("necro_scheduler",)
+    assert store.job(job.id).id == job.id
 
 
 def test_heartbeat_pool_comes_from_the_role(rig: Rig) -> None:

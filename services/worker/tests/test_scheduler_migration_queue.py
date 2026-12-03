@@ -31,6 +31,15 @@ ENGINE_TABLES = (
     "allowed_transitions",
 )
 FIVE_OBJECTS = ("jobs", "runs", "run_stages", "worker_heartbeats", "worker_status")
+ENGINE_ROLES = (
+    "necro_scheduler",
+    "necro_verifier",
+    "necro_reporter",
+    "necro_code_pulse",
+    "necro_repairer",
+    "necro_link_pulse",
+    "necro_resolver",
+)
 
 
 @contextmanager
@@ -286,20 +295,42 @@ def test_pool_reference_data(db_conn: Conn) -> None:
     )
 
 
-def test_row_level_security_enabled_without_policies(db_conn: Conn) -> None:
-    """Covers scheduler-events R24.1."""
+def test_row_level_security_enabled_with_engine_policies_only(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.1: policies exist only for the engine roles, as granted."""
     for table in PUBLIC_TABLES:
         assert _scalar(
             db_conn,
             "SELECT relrowsecurity FROM pg_class WHERE oid = %s::regclass",
             (f"public.{table}",),
         )
-    count = _scalar(
-        db_conn,
-        "SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY(%s)",
+    rows = db_conn.execute(
+        "SELECT tablename, policyname, cmd, unnest(roles::text[]) FROM pg_policies "
+        "WHERE schemaname = 'public' AND tablename = ANY(%s)",
         (list(PUBLIC_TABLES),),
-    )
-    assert count == 0
+    ).fetchall()
+    policies = {(str(a), str(b), str(c), str(d)) for a, b, c, d in rows}
+    expected = {
+        *((table, "engine_scheduler_all", "ALL", "necro_scheduler") for table in PUBLIC_TABLES),
+        ("runs", "engine_verifier_select", "SELECT", "necro_verifier"),
+        ("run_stages", "engine_verifier_select", "SELECT", "necro_verifier"),
+        ("runs", "engine_reporter_select", "SELECT", "necro_reporter"),
+        ("run_stages", "engine_reporter_select", "SELECT", "necro_reporter"),
+        ("jobs", "engine_reporter_select", "SELECT", "necro_reporter"),
+        ("runs", "engine_code_pulse_select", "SELECT", "necro_code_pulse"),
+        ("runs", "engine_code_pulse_update", "UPDATE", "necro_code_pulse"),
+    }
+    assert policies == expected
+    assert len(rows) == len(policies)
+    bypass = db_conn.execute(
+        "SELECT rolname FROM pg_roles WHERE rolbypassrls AND rolname = ANY(%s)",
+        (list(ENGINE_ROLES),),
+    ).fetchall()
+    assert bypass == []
+    forced = db_conn.execute(
+        "SELECT relname FROM pg_class WHERE relforcerowsecurity AND oid = ANY(%s::regclass[])",
+        ([f"public.{t}" for t in PUBLIC_TABLES],),
+    ).fetchall()
+    assert forced == []
 
 
 def test_worker_status_is_security_invoker(db_conn: Conn) -> None:
@@ -327,9 +358,10 @@ def test_worker_status_is_security_invoker(db_conn: Conn) -> None:
 
 def test_repairer_cannot_select_jobs(db_conn: Conn) -> None:
     """Covers scheduler-events R19.5."""
-    for table in ("jobs", "runs", "run_stages"):
-        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, "necro_repairer"):
-            _exec(db_conn, f"SELECT * FROM public.{table}")
+    for role in ("necro_repairer", "necro_link_pulse", "necro_resolver"):
+        for table in ("jobs", "runs", "run_stages", "worker_heartbeats"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, role):
+                _exec(db_conn, f"SELECT * FROM public.{table}")
 
 
 def test_roles_without_queue_access_have_no_privilege(db_conn: Conn) -> None:
@@ -443,3 +475,151 @@ def test_no_foreign_key_to_other_specs(db_conn: Conn) -> None:
         ([f"public.{t}" for t in PUBLIC_TABLES] + [f"engine.{t}" for t in ENGINE_TABLES],),
     ).fetchall()
     assert [(str(a), str(b)) for a, b in rows] == [("run_stages", "runs")]
+
+
+def _seed(conn: Conn) -> tuple[str, str]:
+    """One row in each public table, written as the test admin; returns (job id, run id)."""
+    job = _job(conn)
+    run = _run(conn, paper_id=_uuid())
+    conn.execute(
+        "INSERT INTO public.run_stages (run_id, stage) VALUES (%s, 'running')",
+        (run,),
+    )
+    conn.execute(
+        "INSERT INTO public.worker_heartbeats (worker_id, pool, state) "
+        "VALUES ('w-seed', 'general', 'running')"
+    )
+    return job, run
+
+
+def _counts(conn: Conn, tables: tuple[str, ...]) -> dict[str, int]:
+    return {t: int(_scalar(conn, f"SELECT count(*) FROM public.{t}")) for t in tables}
+
+
+def test_scheduler_reads_and_writes_every_queue_row(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.3: necro_scheduler passes row level security on all four."""
+    job, run = _seed(db_conn)
+    with _as(db_conn, "necro_scheduler"):
+        seen = _counts(db_conn, PUBLIC_TABLES)
+        status_rows = _scalar(db_conn, "SELECT count(*) FROM public.worker_status")
+        inserted_job = _job(db_conn, kind="notify")
+        inserted_run = _run(db_conn, paper_id=_uuid())
+        db_conn.execute(
+            "INSERT INTO public.run_stages (run_id, stage) VALUES (%s, 'queued')", (inserted_run,)
+        )
+        db_conn.execute(
+            "INSERT INTO public.worker_heartbeats (worker_id, pool, state) "
+            "VALUES ('w-new', 'verifier', 'running')"
+        )
+        changed = {
+            "jobs": db_conn.execute(
+                "UPDATE public.jobs SET phase = 'x' WHERE id = %s", (job,)
+            ).rowcount,
+            "runs": db_conn.execute(
+                "UPDATE public.runs SET stage = 'running' WHERE id = %s", (run,)
+            ).rowcount,
+            "run_stages": db_conn.execute(
+                "UPDATE public.run_stages SET outcome = 'completed' WHERE run_id = %s", (run,)
+            ).rowcount,
+            "worker_heartbeats": db_conn.execute(
+                "UPDATE public.worker_heartbeats SET host = 'h' WHERE worker_id = 'w-seed'"
+            ).rowcount,
+        }
+        removed = {
+            "run_stages": db_conn.execute(
+                "DELETE FROM public.run_stages WHERE run_id = %s", (inserted_run,)
+            ).rowcount,
+            "runs": db_conn.execute(
+                "DELETE FROM public.runs WHERE id = %s", (inserted_run,)
+            ).rowcount,
+            "jobs": db_conn.execute(
+                "DELETE FROM public.jobs WHERE id = %s", (inserted_job,)
+            ).rowcount,
+            "worker_heartbeats": db_conn.execute(
+                "DELETE FROM public.worker_heartbeats WHERE worker_id = 'w-new'"
+            ).rowcount,
+        }
+    assert seen == dict.fromkeys(PUBLIC_TABLES, 1)
+    assert status_rows == 1
+    assert changed == dict.fromkeys(PUBLIC_TABLES, 1)
+    assert removed == dict.fromkeys(PUBLIC_TABLES, 1)
+    assert _counts(db_conn, PUBLIC_TABLES) == dict.fromkeys(PUBLIC_TABLES, 1)
+
+
+def test_verifier_and_reporter_see_exactly_their_tables(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.1: the granted selects return rows and nothing else works."""
+    job, run = _seed(db_conn)
+    with _as(db_conn, "necro_verifier"):
+        verifier = _counts(db_conn, ("runs", "run_stages"))
+    with _as(db_conn, "necro_reporter"):
+        reporter = _counts(db_conn, ("runs", "run_stages", "jobs"))
+    assert verifier == {"runs": 1, "run_stages": 1}
+    assert reporter == {"runs": 1, "run_stages": 1, "jobs": 1}
+    for role in ("necro_verifier", "necro_reporter"):
+        for statement in (
+            "UPDATE public.runs SET stage = 'running' WHERE id = %s",
+            "DELETE FROM public.runs WHERE id = %s",
+            "UPDATE public.run_stages SET outcome = 'x' WHERE run_id = %s",
+            "DELETE FROM public.run_stages WHERE run_id = %s",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, role):
+                _exec(db_conn, statement, (run,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, role):
+            _run(db_conn, paper_id=_uuid())
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, role):
+            _exec(db_conn, "SELECT * FROM public.worker_heartbeats")
+    for statement in (
+        "UPDATE public.jobs SET phase = 'x' WHERE id = %s",
+        "DELETE FROM public.jobs WHERE id = %s",
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, "necro_reporter"):
+            _exec(db_conn, statement, (job,))
+
+
+def test_code_pulse_reads_and_updates_only_achieved_level(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.1: the column grants now reach rows."""
+    _, run = _seed(db_conn)
+    with _as(db_conn, "necro_code_pulse"):
+        rows = db_conn.execute("SELECT id::text, achieved_level FROM public.runs").fetchall()
+        updated = db_conn.execute(
+            "UPDATE public.runs SET achieved_level = 2 WHERE id = %s", (run,)
+        ).rowcount
+    assert rows == [(run, None)]
+    assert updated == 1
+    assert _scalar(db_conn, "SELECT achieved_level FROM public.runs WHERE id = %s", (run,)) == 2
+    for statement in (
+        "UPDATE public.runs SET stage = 'running' WHERE id = %s",
+        "DELETE FROM public.runs WHERE id = %s",
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, "necro_code_pulse"):
+            _exec(db_conn, statement, (run,))
+    for table in ("jobs", "run_stages", "worker_heartbeats"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, "necro_code_pulse"):
+            _exec(db_conn, f"SELECT * FROM public.{table}")
+
+
+def test_authenticated_sees_no_rows_until_web_panel_adds_policies(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.1: granted select, but no policy yet, so zero rows."""
+    _seed(db_conn)
+    with _as(db_conn, "authenticated"):
+        seen = _counts(db_conn, PUBLIC_TABLES)
+        status_rows = _scalar(db_conn, "SELECT count(*) FROM public.worker_status")
+    assert seen == dict.fromkeys(PUBLIC_TABLES, 0)
+    assert status_rows == 0
+
+
+def test_anon_has_no_rows_and_no_policy(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.1."""
+    _seed(db_conn)
+    for name in FIVE_OBJECTS:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, "anon"):
+            _exec(db_conn, f"SELECT * FROM public.{name}")
+    assert (
+        _scalar(
+            db_conn,
+            "SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY(%s) "
+            "AND (roles && ARRAY['anon', 'authenticated', 'public']::name[])",
+            (list(PUBLIC_TABLES),),
+        )
+        == 0
+    )

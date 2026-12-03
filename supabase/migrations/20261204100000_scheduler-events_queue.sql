@@ -1,6 +1,6 @@
 -- scheduler-events queue tables (owner: scheduler-events spec).
--- Row level security is on for the four public tables with no policies; web-panel adds the read
--- policies. target_id, paper_id and journal_space_id carry no foreign key: web-panel's tables
+-- Row level security is on for the four public tables. The engine roles get policies that match
+-- their grants; web-panel adds the policies for anon and authenticated. target_id, paper_id and journal_space_id carry no foreign key: web-panel's tables
 -- come later. Schema `engine` and the necro_* roles come from worker-foundation's first migration.
 
 -- ---------------------------------------------------------------------------------------------
@@ -421,3 +421,26 @@ GRANT SELECT ON public.worker_status TO necro_scheduler;
 GRANT SELECT ON public.runs, public.run_stages TO necro_verifier;
 GRANT SELECT ON public.runs, public.run_stages, public.jobs TO necro_reporter;
 GRANT SELECT (id, achieved_level), UPDATE (achieved_level) ON public.runs TO necro_code_pulse;
+
+-- Row level security filters every role without BYPASSRLS, so each engine role needs a policy that
+-- matches its grants above and no more (R24). Column privileges still limit necro_code_pulse to
+-- id and achieved_level. anon and authenticated get no policy here; web-panel adds theirs.
+CREATE POLICY engine_scheduler_all ON public.jobs
+  FOR ALL TO necro_scheduler USING (true) WITH CHECK (true);
+CREATE POLICY engine_scheduler_all ON public.runs
+  FOR ALL TO necro_scheduler USING (true) WITH CHECK (true);
+CREATE POLICY engine_scheduler_all ON public.run_stages
+  FOR ALL TO necro_scheduler USING (true) WITH CHECK (true);
+CREATE POLICY engine_scheduler_all ON public.worker_heartbeats
+  FOR ALL TO necro_scheduler USING (true) WITH CHECK (true);
+
+CREATE POLICY engine_verifier_select ON public.runs FOR SELECT TO necro_verifier USING (true);
+CREATE POLICY engine_verifier_select ON public.run_stages FOR SELECT TO necro_verifier USING (true);
+
+CREATE POLICY engine_reporter_select ON public.runs FOR SELECT TO necro_reporter USING (true);
+CREATE POLICY engine_reporter_select ON public.run_stages FOR SELECT TO necro_reporter USING (true);
+CREATE POLICY engine_reporter_select ON public.jobs FOR SELECT TO necro_reporter USING (true);
+
+CREATE POLICY engine_code_pulse_select ON public.runs FOR SELECT TO necro_code_pulse USING (true);
+CREATE POLICY engine_code_pulse_update ON public.runs
+  FOR UPDATE TO necro_code_pulse USING (true) WITH CHECK (true);
