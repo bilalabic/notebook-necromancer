@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json as jsonlib
 import logging
 import random
 import threading
@@ -16,6 +18,7 @@ import httpx
 
 from necromancer_worker.core.cache import DiskCache
 from necromancer_worker.core.clock import Clock
+from necromancer_worker.core.ids import stable_key
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +47,46 @@ class HttpPolicy:
     backoff_max_s: float = 30.0
     default_min_interval_s: float = 0.2
     host_min_interval_s: Mapping[str, float] = field(default_factory=dict)
+
+
+_CACHE_NAMESPACE = "http"
+_DROPPED_HEADERS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
+
+
+def _cache_key(
+    method: str, url: str, params: Mapping[str, str] | None, headers: Mapping[str, str] | None
+) -> str:
+    sorted_params = "&".join(f"{k}={v}" for k, v in sorted((params or {}).items()))
+    accept = next((v for k, v in (headers or {}).items() if k.lower() == "accept"), "")
+    return stable_key(method.upper(), url, sorted_params, accept)
+
+
+def _has_authorization(headers: Mapping[str, str] | None) -> bool:
+    return any(k.lower() == "authorization" for k in (headers or {}))
+
+
+def _encode_response(response: httpx.Response) -> bytes:
+    payload = {
+        "status": response.status_code,
+        "headers": [
+            [k, v] for k, v in response.headers.items() if k.lower() not in _DROPPED_HEADERS
+        ],
+        "body": base64.b64encode(response.content).decode("ascii"),
+    }
+    return jsonlib.dumps(payload).encode("utf-8")
+
+
+def _decode_response(raw: bytes, url: str) -> httpx.Response | None:
+    try:
+        payload = jsonlib.loads(raw)
+        return httpx.Response(
+            int(payload["status"]),
+            headers=[(str(k), str(v)) for k, v in payload["headers"]],
+            content=base64.b64decode(payload["body"]),
+            request=httpx.Request("GET", url),
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _retry_after(response: httpx.Response, cap: float) -> float | None:
@@ -77,7 +120,7 @@ class HttpClient:
         self._clock = clock
         self._sleep = sleep
         self._rng = rng if rng is not None else random.Random()
-        self._cache = cache  # accepted now; used by a later step
+        self._cache = cache
         self._user_agent = user_agent
         self._client = httpx.Client(
             transport=transport,
@@ -128,7 +171,19 @@ class HttpClient:
         cache_private: bool = False,
     ) -> httpx.Response | Unavailable:
         """Send a request; return the response or ``Unavailable`` after the last attempt."""
-        del cache_ttl, cache_private  # response cache arrives in a later step
+        cache_key: str | None = None
+        if (
+            self._cache is not None
+            and cache_ttl is not None
+            and method.upper() == "GET"
+            and (cache_private or not _has_authorization(headers))
+        ):
+            cache_key = _cache_key(method, url, params, headers)
+            raw = self._cache.get(_CACHE_NAMESPACE, cache_key)
+            if raw is not None:
+                hit = _decode_response(raw, url)
+                if hit is not None:
+                    return hit
         timeout = self._policy.timeout_s if timeout_s is None else timeout_s
         host = urlsplit(url).hostname or ""
         kind: UnavailableKind = "server_error"
@@ -158,6 +213,11 @@ class HttpClient:
                 elif 500 <= status <= 599:
                     kind, last_status = "server_error", status
                 else:
+                    if cache_key is not None and self._cache is not None and 200 <= status < 300:
+                        assert cache_ttl is not None
+                        self._cache.set(
+                            _CACHE_NAMESPACE, cache_key, _encode_response(response), cache_ttl
+                        )
                     return response
                 delay = _retry_after(response, self._policy.backoff_max_s)
                 response.close()
