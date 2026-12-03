@@ -4,6 +4,9 @@ Trigger: PostFileCreate on recipes/**/*.yaml|yml. Exit 1 sends the schema errors
 Needs PyYAML and jsonschema; when the system Python lacks them, the script reruns itself in the
 repo's uv environment.
 
+Files directly in recipes/ must have status library and files in recipes/proposed/ status
+proposed (both folders are scanned).
+
 Usage: python scripts/validate_recipe.py [recipe.yaml ...]   (default: hook payload, else all)
 """
 
@@ -32,7 +35,27 @@ def recipe_files(argv: list[str], payload: object) -> list[Path]:
     return sorted(p for p in RECIPES.rglob("*") if p.is_file() and is_recipe(p))
 
 
-def main(argv: list[str]) -> int:
+def folder_status(path: Path) -> str | None:
+    """Status a recipe file must carry because of its folder, or None when no rule applies."""
+    parent = path.resolve().parent
+    if parent == RECIPES.resolve():
+        return "library"
+    if parent == (RECIPES / "proposed").resolve():
+        return "proposed"
+    return None
+
+
+def folder_errors(label: object, path: Path, data: object) -> list[str]:
+    """Folder rule: files in recipes/ are `library`, files in recipes/proposed/ are `proposed`."""
+    required = folder_status(path)
+    if required is None or not isinstance(data, dict) or data.get("status") == required:
+        return []
+    folder = "recipes/proposed/" if required == "proposed" else "recipes/"
+    return [f"{label}: status: files in {folder} must have status '{required}'"]
+
+
+def validate_files(files: list[Path]) -> list[str]:
+    """Schema and folder errors for the given recipe files, one line each."""
     import json
 
     import yaml
@@ -42,11 +65,6 @@ def main(argv: list[str]) -> int:
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema)
 
-    files = recipe_files(argv, read_payload())
-    if not files:
-        print("recipes: no recipe files to validate")
-        return 0
-
     errors: list[str] = []
     for path in files:
         label = path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path
@@ -55,10 +73,22 @@ def main(argv: list[str]) -> int:
         except yaml.YAMLError as exc:
             errors.append(f"{label}: invalid YAML: {exc}")
             continue
-        for error in sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path)):
+        schema_errors = sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path))
+        for error in schema_errors:
             where = "/".join(str(part) for part in error.absolute_path) or "(root)"
             errors.append(f"{label}: {where}: {error.message}")
+        if not schema_errors:
+            errors.extend(folder_errors(label, path, data))
+    return errors
 
+
+def main(argv: list[str]) -> int:
+    files = recipe_files(argv, read_payload())
+    if not files:
+        print("recipes: no recipe files to validate")
+        return 0
+
+    errors = validate_files(files)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         print(f"recipes: FAILED schema check ({SCHEMA.name})", file=sys.stderr)
