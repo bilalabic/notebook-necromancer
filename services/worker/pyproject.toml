@@ -15,8 +15,10 @@ dependencies = [
     "nbformat==5.11.1",
     "necromancer-mcp==0.1.0",
     "packaging==26.4",
+    "pillow==13.0.0",
     "psycopg[binary]==3.3.9",
     "pypdf==7.2.0",
+    "pypdfium2==5.15.2",
     "pyyaml==6.0.4",
     "uv==0.13.12",
 ]
