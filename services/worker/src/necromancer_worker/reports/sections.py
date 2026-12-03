@@ -1,22 +1,30 @@
-"""Report sections. Covers reports R1, R2, R6, R7.
+"""Report sections. Covers reports R1, R2, R6, R7, R8, R9.
 
 The builders are pure: ``summary`` reads only ``ReportInputs`` and uses ``labels.py`` for all
-paper-state wording; ``environment_section`` and ``links_section`` read only their arguments.
-Every free-text field that can carry a notebook value is masked with ``masking.mask_text``.
+paper-state wording; the other builders read only their arguments. Every free-text field that
+can carry a notebook value is masked with ``masking.mask_text``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
 
+from necromancer_worker.core.ids import stable_key
 from necromancer_worker.core.stage import JsonValue
 from necromancer_worker.reports.labels import level_label, public_label, status_text
 from necromancer_worker.reports.masking import mask_text
 from necromancer_worker.reports.types import (
+    CardStage,
+    ClaimResultView,
     EnvironmentView,
+    FindingCard,
     LinkState,
     LinkView,
     OverallStatus,
+    Priority,
     ReportInputs,
     RunOutcome,
     RunType,
@@ -205,3 +213,141 @@ def links_section(links: Sequence[LinkView], code_link_not_found: bool) -> JsonV
         "code_link_not_found": code_link_not_found,
         "code_link_note": CODE_LINK_NOT_FOUND_TEXT if code_link_not_found else None,
     }
+
+
+LOW_CONFIDENCE = "low confidence"
+LLM_ASSESSMENT = "LLM assessment, low confidence"
+HUMAN_FINAL_CALL_NOTE = "A human makes the final call."
+NOT_CHECKED_TEXT = "could not be checked"
+BUDGET_EXCEEDED_TEXT = "level 2 exceeded its time or download budget"
+BUDGET_EXCEEDED_REASON = "budget_exceeded"
+
+VERDICTS = frozenset({"replicated", "partial", "not_replicated", "data_missing", "not_checked"})
+# Verdicts that carry a measurement; every other verdict shows no produced value.
+_MEASURED_VERDICTS = frozenset({"replicated", "partial", "not_replicated"})
+# The only verdicts a data_missing run may hold (R9.3).
+_DATA_MISSING_VERDICTS = frozenset({"data_missing", "not_checked"})
+_CLAIM_KINDS = frozenset({"numeric", "figure", "qualitative"})
+
+
+def _decimal_text(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def _decimal_number(value: Decimal | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def _claim_row(claim: ClaimResultView, status: OverallStatus) -> dict[str, JsonValue]:
+    if claim.verdict not in VERDICTS:
+        raise ValueError(f"unknown claim verdict: {claim.verdict!r}")
+    if claim.kind not in _CLAIM_KINDS:
+        raise ValueError(f"unknown claim kind: {claim.kind!r}")
+    lost = status is OverallStatus.DATA_MISSING or claim.run_data_missing
+    if lost and claim.verdict not in _DATA_MISSING_VERDICTS:
+        raise ValueError(f"a data_missing run cannot hold the claim verdict {claim.verdict!r}")
+    budget = claim.reason == BUDGET_EXCEEDED_REASON
+    if budget and claim.verdict != "not_checked":
+        raise ValueError("a claim over the level 2 budget is not_checked")
+
+    row: dict[str, JsonValue] = {
+        "claim": mask_text(claim.claim),
+        "table_figure": mask_text(claim.table_figure) if claim.table_figure else None,
+        "verdict": claim.verdict,
+        "paper_value": _decimal_text(claim.paper_value),
+        "produced_value": (
+            _decimal_text(claim.produced_value) if claim.verdict in _MEASURED_VERDICTS else None
+        ),
+        "tolerance": _decimal_number(claim.tolerance) if claim.kind == "numeric" else None,
+        "partial_factor": (
+            _decimal_number(claim.partial_factor) if claim.kind == "numeric" else None
+        ),
+        "confidence_label": None,
+        "note": None,
+    }
+    if claim.kind == "figure":
+        row["confidence_label"] = LOW_CONFIDENCE
+    elif claim.kind == "qualitative":
+        row["confidence_label"] = LLM_ASSESSMENT
+        row["note"] = HUMAN_FINAL_CALL_NOTE
+    if budget:
+        row["note"] = f"{NOT_CHECKED_TEXT}: {BUDGET_EXCEEDED_TEXT}"
+    return row
+
+
+def result_comparison(claims: Sequence[ClaimResultView], status: OverallStatus) -> JsonValue:
+    """Build the Result comparison section from ``claim_results`` only (R8, R9.3).
+
+    Raises ``ValueError`` when a data_missing run, or a claim flagged ``run_data_missing``,
+    holds a verdict other than ``data_missing`` or ``not_checked``: data missing never reads as
+    replicated or partial. Verdicts are lowercase and are not normalised.
+    """
+    rows = sorted(
+        (_claim_row(claim, status) for claim in claims),
+        key=lambda row: (str(row["table_figure"] or ""), str(row["claim"])),
+    )
+    return {"claims": list(rows)}
+
+
+class ArchiveResult(StrEnum):
+    """Outcome of searching one archive for a lost item (R9.1, R9.2)."""
+
+    NOT_FOUND = "not_found"
+    COULD_NOT_CHECK = "could_not_check"
+
+
+@dataclass(frozen=True, slots=True)
+class ArchiveSearch:
+    """One archive searched for a lost item and what the search returned."""
+
+    archive: str
+    result: ArchiveResult
+
+
+@dataclass(frozen=True, slots=True)
+class LostItem:
+    """A data or code item that is no longer available, with its original address."""
+
+    name: str
+    address: str | None
+    searches: Sequence[ArchiveSearch]
+    kind: str = "data"
+
+
+def _search_text(search: ArchiveSearch) -> str:
+    archive = mask_text(search.archive)
+    if search.result is ArchiveResult.COULD_NOT_CHECK:
+        return f"{archive}: the archive could not be checked"
+    return f"{archive}: not found"
+
+
+def data_missing_cards(
+    run_id: str, items: Sequence[LostItem], status: OverallStatus
+) -> list[FindingCard]:
+    """Build one finding card per lost item, naming each archive searched (R9.1, R9.2)."""
+    if status is not OverallStatus.DATA_MISSING:
+        raise ValueError("lost-item cards belong to a data_missing report only")
+    cards: list[FindingCard] = []
+    for item in items:
+        name = mask_text(item.name)
+        address = mask_text(item.address) if item.address else None
+        kind = mask_text(item.kind)
+        searched = (
+            "; ".join(_search_text(s) for s in item.searches)
+            if item.searches
+            else "no archive was searched"
+        )
+        origin = f"Original address: {address}. " if address else ""
+        cards.append(
+            FindingCard(
+                run_id=run_id,
+                stage=CardStage.LINK_CHECK,
+                what_broke=f"Lost {kind} item: {name}",
+                why=f"{origin}Archives searched: {searched}.",
+                card_class="plumbing",
+                priority=Priority.HIGH,
+                url=address,
+                finding_key=stable_key("lost_item", kind, name, address or ""),
+            )
+        )
+    return cards
