@@ -70,3 +70,32 @@ jobs:
         run: npm ci --prefix apps/web
       - name: Run every check
         run: python scripts/verify.py
+
+  docker-tests:
+    name: Docker tests (sandbox isolation)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NECRO_DOCKER_TESTS: "1"
+      NECRO_GATE_URL: http://127.0.0.1:2376
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          activate-environment: true
+      # Native platform only: runners have no arm64 emulation, and the tests run this image.
+      # Same context, build argument and tag as the compose `sandbox` service.
+      - name: Build the sandbox image
+        run: >-
+          docker build --build-arg PAPER_PYTHON=3.12
+          -t notebook-necromancer/sandbox:py3.12 services/sandbox
+      - name: Start the gate and egress services
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build gate egress
+      - name: Run the docker-marked tests
+        run: uv run --locked --directory services/worker pytest -m docker
+      - name: Stop the compose test stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml down -v

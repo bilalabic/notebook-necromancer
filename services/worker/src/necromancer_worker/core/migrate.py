@@ -91,28 +91,34 @@ def fresh_database(admin_url: str) -> Iterator[str]:
             )
 
 
-@contextmanager
-def as_role(conn: psycopg.Connection[Any], role: str) -> Iterator[None]:
-    """Switch to ``role`` with ``SET LOCAL ROLE`` inside one transaction (for grant tests).
+def allow_set_role(conn: psycopg.Connection[Any], role: str) -> None:
+    """Let the connected test admin ``SET ROLE`` to ``role`` (for grant and store tests).
 
     Since Postgres 16 a non-superuser admin (the Supabase image's ``postgres``) may not SET a
-    role it created. It is then granted SET, without INHERIT, on ``role`` first. The grantee is
-    named explicitly: ``GRANT ... TO CURRENT_USER`` crashes the Supabase image's server.
+    role it created. It is then granted SET, without INHERIT, on ``role``; the caller's
+    transaction holds the grant. The grantee is named explicitly: ``GRANT ... TO CURRENT_USER``
+    crashes the Supabase image's server.
     """
     if not _ROLE_NAME.match(role):
         raise ValueError(f"invalid role name: {role!r}")
-    with conn.transaction():
-        row = conn.execute(
-            "SELECT current_user::text, pg_has_role(current_user, %s, 'SET')", (role,)
-        ).fetchone()
-        if row is None:
-            raise MigrationError("could not read the current user")
-        user, can_set = row
-        if not can_set:
-            conn.execute(
-                sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
-                    sql.Identifier(role), sql.Identifier(str(user))
-                )
+    row = conn.execute(
+        "SELECT current_user::text, pg_has_role(current_user, %s, 'SET')", (role,)
+    ).fetchone()
+    if row is None:
+        raise MigrationError("could not read the current user")
+    user, can_set = row
+    if not can_set:
+        conn.execute(
+            sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+                sql.Identifier(role), sql.Identifier(str(user))
             )
+        )
+
+
+@contextmanager
+def as_role(conn: psycopg.Connection[Any], role: str) -> Iterator[None]:
+    """Switch to ``role`` with ``SET LOCAL ROLE`` inside one transaction (for grant tests)."""
+    with conn.transaction():
+        allow_set_role(conn, role)
         conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
         yield

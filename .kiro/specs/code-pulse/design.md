@@ -387,7 +387,7 @@ Object storage keys (`core.blobstore`): `runs/<run_id>/snapshot.tar`, `runs/<run
 
 Every failure row above returns `StageResult(outcome="failed", error_class=...)`. Retries are never done inside code-pulse for environment or code errors; network retries inside a call are `core.http.HttpClient`'s backoff only.
 
-Settings (`core.settings`, defaults are proposals from requirements): `CODE_PULSE_CELL_TIMEOUT_S` 600, `CODE_PULSE_CPUS` 2, `CODE_PULSE_MEMORY_MB` 4096, `CODE_PULSE_PIDS` 256, `CODE_PULSE_DISK_MB` 10240, `CODE_PULSE_WALL_S_L1` 900, `_L2` 1800, `_L3` 21600, `CODE_PULSE_DOWNLOAD_BUDGET_MB_L2` 5120, `CODE_PULSE_SAMPLE_RECORDS` 1000, `CODE_PULSE_OUTPUT_MAX_KB` 1024, `CODE_PULSE_FILE_MAX_MB` 20, `CODE_PULSE_FILE_TYPES` png,jpg,svg,pdf, `CODE_PULSE_NOTEBOOK_CAP` unset, `CODE_PULSE_PYTHON_IMAGES` 3.7..3.12, `CODE_PULSE_INDEX_HOSTS` pypi.org,files.pythonhosted.org, `NECRO_GATE_URL`, `NECRO_EGRESS_URL`.
+Settings (`core.settings`, defaults are proposals from requirements): `CODE_PULSE_CELL_TIMEOUT_S` 600, `CODE_PULSE_CPUS` 2, `CODE_PULSE_MEMORY_MB` 4096, `CODE_PULSE_PIDS` 256, `CODE_PULSE_DISK_MB` 10240, `CODE_PULSE_WALL_S_L1` 900, `_L2` 1800, `_L3` 21600, `CODE_PULSE_DOWNLOAD_BUDGET_MB_L2` 5120, `CODE_PULSE_SAMPLE_RECORDS` 1000, `CODE_PULSE_OUTPUT_MAX_KB` 1024, `CODE_PULSE_FILE_MAX_MB` 20, `CODE_PULSE_OUT_MAX_MB` 512 (total size of a notebook container's `/out`, checked by the worker every `CODE_PULSE_OUT_POLL_S` 2.0 s; over it the container is removed with `stopped_by` `disk_limit`), `CODE_PULSE_FILE_TYPES` png,jpg,svg,pdf, `CODE_PULSE_NOTEBOOK_CAP` unset, `CODE_PULSE_PYTHON_IMAGES` 3.7..3.12, `CODE_PULSE_INDEX_HOSTS` pypi.org,files.pythonhosted.org, `NECRO_GATE_URL`, `NECRO_EGRESS_URL`.
 
 ## Testing strategy
 
