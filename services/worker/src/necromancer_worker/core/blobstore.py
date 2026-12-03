@@ -6,9 +6,20 @@ import hashlib
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+from necromancer_worker.core.settings import BlobStoreSettings, SettingsError, WorkerSettings
+
+if TYPE_CHECKING:
+    from mypy_boto3_s3.client import S3Client
+    from mypy_boto3_s3.type_defs import ObjectIdentifierTypeDef
 
 MAX_KEY_LENGTH = 512
 _KEY_RE = re.compile(r"^[a-z0-9._/-]+$")
@@ -180,3 +191,120 @@ class FilesystemBlobStore:
                 if rel.startswith(prefix):
                     keys.append(rel)
         return sorted(keys)
+
+
+_S3_PAGE = 1000
+_MISSING_CODES = frozenset({"NoSuchKey", "404", "NotFound"})
+
+
+def _is_missing(error: ClientError) -> bool:
+    return str(error.response.get("Error", {}).get("Code", "")) in _MISSING_CODES
+
+
+class S3BlobStore:
+    """Store blobs in one bucket of an S3-compatible service."""
+
+    def __init__(self, bucket: str, client: S3Client) -> None:
+        self._bucket = bucket
+        self._client = client
+
+    def put(
+        self, key: str, data: bytes, *, content_type: str = "application/octet-stream"
+    ) -> BlobRef:
+        validate_key(key)
+        self._client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)
+        return _ref(key, data)
+
+    def get(self, key: str) -> bytes:
+        validate_key(key)
+        try:
+            response = self._client.get_object(Bucket=self._bucket, Key=key)
+        except ClientError as error:
+            if _is_missing(error):
+                raise BlobNotFound(key) from None
+            raise
+        return bytes(response["Body"].read())
+
+    def exists(self, key: str) -> bool:
+        validate_key(key)
+        try:
+            self._client.head_object(Bucket=self._bucket, Key=key)
+        except ClientError as error:
+            if _is_missing(error):
+                return False
+            raise
+        return True
+
+    def delete(self, key: str) -> None:
+        validate_key(key)
+        self._client.delete_object(Bucket=self._bucket, Key=key)
+
+    def delete_prefix(self, prefix: str) -> int:
+        keys = self.list_prefix(prefix)
+        for start in range(0, len(keys), _S3_PAGE):
+            objects: list[ObjectIdentifierTypeDef] = [
+                {"Key": key} for key in keys[start : start + _S3_PAGE]
+            ]
+            self._client.delete_objects(
+                Bucket=self._bucket, Delete={"Objects": objects, "Quiet": True}
+            )
+        return len(keys)
+
+    def list_prefix(self, prefix: str) -> list[str]:
+        validate_prefix(prefix)
+        keys: list[str] = []
+        token: str | None = None
+        while True:
+            if token is None:
+                response = self._client.list_objects_v2(Bucket=self._bucket, Prefix=prefix)
+            else:
+                response = self._client.list_objects_v2(
+                    Bucket=self._bucket, Prefix=prefix, ContinuationToken=token
+                )
+            keys.extend(item["Key"] for item in response.get("Contents", []))
+            token = response.get("NextContinuationToken")
+            if not response.get("IsTruncated") or token is None:
+                return sorted(keys)
+
+
+class UnknownBlobStore(KeyError):
+    """The store name is not configured in this process."""
+
+
+def make_blobstore(store: BlobStoreSettings) -> BlobStore:
+    """Build the store for ``store``; each S3 store gets its own client and credentials."""
+    if store.backend == "fs":
+        return FilesystemBlobStore(store.root)
+    prefix = f"NECRO_BLOB_{store.name.upper()}_"
+    if store.s3_bucket is None:
+        raise SettingsError(f"{prefix}S3_BUCKET is required but not set")
+    if store.s3_endpoint is None:
+        raise SettingsError(f"{prefix}S3_ENDPOINT is required but not set")
+    if store.s3_region is None:
+        raise SettingsError(f"{prefix}S3_REGION is required but not set")
+    if store.s3_access_key_id is None:
+        raise SettingsError(f"{prefix}S3_ACCESS_KEY_ID is required but not set")
+    if store.s3_secret_access_key is None:
+        raise SettingsError(f"{prefix}S3_SECRET_ACCESS_KEY is required but not set")
+    client = boto3.client(
+        "s3",
+        endpoint_url=store.s3_endpoint,
+        region_name=store.s3_region,
+        aws_access_key_id=store.s3_access_key_id.reveal(),
+        aws_secret_access_key=store.s3_secret_access_key.reveal(),
+        config=Config(connect_timeout=10, read_timeout=30, retries={"max_attempts": 3}),
+    )
+    return S3BlobStore(store.s3_bucket, client)
+
+
+def make_blobstores(settings: WorkerSettings) -> Mapping[str, BlobStore]:
+    """Build only the stores listed in ``settings.blob_stores``."""
+    return {name: make_blobstore(item) for name, item in settings.blob_stores.items()}
+
+
+def blobstore_named(stores: Mapping[str, BlobStore], name: str) -> BlobStore:
+    """Return the store ``name`` or raise :class:`UnknownBlobStore`."""
+    try:
+        return stores[name]
+    except KeyError:
+        raise UnknownBlobStore(name) from None
