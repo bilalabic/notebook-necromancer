@@ -1,0 +1,85 @@
+{
+  "format": 1,
+  "kind": "demo-papers",
+  "note": "Public metadata only, from docs/demo-papers.md (checked 2026-12-03). No run, report, label or outcome is included: the board shows these papers as 'Not checked yet' until the engine has run them.",
+  "tables": {
+    "papers": [
+      {
+        "title": "Learning under Model Misspecification: Applications to Variational and Ensemble methods",
+        "doi": "10.48550/arxiv.1912.08335",
+        "arxiv_id": "1912.08335",
+        "publication_date": "2019-12-18",
+        "publication_date_precision": "day",
+        "publication_date_source": "preprint"
+      },
+      {
+        "title": "A Systematic Assessment of Syntactic Generalization in Neural Language Models",
+        "doi": "10.48550/arxiv.2005.03692",
+        "arxiv_id": "2005.03692",
+        "publication_date": "2020-05-07",
+        "publication_date_precision": "day",
+        "publication_date_source": "preprint"
+      },
+      {
+        "title": "Applying machine learning techniques to predict the properties of energetic materials",
+        "doi": "10.1038/s41598-018-27344-x",
+        "publication_date": "2018-06-13",
+        "publication_date_precision": "day",
+        "publication_date_source": "journal"
+      },
+      {
+        "title": "[Re] A Cluster-based Approach for Improving Isotropy in Contextual Embedding Space",
+        "doi": "10.5281/zenodo.6574649",
+        "publication_date": "2022-05-23",
+        "publication_date_precision": "day",
+        "publication_date_source": "journal"
+      },
+      {
+        "title": "[Re] Replication Study of \"Fairness and Bias in Online Selection\"",
+        "doi": "10.5281/zenodo.6574689",
+        "publication_date": "2022-05-23",
+        "publication_date_precision": "day",
+        "publication_date_source": "journal"
+      },
+      {
+        "title": "Integration of multiomics data with graph convolutional networks to identify new cancer genes and their associated molecular mechanisms",
+        "doi": "10.1038/s42256-021-00325-y",
+        "publication_date": "2021-04-12",
+        "publication_date_precision": "day",
+        "publication_date_source": "journal"
+      },
+      {
+        "title": "Pre-trained convolutional neural networks as feature extractors toward improved malaria parasite detection in thin blood smear images",
+        "doi": "10.7717/peerj.4568",
+        "publication_date": "2018-04-16",
+        "publication_date_precision": "day",
+        "publication_date_source": "journal"
+      },
+      {
+        "title": "Comparing supervised and unsupervised approaches to multimodal emotion recognition",
+        "doi": "10.7717/peerj-cs.804",
+        "publication_date": "2021-12-24",
+        "publication_date_precision": "day",
+        "publication_date_source": "journal"
+      },
+      {
+        "title": "Towards story-based classification of movie scenes",
+        "doi": "10.1371/journal.pone.0228579",
+        "publication_date": "2020-02-11",
+        "publication_date_precision": "day",
+        "publication_date_source": "journal"
+      }
+    ]
+  },
+  "reference": [
+    {"doi": "10.48550/arxiv.1912.08335", "venue": "arXiv", "repo": "https://github.com/PGM-Lab/PAC2BAYES"},
+    {"doi": "10.48550/arxiv.2005.03692", "venue": "arXiv / ACL 2020", "repo": "https://github.com/cpllab/syntactic-generalization"},
+    {"doi": "10.1038/s41598-018-27344-x", "venue": "Scientific Reports", "repo": "https://github.com/delton137/Machine-Learning-Energetic-Molecules-Notebooks"},
+    {"doi": "10.5281/zenodo.6574649", "venue": "ReScience C", "repo": "https://github.com/bendzu/isotropy_reproduction"},
+    {"doi": "10.5281/zenodo.6574689", "venue": "ReScience C", "repo": "https://github.com/pimpraat/FACT-Ai"},
+    {"doi": "10.1038/s42256-021-00325-y", "venue": "Nature Machine Intelligence", "repo": "https://github.com/schulter/EMOGI"},
+    {"doi": "10.7717/peerj.4568", "venue": "PeerJ", "repo": "https://github.com/sivaramakrishnan-rajaraman/CNN-for-malaria-parasite-detection"},
+    {"doi": "10.7717/peerj-cs.804", "venue": "PeerJ Computer Science", "repo": "https://github.com/marferca/multimodal-emotion-recognition"},
+    {"doi": "10.1371/journal.pone.0228579", "venue": "PLOS ONE", "repo": "https://github.com/llafcode/The_FSD_dataset"}
+  ]
+}
