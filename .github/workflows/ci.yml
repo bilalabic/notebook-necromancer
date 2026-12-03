@@ -35,20 +35,20 @@ jobs:
     # run in their own job (added with code-pulse), not here.
     services:
       postgres:
-        image: postgres:17.6
+        image: supabase/postgres@sha256:982abcf1b97c2787f002327d0b30224f1bad819748a22bb1e979bb42dd701a48
         env:
-          POSTGRES_USER: necro
+          POSTGRES_USER: postgres
           POSTGRES_PASSWORD: necro
           POSTGRES_DB: necro_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U necro -d necro_test"
+          --health-cmd "pg_isready -U postgres -d necro_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      NECRO_TEST_DATABASE_URL: postgresql://necro:necro@localhost:5432/necro_test
+      NECRO_TEST_DATABASE_URL: postgresql://postgres:necro@localhost:5432/necro_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
