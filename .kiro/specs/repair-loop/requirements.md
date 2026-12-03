@@ -6,7 +6,7 @@ The repair loop fixes the plumbing that keeps a notebook from running today and 
 
 Not covered here: the time machine and install chain, the sandbox runner and execution, the `cells` table and `achieved_level` (code-pulse); link states and the check-and-recover function (link-pulse); claims, the critical-cell set and the cheat check (verifier); report rendering and the findings card schema (reports); the run state machine, final-outcome decision, retries and deferring a job (scheduler-events); Crew's PreToolUse gate and Crew's `recipe-apply` skill (necromancer-crew repo). The `recipe-apply` skill reads the same recipes; this spec owns the engine's recipe library, its schema use and the `recipes` table. Code lives in `services/worker` (signature, recipes, repair agent, cell protection, model adapter) and `recipes/` (YAML recipe files, schema `recipes/recipe.schema.json`).
 
-Tables: owns `recipes` (signature, fix, `verified_count`, status), `recipe_uses` (recipe, paper, run, result), `cell_labels` (cell identifier from code-pulse's `cells`, source hash, label, model ID), `repair_attempts` (round, signature, source `recipe` | `model`, diff, fix status, sandbox execution identifier, tokens), `model_calls` (per-call token accounting for every caller; prompt and response text stored only for purposes `repair` and `cell_labeling`, never for verifier or reporter calls) and `token_counters` (daily counter per quota); writes `findings` and the `repairing` stage record; reads `cells`, `environments`, `cell_runs`, `artifacts`, `link_checks`, `runs` and the fix status the verifier sets after `verifying`. The repairer reads nothing from `claims`, `claim_results`, the stored paper text or the resurrection spec. After a repair outcome the next stage is always `verifying`. Recipe learning (R13) runs in the `recipe_learning` job that scheduler-events enqueues whenever a run closes (scheduler-events R20.1); only runs that passed `verifying` can create candidates; the human confirmation of the cheat-check rule behind it (D6) is tracked under scheduler-events' Open questions.
+Tables: owns `recipes` (signature, fix, `verified_count`, status), `recipe_uses` (recipe, paper, run, result), `cell_labels` (cell identifier from code-pulse's `cells`, source hash, label, model ID), `repair_attempts` (round, signature, source `recipe` | `rule` | `model`, diff, fix status, sandbox execution identifier, tokens), `model_calls` (per-call token accounting for every caller; prompt and response text stored only for purposes `repair` and `cell_labeling`, never for verifier or reporter calls) and `token_counters` (daily counter per quota); writes `findings` and the `repairing` stage record; reads `cells`, `environments`, `cell_runs`, `artifacts`, `link_checks` and the fix status the verifier sets after `verifying`; facts about the closed run come from the `recipe_learning` job payload, not from `runs`. The repairer reads nothing from `claims`, `claim_results`, the stored paper text or the resurrection spec. After a repair outcome the next stage is always `verifying`. Recipe learning (R13) runs in the `recipe_learning` job that scheduler-events enqueues whenever a run closes (scheduler-events R20.1); only runs that passed `verifying` can create candidates; the human confirmation of the cheat-check rule behind it (D6) is tracked under scheduler-events' Open questions.
 
 Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion is cited as `R<n>.<m>`.
 
@@ -62,7 +62,7 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 
 #### Acceptance Criteria
 
-1. WHEN the `repairing` stage starts THEN the repairer SHALL label every cell of the failing notebook `plumbing` or `scientific` before the first fix is proposed.
+1. WHEN the `repairing` stage starts THEN the repairer SHALL label every cell of the failing notebook `plumbing` or `scientific` before the first fix is proposed, and SHALL label every top-level unit of a `.py` file (R8.7) before a proposal that edits that file is checked.
 2. WHEN a cell is labeled THEN the repairer SHALL send only that cell's source and its position (no stored outputs) to the small model through the model adapter, using `OPENAI_MODEL_EXTRACT`.
 3. IF the model's answer is missing, unparseable or not one of the two labels, or the call fails after retries, THEN the cell SHALL be labeled `scientific`.
 4. WHEN a label is stored THEN `cell_labels` SHALL record the cell identifier, a hash of the cell source, the label and the model ID.
@@ -126,9 +126,10 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 1. THE repairer SHALL try fixes in this order: environment-only fixes (dependency list or version pins, no code line changed), then code changes in `plumbing` cells, then the diagnosis report; the time machine itself runs earlier in code-pulse's install chain.
 2. WHEN more than one candidate fix gets `works_in_sandbox` for the same signature THEN the repairer SHALL keep the one with the fewest changed lines.
 3. IF a proposed diff changes more lines than a configurable limit (default 30 changed lines per fix, proposal) THEN the repairer SHALL reject it without a sandbox trial and record the reason "diff too large".
-4. WHEN a fix is stored THEN `repair_attempts` SHALL contain its diff against the working copy before the round, its source (`recipe` or `model`) and its round number.
+4. WHEN a fix is stored THEN `repair_attempts` SHALL contain its diff against the working copy before the round, its source (`recipe`, `rule` or `model`) and its round number.
+5. WHEN a fix comes from a deterministic engine rule for a breakage type (R6.1-R6.6), not from a recipe or the model, THEN `repair_attempts` SHALL record its source as `rule`.
 
-**Test:** unit - with a fake runner where both an environment fix and a code fix work, the environment fix is tried first and kept; an oversized diff is rejected untried.
+**Test:** unit - with a fake runner where both an environment fix and a code fix work, the environment fix is tried first and kept; an oversized diff is rejected untried; a missing-dependency fix from the engine rule is stored with source `rule`.
 
 ### R8: Cell protection
 
@@ -141,8 +142,11 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 3. IF the only remaining way forward for a signature is a fix rejected under R8.1 or R8.2 THEN the repairer SHALL end the stage "unrepairable" with reason code `scientific_change_needed` and the rejected proposal shown in the finding as the before/after snippet.
 4. THE set of accepted fixes of a run SHALL contain no diff that touches a `scientific` cell.
 5. WHEN a fix moves cells THEN the repairer SHALL accept it only if the relative order of all `scientific` cells is unchanged; `plumbing` cells may move; IF the only fix needs two `scientific` cells swapped THEN R8.3 applies.
+6. IF a cell or `.py` unit has no stored label for its current source hash THEN the repairer SHALL treat it as `scientific`.
+7. WHEN a proposal edits a `.py` file THEN the repairer SHALL split the file into top-level units (each function, each class, each import statement and each run of other consecutive module-level statements), treat import statements as `plumbing`, label the other units under R3, and reject the edit under R8.1 if it touches a `scientific` unit; so a `.py` edit is accepted only where it changes plumbing (versions, imports, paths, platform calls, cell order, hardware fallbacks).
+8. THE repairer SHALL apply R8.1, R8.2, R8.5 and R8.7 to every proposal whatever its source (`recipe`, `rule` or `model`), before the proposal reaches the working copy or a sandbox trial.
 
-**Test:** property-based (Hypothesis) - for generated notebooks with random labels and random proposed diffs and cell moves, every accepted diff leaves the source and the relative order of all `scientific` cells unchanged, and every diff that touches one is rejected with `rejected_scientific_cell`.
+**Test:** property-based (Hypothesis) - for generated notebooks with random labels (including missing labels) and random proposed diffs and cell moves, every accepted diff leaves the source and the relative order of all `scientific` and unlabeled cells unchanged, and every diff that touches one is rejected with `rejected_scientific_cell`; for generated `.py` files with labeled units, an edit inside a `scientific` unit (for example a synthetic `mean` -> `median` call change, which has no literal or operator change) is rejected while an import change is accepted; integration - a recipe proposal and a rule proposal that touch a `scientific` cell are rejected before any trial call.
 
 ### R9: Every fix tried in the sandbox
 
@@ -196,8 +200,9 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 2. THE repairer SHALL never create, generate, synthesize, impute or substitute a data file or data values, and SHALL never point the code to a "similar" dataset.
 3. WHEN data is recovered from Wayback, Zenodo, figshare or Software Heritage THEN the repairer SHALL record the new address and its source on the finding.
 4. IF a data artifact's link state is `could_not_check`, or the recovery status of any applicable source is `could_not_check`, THEN the repairer SHALL NOT end the stage as `data_missing`; it SHALL record the failure class `network_external` (R1.7) and "could not be checked" for that artifact.
+5. WHEN any round of a repair stage reaches a lost-data decision (R12.1) THEN the stage outcome SHALL be `data_missing`, and no later round, recipe, rule or model fix SHALL turn it into "repaired".
 
-**Test:** property-based (Hypothesis) - over generated combinations of link states, per-source recovery statuses and `lost` flags, `data_missing` is recorded only when the link is `dead` and `lost = true`, and never when any applicable value is `could_not_check`; integration - with a lost synthetic data file, no file is written to any data path.
+**Test:** property-based (Hypothesis) - over generated combinations of link states, per-source recovery statuses and `lost` flags, `data_missing` is recorded only when the link is `dead` and `lost = true`, and never when any applicable value is `could_not_check`; over generated round sequences that contain a lost-data decision at any position, the loop ends `data_missing` and never "repaired"; integration - with a lost synthetic data file, no file is written to any data path.
 
 ### R13: Learning: recipe candidates and promotion
 
@@ -212,11 +217,13 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 5. WHERE the run is confidential, the `recipe_learning` job SHALL NOT create a candidate, change `verified_count` or promote any recipe from that run; it SHALL only record that it ran.
 6. IF the verifier sets a fix to `rejected_target_constant` THEN the repairer SHALL NOT create, count or promote a recipe from that fix.
 7. THE only trigger for R13.1, R13.3 and R13.4 SHALL be the run's `recipe_learning` job, enqueued by scheduler-events for every run when it closes (scheduler-events R20.1) and executed by repair-loop code under the repairer's database role, before any confidential deletion; no other code path creates, counts or promotes a recipe.
-8. WHEN the `recipe_learning` job finishes THEN the repairer SHALL record its state on the run as `done`, or as `failed` once scheduler-events' retry limit (scheduler-events R20.5) is used up; either value is terminal, so that scheduler-events can enqueue `confidential_cleanup`.
+8. WHEN the `recipe_learning` job finishes THEN the repairer SHALL record its state on the run as `done`, or as `failed` when an attempt that the job payload marks `final_attempt` fails (scheduler-events R20.5); either value is terminal, so that scheduler-events can enqueue `confidential_cleanup`.
 9. IF the run never reached `verifying` (for example its job ended `check_failed`) THEN the `recipe_learning` job SHALL change no `recipes` row and SHALL only record that it ran.
 10. WHEN a recipe becomes `proposed` THEN the repairer SHALL make it available to the export command, which writes it as a schema-valid YAML file with status `proposed` to `recipes/proposed/<id>.yaml`; the engine SHALL never write to `recipes/*.yaml`, never run git and never commit; a learned recipe joins the library only when a human commits it to `recipes/` with status `library` (O8).
+11. WHEN the `recipe_learning` job runs THEN the repairer SHALL take the run ID, paper ID, `final_attempt`, `reached_verifying` and `confidential` from the job payload and the job's `StageContext` only, and SHALL treat the run as confidential if either the payload or the context says so.
+12. THE `origin` of a `recipes` row SHALL never change after insert, so that a learned recipe can never be relabeled `shipped` and then set to `library`.
 
-**Test:** unit with a fake verifier status and a fake `recipe_learning` job - a verified, uncontested model fix becomes a candidate only when the job runs; without the job nothing is created, counted or promoted; a fix set to `rejected_target_constant` creates, counts and promotes nothing; a candidate with any non-version numeric literal or a repo path is refused; three distinct papers move it to `proposed` (never `library`), two runs on the same paper do not; a confidential run's job and a never-verified run's job change no `recipes` row and record only that they ran; a job that keeps failing is recorded `failed` after exactly the retry limit; the job's database connection uses the repairer role; the export command on a temporary directory writes a promoted recipe only under `recipes/proposed/`, the file passes the schema, and `recipes/*.yaml` is byte-identical before and after. Property-based (Hypothesis) - for generated candidate fields, every stored candidate contains no numeric literal outside version specifiers.
+**Test:** unit with a fake verifier status and a fake `recipe_learning` job - a verified, uncontested model fix becomes a candidate only when the job runs; without the job nothing is created, counted or promoted; a fix set to `rejected_target_constant` creates, counts and promotes nothing; a candidate with any non-version numeric literal or a repo path is refused; three distinct papers move it to `proposed` (never `library`), two runs on the same paper do not; a confidential run's job and a never-verified run's job change no `recipes` row and record only that they ran; a failing attempt is recorded `failed` only when the payload marks it `final_attempt`; a payload or context marked confidential changes nothing; the job's database connection uses the repairer role; a `db` test shows an `UPDATE` of `recipes.origin` fails for the repairer role; the export command on a temporary directory writes a promoted recipe only under `recipes/proposed/`, the file passes the schema, and `recipes/*.yaml` is byte-identical before and after. Property-based (Hypothesis) - for generated candidate fields, every stored candidate contains no numeric literal outside version specifiers.
 
 ### R14: Recipes are validated data
 
@@ -243,13 +250,15 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 #### Acceptance Criteria
 
 1. THE repairer's database role SHALL have no privileges on `claims` and `claim_results`; any query from it on those tables SHALL fail with a permission error.
-2. THE repairer's storage access SHALL not include the stored paper text or the resurrection spec; a read attempt SHALL fail.
+2. THE repairer's storage access SHALL not include the stored paper text, the resurrection spec or the report files; its process SHALL configure blob store `main` only, and a read attempt on any other store SHALL fail.
 3. THE repair-loop modules SHALL import no verifier module and SHALL contain no query on `claims` or `claim_results`.
 4. THE model adapter SHALL import no repair-loop or verifier module.
-5. THE repair process SHALL connect to the database only with the repairer's dedicated role, and its process environment SHALL hold no Supabase `service_role` key, `postgres` superuser credentials or table-owner credentials.
+5. THE repair process SHALL connect to the database only with these three roles: the repairer's role, code-pulse's role (for sandbox trials) and link-pulse's role (for check-and-recover), none of which can read `claims`, `claim_results` or the stored paper text; its process environment SHALL hold no Supabase `service_role` key, `postgres` superuser credentials, table-owner credentials or any other database credential.
 6. THE repairer's database role SHALL be able to read prompt and response text in `model_calls` only for rows with purpose `repair` or `cell_labeling`; for every other purpose a read of that text SHALL return no text or fail with a permission error.
+7. THE verifier's and the reporter's database roles SHALL be unable to write prompt or response text into `model_calls`, so that no other caller can place text where the repairer reads it.
+8. THE verifier's database role SHALL be able to change a `repair_attempts` row only from fix status `works_in_sandbox` to `rejected_target_constant`, with `reject_reason` set to the fixed string `rejected_target_constant`; every other change by that role SHALL fail.
 
-**Test:** migration/RLS test - the repairer role gets a permission error on both tables, and with seeded `model_calls` rows of every purpose it reads prompt or response text only from `repair` and `cell_labeling` rows; integration - inside a running repair process, `current_user` of its database connection is the repairer role and its environment contains none of the `service_role`, `postgres` or owner credential variables or values; static import-graph test - no repair-loop module imports verifier code and the adapter imports neither.
+**Test:** migration/RLS test - the repairer role gets a permission error on both tables, and with seeded `model_calls` rows of every purpose it reads prompt or response text only from `repair` and `cell_labeling` rows; the verifier and reporter roles get a permission error when inserting `prompt_text` or `response_text`; the verifier role can make exactly the allowed fix-status change and fails on every other one (including setting `works_in_sandbox`, another `reject_reason` or any other column); integration - inside a running repair process, `current_user` of every database connection is one of the three allowed roles and its environment contains none of the `service_role`, `postgres`, owner or other credential variables or values, and no blob store other than `main`; static import-graph test - no repair-loop module imports verifier code and the adapter imports neither.
 
 ### R16: Model adapter: models and provider
 
@@ -262,8 +271,9 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 3. THE engine code SHALL contain no hardcoded model ID.
 4. WHEN the provider setting is changed in configuration THEN the adapter SHALL route calls to that provider's implementation with no change to calling code.
 5. WHEN a caller makes a call THEN it SHALL name the tier (large or small) and the purpose (for example repair, cell labeling, claim extraction, error summary, report text); the adapter SHALL choose the model ID from the tier.
+6. THE model package SHALL offer two facade functions for the other stages, `complete_json` (structured output) and `complete_text`, which take the job ID, run ID and `confidential` flag only from the caller's `StageContext`, pass `confidential` to the adapter unchanged, map tier `extract` to small and `repair` to large, and return a refusal instead of raising: `quota_deferred` for a quota error, `key_unavailable` for a missing or rejected key, `provider_error` for other provider failures and `invalid_json` for unparseable structured output.
 
-**Test:** static scan - no module except the adapter imports a provider SDK and no source file contains a model-ID literal; unit - unset variables stop startup, and a fake second provider receives calls after a configuration change.
+**Test:** static scan - no module except the adapter imports a provider SDK and no source file contains a model-ID literal; unit - unset variables stop startup, and a fake second provider receives calls after a configuration change; property-based (Hypothesis) - for generated contexts, the facade's request carries exactly the context's `confidential`, job ID and run ID, and each adapter error maps to its refusal reason.
 
 ### R17: Model adapter: key separation
 
@@ -290,13 +300,13 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 2. WHEN a run's calls are recorded THEN the per-run token and cost totals SHALL equal the sum of its `model_calls` rows, so that scheduler-events can show the run's cost.
 3. WHEN a call completes THEN the adapter SHALL add its tokens to the daily counter for its tier and key project; the counter SHALL reset at a configurable day boundary (default 00:00 UTC, proposal).
 4. THE daily quotas SHALL be configurable per tier and key project (default for the public project: 250,000 tokens large, 2,500,000 tokens small; proposal from the roadmap).
-5. WHEN the large-model counter of the job's key project has reached 90% of its daily quota AND a new repair is about to start THEN the repairer SHALL NOT start it and SHALL ask scheduler-events to defer the job to the next day boundary.
+5. WHEN the large-model counter of the job's key project has reached 90% of its daily quota AND a new repair is about to start THEN the repairer SHALL NOT start it and SHALL return the stage result `deferred` with the next day boundary as `not_before`, so that scheduler-events defers the job.
 6. IF a call would bring a counter above 100% of its quota THEN the adapter SHALL refuse the call with a quota error and SHALL NOT send it.
 7. WHEN a `model_calls` row is written THEN the adapter SHALL store prompt and response text only for purposes `repair` and `cell_labeling`; for verifier calls (claim extraction, mapping, figure, qualitative) and reporter calls (report text) it SHALL store metadata and token counts only, never text.
 8. WHILE a run is already in `repairing` when the large-model counter crosses 90%, the repairer SHALL finish its current round within its budgets and SHALL start no further round; the 100% refusal (R18.6) stays the hard stop.
 9. THE 90% deferral SHALL apply only to new repairs; other callers (cell labeling, claim extraction, error summaries, report text) SHALL NOT be deferred at 90% and SHALL receive the quota error only at 100% (R18.6).
 
-**Test:** unit with a fake provider - token rows and totals match, the counter resets at the boundary, a new repair at 90% is deferred through a fake scheduler interface, a running repair crossing 90% finishes its round and starts no next round, a small-model call at 95% is sent while one over 100% is refused unsent, and rows for every non-repair, non-labeling purpose hold no prompt or response text.
+**Test:** unit with a fake provider - token rows and totals match, the counter resets at the boundary, a new repair at 90% returns `deferred` with the next boundary as `not_before`, an insert on an empty day with an estimate above the quota is refused, a running repair crossing 90% finishes its round and starts no next round, a small-model call at 95% is sent while one over 100% is refused unsent, and rows for every non-repair, non-labeling purpose hold no prompt or response text.
 
 ### R19: Confidential deletion of repair records
 
@@ -304,7 +314,7 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 
 #### Acceptance Criteria
 
-1. WHEN the `confidential_cleanup` job for a run with `confidential = true` runs (enqueued by scheduler-events once the report JSON is stored and PDF rendering and `recipe_learning` are terminal) THEN the repairer SHALL delete that run's `repair_attempts` and `cell_labels` rows.
+1. WHEN the `confidential_cleanup` job runs for a run whose cleanup target is confidential (enqueued by scheduler-events once the report JSON is stored and PDF rendering and `recipe_learning` are terminal) THEN the repairer SHALL delete that run's `repair_attempts`, `cell_labels`, `repair_runs` and `recipe_uses` rows and its stored fix bundles, whatever any per-row value says.
 2. WHEN that deletion runs THEN the repairer SHALL delete the stored prompts and responses of that run's `model_calls` rows and SHALL keep their token counts, tier, model ID, key project and cost.
 3. IF a deletion fails THEN the repairer SHALL record the failure, retry it with exponential backoff and keep the run flagged "deletion pending" until it succeeds.
 4. WHEN the deletion completes THEN the per-run token totals (R18.2) SHALL be unchanged.
