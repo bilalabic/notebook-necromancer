@@ -26,35 +26,7 @@ Facts established at takeover (2026-12-03/04):
 - Landing needs: `python scripts/verify.py` green on the integration branch (including web), one review, `archive/<plan>` pushed, squash PR, CI green.
 - Open must-fixes before landing are in sections 5d to 5g below (scheduler-events 5 items, repair-loop 5e, verifier 5f, secret masking 5g).
 
-# Notebook Necromancer: Handoff
-
-## 0. Current state (checkpoint 2026-12-04 00:00 +0300, Claude Code orchestrator)
-
-Development continued with Claude Code after the Kiro Crew credits ran out (see `CLAUDE.md`, `docs/disclosure.md`).
-The live DAG is `C:/Users/bilal/workspace/necro-wt/_orch/dag.json` (snapshot: `docs/handoff/orch/dag.json`); `orch.py status` prints it.
-Resume rule: reconcile dag.json with git first (a step marked `running` whose builder is gone goes back to `todo`; check the slot worktree for uncommitted work), then dispatch `orch.py ready`.
-Sections 1 to 8 below are the Crew-era handoff, kept as history; where they disagree with git or this section, git and this section win.
-
-| Plan | State | Steps | Integration branch | Running now |
-|---|---|---|---|---|
-| code-pulse | landed | 41/41 | `kirocrew/task/plan_1796301290726206800` @ `e1be2d5` | - |
-| link-pulse | building | 7/28 | `build/link-pulse` @ `77f5b1d` | t08-applicability, t15-migration |
-| necromancer-mcp-1 | landed | 22/22 | `kirocrew/task/plan_1796311212369322900` @ `47cd200` | - |
-| necromancer-mcp-2 | landed | 2/2 | `build/necromancer-mcp-2` @ `c44f348` | - |
-| repair-loop-1 | building | 30/37 | `build/repair-loop-part1` @ `9f32338` | fx08-rewrite-keyword-flake, t16-recipes |
-| repair-loop-2 | waiting | 0/5 | `build/repair-loop-2` @ `` | - |
-| reports | building | 16/25 | `build/reports` @ `7803891` | t17-outbox |
-| scheduler-events | building | 36/43 | `build/scheduler-events` @ `773c1f0` | fx07-after-rls, t35-wiring-code-pulse |
-| verifier | building | 17/23 | `build/verifier` @ `87cd664` | - |
-| web-panel | building | 1/30 | `build/web-panel` @ `bade68d` | t02-theme |
-
-Facts established at takeover (2026-12-03/04):
-- The sandbox arch fix (PR #9) and the `.env.example` lines of `env-example-pending.md` were already on main; CI and E2E green.
-- `build/repair-loop-part1` had duplicate uncommented REPAIR_* lines in `.env.example`; removed (commit 47b66a7).
-- Landing needs: `python scripts/verify.py` green on the integration branch (including web), one review, `archive/<plan>` pushed, squash PR, CI green.
-- Open must-fixes before landing are in sections 5d to 5g below (scheduler-events 5 items, repair-loop 5e, verifier 5f, secret masking 5g).
-
-﻿# Notebook Necromancer — Handoff
+## Crew-era handoff (history)
 
 **Handed off:** 2026-12-03 23:30 +03
 **Reason:** credit budget exhausted; next session picks up here.
