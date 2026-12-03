@@ -36,8 +36,11 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 5. WHEN the repairer ends the stage THEN it SHALL write exactly one stage outcome: "repaired", "unrepairable" or `data_missing`; the run's final outcome is decided by scheduler-events.
 6. WHEN the repairer ends the stage with one of the three repair outcomes ("repaired", "unrepairable", `data_missing`) THEN the run's next stage SHALL be `verifying`, never `reported` directly.
 7. IF the repairer hits a `network_external` failure (for example a recovery check that returns `could_not_check`) THEN it SHALL record that failure class on the `repairing` stage record without a stage outcome, so that scheduler-events retries the `repairing` stage itself; it SHALL NOT move the run to `verifying`.
+8. WHEN the repairer writes a stage outcome THEN it SHALL attach exactly one reason code from scheduler-events' list: "repaired" with `fix_tested`; "unrepairable" with one of `limits_reached`, `external_service_discontinued`, `scientific_change_needed`, `environment_not_installable`; `data_missing` with `data_unavailable`. (`fix_rejected` is set after the verifier's cheat check, not by the repairer.)
+9. IF the repair stage ends because no environment fix made the install chain succeed and the failing step is an install step, not a cell, THEN the outcome SHALL be "unrepairable" with reason code `environment_not_installable`.
+10. IF the repairer fails because of the engine's own infrastructure (container engine or object storage unavailable) THEN it SHALL record error class `infrastructure` and no stage outcome, so that scheduler-events ends the job `check_failed`.
 
-**Test:** integration with a fake runner - a code error starts repairing, a `network_external` error does not, a fixed notebook ends the stage as "repaired" with its fix list, each of the three repair outcomes is followed by a `verifying` stage record, and a `network_external` failure inside repairing leaves no stage outcome and no `verifying` record.
+**Test:** property-based (Hypothesis) - over generated repair endings, every written stage outcome carries exactly one reason code and the pair is in the allowed set; integration with a fake runner - a code error starts repairing, a `network_external` error does not, a fixed notebook ends the stage as "repaired" / `fix_tested` with its fix list, an install that never succeeds ends `environment_not_installable`, an unavailable fake runner gives `infrastructure` with no outcome, each of the three repair outcomes is followed by a `verifying` stage record, and a `network_external` failure inside repairing leaves no stage outcome and no `verifying` record.
 
 ### R2: Error signature
 
@@ -73,13 +76,15 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 
 #### Acceptance Criteria
 
-1. WHEN a signature is built THEN the repairer SHALL look it up in the recipes before any model call, trying `library` recipes first and then `candidate` recipes.
+1. WHEN a signature is built THEN the repairer SHALL look it up in the recipes before any model call, trying `library` recipes (the shipped `recipes/*.yaml`) first and then the engine's `candidate` and `proposed` recipes; every recipe of any status is tried in the sandbox (R9) before it counts as working.
 2. WHEN a recipe matches (same exception, normalized message and package, and the package version inside the recipe's `versions` range if one is set) THEN the repairer SHALL apply its fix to the working copy and try it in the sandbox (R9) with zero model calls for that round.
 3. IF a recipe's fix would touch a `scientific` cell THEN the repairer SHALL reject it under R8 and SHALL try the next matching recipe.
 4. WHEN a recipe's fix gets the status `works_in_sandbox` or `failed_in_sandbox` THEN the repairer SHALL write a `recipe_uses` row with the recipe, paper, run and result.
 5. IF no recipe matches, or every matching recipe failed in the sandbox, THEN the repairer SHALL pass the error to the repair agent (R5).
+6. WHEN recipes are looked up THEN the repairer SHALL search the `recipes` table, which holds the shipped `library` recipes loaded from `recipes/*.yaml` (R14.7) and the engine's `candidate` and `proposed` recipes (R13).
+7. WHEN a recipe's `before`/`after` pattern is applied to Python code (a `.py` file or a notebook cell) THEN the repairer SHALL apply it as a syntax-tree rewrite and SHALL produce source that parses; for dependency files it SHALL apply a line replacement; IF the pattern does not match the parsed code THEN the recipe SHALL count as not matching.
 
-**Test:** integration with a fake adapter - a known synthetic signature is fixed with zero recorded model calls and one `recipe_uses` row; an unknown one reaches the repair agent.
+**Test:** integration with a fake adapter - a known synthetic signature is fixed with zero recorded model calls and one `recipe_uses` row; an unknown one reaches the repair agent; a shipped and a learned recipe are both found through the table; unit - a synthetic `df.append(x)` -> `pd.concat([df, x])` pattern rewrites only the call node, keeps comments and formatting of other lines, and yields parseable source, while a non-matching pattern leaves the code untouched.
 
 ### R5: Repair agent inputs, never target numbers
 
@@ -108,7 +113,7 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 5. WHEN the error comes from a platform-bound call (for example Colab `drive.mount`, `google.colab` imports or `/kaggle/input` paths) THEN the repairer SHALL propose the local equivalent (no mount, a path into the run's data directory).
 6. WHEN the error is a `NameError` for a name defined in a later cell (cell order) THEN the repairer SHALL propose reordering cells by dependency, which is allowed only if the relative order of `scientific` cells does not change.
 7. WHEN the error shows the code requires CUDA (hardware) THEN the repairer SHALL propose a CPU fallback in a `plumbing` cell.
-8. WHEN the error comes from a call to an external service that link-pulse reports `dead` (discontinued service) THEN the repairer SHALL end the stage "unrepairable" with a finding that names the service; IF the service is `alive` but needs network at run time THEN the finding SHALL say so; IF it is `could_not_check` THEN the finding SHALL say "could not be checked".
+8. WHEN the error comes from a call to an external service that link-pulse reports `dead` (discontinued service) THEN the repairer SHALL end the stage "unrepairable" with reason code `external_service_discontinued` and a finding that names the service; IF the service is `alive` but needs network at run time THEN the finding SHALL say so; IF it is `could_not_check` THEN the finding SHALL say "could not be checked".
 
 **Test:** integration with synthetic notebooks, one per breakage type, a fake runner and a faked check-and-recover function - each produces the stated fix kind or the stated finding; a version fix never pins above the cutoff while an in-cutoff release installs; a dead data link writes no `artifacts` row and leads to a pre-download request for the `link_checks` address.
 
@@ -133,10 +138,11 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 
 1. IF a proposed fix touches a cell labeled `scientific` THEN the repairer SHALL reject it without applying it, set the fix status `rejected_scientific_cell` and write a finding of class `scientific` with the text "needs the author's attention".
 2. IF a proposed diff to a Python source file or a notebook cell adds, removes or changes a numeric literal or an arithmetic or comparison operator outside import lines, dependency files, path strings and device strings THEN the repairer SHALL reject it with status `rejected_scientific_cell` and the reason "changes a formula or parameter".
-3. IF the only remaining way forward for a signature is a fix rejected under R8.1 or R8.2 THEN the repairer SHALL end the stage "unrepairable" with the rejected proposal shown in the finding as the before/after snippet.
+3. IF the only remaining way forward for a signature is a fix rejected under R8.1 or R8.2 THEN the repairer SHALL end the stage "unrepairable" with reason code `scientific_change_needed` and the rejected proposal shown in the finding as the before/after snippet.
 4. THE set of accepted fixes of a run SHALL contain no diff that touches a `scientific` cell.
+5. WHEN a fix moves cells THEN the repairer SHALL accept it only if the relative order of all `scientific` cells is unchanged; `plumbing` cells may move; IF the only fix needs two `scientific` cells swapped THEN R8.3 applies.
 
-**Test:** property-based (Hypothesis) - for generated notebooks with random labels and random proposed diffs, every accepted diff leaves the source and the relative order of all `scientific` cells unchanged, and every diff that touches one is rejected with `rejected_scientific_cell`.
+**Test:** property-based (Hypothesis) - for generated notebooks with random labels and random proposed diffs and cell moves, every accepted diff leaves the source and the relative order of all `scientific` cells unchanged, and every diff that touches one is rejected with `rejected_scientific_cell`.
 
 ### R9: Every fix tried in the sandbox
 
@@ -161,7 +167,7 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 1. WHILE a run is in `repairing`, the repairer SHALL stop after a configurable number of rounds N (default 5, proposal).
 2. WHILE a round runs, the repair agent's model calls SHALL stay within a configurable per-round token budget (default 20,000 tokens, proposal); a call that would exceed it SHALL NOT be sent.
 3. WHILE a run is in `repairing`, the repairer SHALL stop when a configurable total time limit is reached (default 30 min, proposal).
-4. WHEN any limit is hit THEN the repairer SHALL write a diagnosis report and end the stage "unrepairable".
+4. WHEN any limit is hit THEN the repairer SHALL write a diagnosis report and end the stage "unrepairable" with reason code `limits_reached`.
 5. WHEN a diagnosis report is written THEN it SHALL name the limit that was hit, the last signature, the failing cell and every attempt with its fix status.
 
 **Test:** unit with a fake runner that always fails - the loop stops at exactly N rounds, at the token budget and at the time limit, each time with a diagnosis report naming the limit.
@@ -202,14 +208,15 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 1. WHEN a fix proposed by the repair agent has `works_in_sandbox`, the run's `verifying` stage has ended without setting that fix to `rejected_target_constant`, and no recipe exists for its signature THEN the repairer SHALL create a recipe with status `candidate`, `verified_count` 1, the signature, the fix kind and the before/after pattern; before the `verifying` stage ends it SHALL create no candidate.
 2. IF a candidate's fields contain any numeric literal other than a package version specifier, or a path, URL or file name from the run's working copy that is not a package name, THEN the repairer SHALL NOT store the candidate and SHALL record the reason "paper-specific value".
 3. WHEN a recipe's fix has `works_in_sandbox` on a run and the run's `verifying` stage has ended without setting it to `rejected_target_constant` THEN its `verified_count` SHALL increase by 1.
-4. WHEN a `candidate` recipe has worked uncontested (R13.3) on a configurable number of distinct papers (default 3, proposal) THEN its status SHALL become `library`.
+4. WHEN a `candidate` recipe has worked uncontested (R13.3) on a configurable number of distinct papers (default 3, proposal) THEN its status SHALL become `proposed`; the engine SHALL never set the status `library`, which only shipped recipes from `recipes/*.yaml` carry.
 5. WHERE the run is confidential, the `recipe_learning` job SHALL NOT create a candidate, change `verified_count` or promote any recipe from that run; it SHALL only record that it ran.
 6. IF the verifier sets a fix to `rejected_target_constant` THEN the repairer SHALL NOT create, count or promote a recipe from that fix.
 7. THE only trigger for R13.1, R13.3 and R13.4 SHALL be the run's `recipe_learning` job, enqueued by scheduler-events for every run when it closes (scheduler-events R20.1) and executed by repair-loop code under the repairer's database role, before any confidential deletion; no other code path creates, counts or promotes a recipe.
 8. WHEN the `recipe_learning` job finishes THEN the repairer SHALL record its state on the run as `done`, or as `failed` once scheduler-events' retry limit (scheduler-events R20.5) is used up; either value is terminal, so that scheduler-events can enqueue `confidential_cleanup`.
-9. IF the run never reached `verifying` (for example it closed as `could_not_check`) THEN the `recipe_learning` job SHALL change no `recipes` row and SHALL only record that it ran.
+9. IF the run never reached `verifying` (for example its job ended `check_failed`) THEN the `recipe_learning` job SHALL change no `recipes` row and SHALL only record that it ran.
+10. WHEN a recipe becomes `proposed` THEN the repairer SHALL make it available to the export command, which writes it as a schema-valid YAML file with status `proposed` to `recipes/proposed/<id>.yaml`; the engine SHALL never write to `recipes/*.yaml`, never run git and never commit; a learned recipe joins the library only when a human commits it to `recipes/` with status `library` (O8).
 
-**Test:** unit with a fake verifier status and a fake `recipe_learning` job - a verified, uncontested model fix becomes a candidate only when the job runs; without the job nothing is created, counted or promoted; a fix set to `rejected_target_constant` creates, counts and promotes nothing; a candidate with any non-version numeric literal or a repo path is refused; three distinct papers promote it, two runs on the same paper do not; a confidential run's job and a never-verified run's job change no `recipes` row and record only that they ran; a job that keeps failing is recorded `failed` after exactly the retry limit; the job's database connection uses the repairer role. Property-based (Hypothesis) - for generated candidate fields, every stored candidate contains no numeric literal outside version specifiers.
+**Test:** unit with a fake verifier status and a fake `recipe_learning` job - a verified, uncontested model fix becomes a candidate only when the job runs; without the job nothing is created, counted or promoted; a fix set to `rejected_target_constant` creates, counts and promotes nothing; a candidate with any non-version numeric literal or a repo path is refused; three distinct papers move it to `proposed` (never `library`), two runs on the same paper do not; a confidential run's job and a never-verified run's job change no `recipes` row and record only that they ran; a job that keeps failing is recorded `failed` after exactly the retry limit; the job's database connection uses the repairer role; the export command on a temporary directory writes a promoted recipe only under `recipes/proposed/`, the file passes the schema, and `recipes/*.yaml` is byte-identical before and after. Property-based (Hypothesis) - for generated candidate fields, every stored candidate contains no numeric literal outside version specifiers.
 
 ### R14: Recipes are validated data
 
@@ -217,14 +224,17 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 
 #### Acceptance Criteria
 
-1. WHEN the repairer loads recipes THEN every YAML file under `recipes/` SHALL be validated against `recipes/recipe.schema.json`.
+1. WHEN the repairer loads recipes THEN every YAML file it loads SHALL be validated against `recipes/recipe.schema.json`.
 2. IF a recipe file fails validation THEN it SHALL NOT be loaded and the file name and the validation error SHALL be logged.
 3. WHEN a recipe is stored in or exported from the `recipes` table THEN it SHALL pass the same schema validation.
 4. THE `recipes` table SHALL hold for each recipe its signature, fix, `verified_count` and status.
 5. THE recipe code paths SHALL contain no paper-specific values; recipe behaviour comes only from recipe data, and a static scan of the recipe module SHALL find no string or numeric literal other than recipe schema keys.
 6. THE shipped recipe library under `recipes/` SHALL contain platform-lock-in recipes (fix kind `platform-lock-in`) for Colab `drive.mount` and for Kaggle input paths (`/kaggle/input`), written with synthetic patterns and no paper values.
+7. WHEN the engine loads recipe files THEN it SHALL load only `recipes/*.yaml` into the `recipes` table (marked as shipped) and SHALL never load a file under `recipes/proposed/`.
+8. THE recipe validator used by CI and the recipe hook SHALL validate every YAML file in both `recipes/` and `recipes/proposed/` against the schema.
+9. THE recipe schema's status values SHALL be `candidate`, `proposed` and `library`; the validator SHALL accept only `library` for files in `recipes/` and only `proposed` for files in `recipes/proposed/`, and the engine SHALL load a file from `recipes/` only with status `library`.
 
-**Test:** unit - valid synthetic recipes load, an invalid one is skipped with a logged error, a round trip table -> YAML -> table preserves every field and passes the schema, and the shipped library holds schema-valid `platform-lock-in` recipes matching a synthetic `drive.mount` error and a synthetic `/kaggle/input` path error; static scan - the recipe module contains no string or numeric literal other than schema keys.
+**Test:** unit - valid synthetic recipes load, an invalid one is skipped with a logged error, a file placed in `recipes/proposed/` is never loaded but is checked by the validator, a `proposed` file in `recipes/` and a `library` file in `recipes/proposed/` are both rejected, a round trip table -> YAML -> table preserves every field and passes the schema, and the shipped library holds schema-valid `platform-lock-in` recipes matching a synthetic `drive.mount` error and a synthetic `/kaggle/input` path error; static scan - the recipe module contains no string or numeric literal other than schema keys.
 
 ### R15: The repairer's access boundary
 
@@ -283,8 +293,10 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 5. WHEN the large-model counter of the job's key project has reached 90% of its daily quota AND a new repair is about to start THEN the repairer SHALL NOT start it and SHALL ask scheduler-events to defer the job to the next day boundary.
 6. IF a call would bring a counter above 100% of its quota THEN the adapter SHALL refuse the call with a quota error and SHALL NOT send it.
 7. WHEN a `model_calls` row is written THEN the adapter SHALL store prompt and response text only for purposes `repair` and `cell_labeling`; for verifier calls (claim extraction, mapping, figure, qualitative) and reporter calls (report text) it SHALL store metadata and token counts only, never text.
+8. WHILE a run is already in `repairing` when the large-model counter crosses 90%, the repairer SHALL finish its current round within its budgets and SHALL start no further round; the 100% refusal (R18.6) stays the hard stop.
+9. THE 90% deferral SHALL apply only to new repairs; other callers (cell labeling, claim extraction, error summaries, report text) SHALL NOT be deferred at 90% and SHALL receive the quota error only at 100% (R18.6).
 
-**Test:** unit with a fake provider - token rows and totals match, the counter resets at the boundary, a new repair at 90% is deferred through a fake scheduler interface, a call over 100% is refused unsent, and rows for every non-repair, non-labeling purpose hold no prompt or response text.
+**Test:** unit with a fake provider - token rows and totals match, the counter resets at the boundary, a new repair at 90% is deferred through a fake scheduler interface, a running repair crossing 90% finishes its round and starts no next round, a small-model call at 95% is sent while one over 100% is refused unsent, and rows for every non-repair, non-labeling purpose hold no prompt or response text.
 
 ### R19: Confidential deletion of repair records
 
@@ -302,12 +314,6 @@ Tests cite these requirements as `Covers repair-loop R<n>`; a single criterion i
 
 ## Open questions
 
-1. Whether a promoted recipe is written to `recipes/` automatically or exported for a human commit. - Recommendation: the engine keeps promoted recipes in the `recipes` table and an export command writes schema-valid YAML files for a human-reviewed commit; the engine never writes to a git repository, which keeps the hands-off rule simple.
-2. Whether moving a `scientific` cell counts as touching it. - Recommendation: yes for its order relative to other `scientific` cells (Glossary, R6.6); a plumbing cell may move. A broken order between two scientific cells then becomes "needs the author's attention".
-3. The deterministic guard in R8.2 (numeric literals and operators) may reject some valid plumbing fixes. - Recommendation: keep it; a rejected valid fix is reported honestly, while a changed parameter would break the core promise.
-4. How a recipe's `after` pattern is applied: plain text replacement or a syntax-aware rewrite. - Recommendation: syntax-aware rewrite of Python code where possible, plain replacement only for dependency files; decide in design.md.
-5. Whether a repair already in progress continues when the 90% threshold is crossed mid-run. - Recommendation: it finishes its current round within its budgets (the 100% refusal in R18.6 is the hard stop); only new repairs are deferred, as product.md says.
-6. Whether cell labeling and other small-model tasks should also be deferred at 90% of the small-model quota. - Recommendation: product.md defers only repairs; other callers get the quota error at 100% and their owning specs decide; confirm with the product owner.
-7. Per-run cost needs prices per model, which product.md does not give. - Recommendation: a configuration table of prices per model ID, empty by default, so cost is shown only when the operator sets prices.
+None. Every earlier question is settled: recipe export to `recipes/proposed/` (O8, R13.10, R14.7-R14.8); moving a `scientific` cell (R8.5); the numeric-literal guard (R8.2, kept per necro-rules rule 3); syntax-tree recipe application (R4.7); the 90% threshold mid-run and for small-model callers (R18.8-R18.9); model prices (R18.1, empty by default).
 
 
