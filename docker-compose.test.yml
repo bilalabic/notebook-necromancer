@@ -1,10 +1,16 @@
 # Override for the CI docker-tests job (code-pulse design.md Decision 11):
+# docker compose -f docker-compose.yml -f docker-compose.test.yml build sandbox
 # docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build gate egress
 # Publishes the gate on the loopback interface only and allows the sandbox image the
-# isolation tests start through it.
+# isolation tests start through it. The sandbox is built for the runner's own platform only:
+# CI runners have no arm64 emulation, and the tests run the native image.
 services:
   gate:
     environment:
       NECRO_GATE_IMAGES: notebook-necromancer/sandbox:py3.12
     ports:
       - "127.0.0.1:2376:2375"
+  sandbox:
+    build:
+      platforms: !override
+        - linux/amd64
