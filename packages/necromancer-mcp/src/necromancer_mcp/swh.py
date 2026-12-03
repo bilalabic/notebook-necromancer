@@ -1,11 +1,13 @@
-"""Software Heritage client: origins, visits, snapshots (R4.1, R4.2, R4.3)."""
+"""Software Heritage client: origins, visits, snapshots, paths, Vault (R4.1 to R4.6)."""
 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from necromancer_mcp.cache import CacheTtls, ResultCache, cached_call
@@ -22,7 +24,7 @@ from necromancer_mcp.results import (
     Unavailable,
 )
 from necromancer_mcp.transport import Fetcher, FetchOk
-from necromancer_mcp.validate import validate_cursor, validate_url
+from necromancer_mcp.validate import validate_cursor, validate_swhid, validate_url
 
 SOURCE: Source = "software_heritage"
 RATE_KEY = "swh"  # key of the rate limiter and of McpSettings.min_intervals_s
@@ -30,6 +32,8 @@ API_HOST = "archive.softwareheritage.org"
 API_BASE = f"https://{API_HOST}/api/1"
 PER_PAGE = 500
 MAX_PAGES = 20
+VAULT_POLL_INTERVAL_S = 10.0
+VAULT_MAX_WAIT_S = 1800.0
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 
 
@@ -57,6 +61,15 @@ class SwhSnapshotRef:
     snapshot_swhid: str
     revision_swhid: str
     directory_swhid: str
+    visit_date: str
+
+
+@dataclass(frozen=True)
+class SwhPathHit:
+    """A path found in an archived snapshot (R4.6)."""
+
+    content_swhid: str
+    snapshot_swhid: str
     visit_date: str
 
 
@@ -170,7 +183,14 @@ class SoftwareHeritageClient:
         ttls: CacheTtls,
         settings: McpSettings,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        vault_poll_interval_s: float = VAULT_POLL_INTERVAL_S,
+        vault_max_wait_s: float = VAULT_MAX_WAIT_S,
     ) -> None:
+        self._sleep = sleep
+        self._poll_interval_s = vault_poll_interval_s
+        self._max_polls = max(1, int(vault_max_wait_s / vault_poll_interval_s))
         self._fetcher = fetcher
         self._cache = cache
         self._ttls = ttls
@@ -354,6 +374,79 @@ class SoftwareHeritageClient:
             _decode_ref,
             _encode_ref,
         )
+
+    def path_in_snapshot(
+        self, url: str, path: str, before: datetime | None = None
+    ) -> Result[SwhPathHit]:
+        """Resolve `path` from the root of the chosen snapshot's default branch (R4.6).
+
+        Any 404 on the way (origin, snapshot, revision, directory, path) is `not_found`.
+        """
+        valid = validate_url(url)
+        if isinstance(valid, InvalidInput):
+            return valid
+        parts = [p for p in path.strip().split("/") if p]
+        if not parts or any(p in (".", "..") for p in parts) or "\\" in path:
+            return InvalidInput("path", "expected a relative file path without . or ..")
+        ref = self.snapshot_at(valid, before)
+        if not isinstance(ref, Ok):
+            return ref
+        root_hex = ref.value.directory_swhid.rsplit(":", 1)[1]
+        endpoint = f"{API_BASE}/directory/{root_hex}/{quote('/'.join(parts), safe='/')}/"
+        got = self._get(endpoint)
+        if not isinstance(got, FetchOk):
+            return got
+        entry = got.value[0]
+        if not isinstance(entry, dict):
+            return _bad()
+        target = entry.get("target")
+        prefix = {"file": "cnt", "dir": "dir", "rev": "rev"}.get(str(entry.get("type")))
+        if prefix is None or not (isinstance(target, str) and _HEX40.fullmatch(target)):
+            return _bad()
+        hit = SwhPathHit(f"swh:1:{prefix}:{target}", ref.value.snapshot_swhid, ref.value.visit_date)
+        return Ok(hit, self._provenance(endpoint))
+
+    def download_directory(self, swhid: str, dest: Path) -> Result[Path]:
+        """Cook a directory through the Vault, poll it, then download the archive (R4.4, R4.5).
+
+        Polls every `vault_poll_interval_s` for at most `vault_max_wait_s`; a Vault that is not
+        ready by then is `Unavailable("timeout")` (R4.5).
+        """
+        valid = validate_swhid(swhid)
+        if isinstance(valid, InvalidInput):
+            return valid
+        if not valid.startswith("swh:1:dir:"):
+            return InvalidInput("swhid", "expected a directory SWHID (swh:1:dir:...)")
+        endpoint = f"{API_BASE}/vault/flat/{valid}/"
+        cooked = self._fetcher.post_json(RATE_KEY, endpoint)
+        if not isinstance(cooked, FetchOk):
+            return _relabel(cooked)
+        status: JsonValue = cooked.value
+        for poll in range(self._max_polls):
+            if poll > 0:
+                self._sleep(self._poll_interval_s)
+                got = self._get(endpoint)
+                if not isinstance(got, FetchOk):
+                    return got
+                status = got.value[0]
+            if not isinstance(status, dict):
+                return _bad()
+            state = status.get("status")
+            if state == "done":
+                fetch_url = status.get("fetch_url")
+                if not (isinstance(fetch_url, str) and _is_api_url(fetch_url)):
+                    return _bad()
+                saved = self._fetcher.download(
+                    RATE_KEY, fetch_url, dest, self._settings.max_download_bytes
+                )
+                if not isinstance(saved, FetchOk):
+                    return _relabel(saved)
+                return Ok(saved.value, self._provenance(fetch_url))
+            if state == "failed":
+                return Unavailable(SOURCE, "unexpected_response", 1)
+            if state not in ("new", "pending"):
+                return _bad()
+        return Unavailable(SOURCE, "timeout", self._max_polls)
 
 
 def _head_revision(data: JsonValue) -> str | None:
