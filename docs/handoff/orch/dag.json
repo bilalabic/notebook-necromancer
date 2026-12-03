@@ -1130,6 +1130,7 @@
    "xdeps": []
   },
   "link-pulse:t08-applicability": {
+   "base": "77f5b1d18963cc41440e515b86e02d5094b3105f",
    "deletes_data": false,
    "deps": [
     "link-pulse:t01-types"
@@ -1144,7 +1145,8 @@
    "md_step": 8,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "8",
+   "state": "running",
    "title": "Applicable sources, overall status, lost (tasks.md step 8)",
    "xdeps": []
   },
@@ -1270,6 +1272,7 @@
    "xdeps": []
   },
   "link-pulse:t15-migration": {
+   "base": "77f5b1d18963cc41440e515b86e02d5094b3105f",
    "deletes_data": false,
    "deps": [
     "link-pulse:t14-store-memory"
@@ -1284,7 +1287,8 @@
    "md_step": 15,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "7",
+   "state": "running",
    "title": "Migration: link_checks (tasks.md step 15, adds a migration)",
    "xdeps": []
   },
@@ -2044,6 +2048,8 @@
    "xdeps": []
   },
   "repair-loop-1:fx06-tool-calls": {
+   "base": "10cdb32723c5a7bbe5cbe5c6c801b103ce62c83d",
+   "commit": "bbd3b73c904cafbd2abeb74b0164bb6d54641e1b",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t29-agent"
@@ -2060,6 +2066,25 @@
    "prompt": "",
    "refs": [],
    "slot": "5",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "repair-loop-1:fx08-rewrite-keyword-flake": {
+   "base": "9f323385eb8564d95acffd515beb76edbb2a7dc4",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/rewrite.py",
+    "services/worker/tests/test_repair_rewrite.py"
+   ],
+   "id": "fx08-rewrite-keyword-flake",
+   "index": 999,
+   "key": "repair-loop-1:fx08-rewrite-keyword-flake",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "6",
    "state": "running",
    "title": "review fix",
    "xdeps": []
@@ -2374,6 +2399,8 @@
    "xdeps": []
   },
   "repair-loop-1:t15-recipe-schema": {
+   "base": "10cdb32723c5a7bbe5cbe5c6c801b103ce62c83d",
+   "commit": "40da8fb7ad79cc7329111ff45399d4503a230639",
    "deletes_data": false,
    "deps": [],
    "files": [
@@ -2387,11 +2414,13 @@
    "md_step": null,
    "plan": "repair-loop-1",
    "refs": [],
-   "state": "todo",
+   "slot": "3",
+   "state": "done",
    "title": "Recipe schema status values and validator folder rule (edits a CI and hook gate)",
    "xdeps": []
   },
   "repair-loop-1:t16-recipes": {
+   "base": "9f323385eb8564d95acffd515beb76edbb2a7dc4",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t11-repair-ports",
@@ -2410,7 +2439,8 @@
    "md_step": null,
    "plan": "repair-loop-1",
    "refs": [],
-   "state": "todo",
+   "slot": "2",
+   "state": "running",
    "title": "Recipe loader, lookup and matching",
    "xdeps": []
   },
@@ -2759,7 +2789,8 @@
    "xdeps": []
   },
   "repair-loop-1:t32-guard-env": {
-   "base": "10cdb32723c5a7bbe5cbe5c6c801b103ce62c83d",
+   "base": "47b66a7",
+   "commit": "9f323385eb8564d95acffd515beb76edbb2a7dc4",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t10-repair-types"
@@ -2775,7 +2806,7 @@
    "plan": "repair-loop-1",
    "refs": [],
    "slot": "6",
-   "state": "running",
+   "state": "done",
    "title": "Repair process environment guard",
    "xdeps": []
   },
@@ -3279,7 +3310,8 @@
    "xdeps": []
   },
   "reports:t15-pdf": {
-   "base": "a6e0eb92284b4773dcbdebe475dcabaaa1b6853e",
+   "base": "0674694aaf2762fa1f54a6946cf12d4966188ee5",
+   "commit": "9240d95cd8ac5a09734362464deb25f0d8d33ef0",
    "deletes_data": false,
    "deps": [
     "reports:t14-builder"
@@ -3295,12 +3327,13 @@
    "plan": "reports",
    "refs": [],
    "slot": "2",
-   "state": "running",
+   "state": "done",
    "title": "PDF rendering with reportlab.",
    "xdeps": []
   },
   "reports:t16-messages": {
    "base": "0674694aaf2762fa1f54a6946cf12d4966188ee5",
+   "commit": "7803891925d0f565c682105f27e3473699aaabf3",
    "deletes_data": false,
    "deps": [
     "reports:t15-pdf"
@@ -3315,12 +3348,13 @@
    "md_step": null,
    "plan": "reports",
    "refs": [],
-   "slot": "8",
-   "state": "running",
+   "slot": "7",
+   "state": "done",
    "title": "Notification message text and channel formats.",
    "xdeps": []
   },
   "reports:t17-outbox": {
+   "base": "7803891925d0f565c682105f27e3473699aaabf3",
    "deletes_data": false,
    "deps": [
     "reports:t16-messages"
@@ -3335,7 +3369,8 @@
    "md_step": null,
    "plan": "reports",
    "refs": [],
-   "state": "todo",
+   "slot": "3",
+   "state": "running",
    "title": "Outbox lifecycle.",
    "xdeps": []
   },
@@ -3512,6 +3547,7 @@
    "xdeps": []
   },
   "scheduler-events:fx07-after-rls": {
+   "base": "773c1f0f6830e8aa1f738d0a8f1f291388e60ccb",
    "deletes_data": false,
    "deps": [
     "scheduler-events:t34-wiring-resolver"
@@ -4348,7 +4384,7 @@
    "xdeps": []
   },
   "scheduler-events:t35-wiring-code-pulse": {
-   "base": "f082c31f08b6399ef526394b184e9e30df5ecf63",
+   "base": "773c1f0f6830e8aa1f738d0a8f1f291388e60ccb",
    "deletes_data": false,
    "deps": [
     "scheduler-events:t33-code-source",
@@ -4366,7 +4402,7 @@
    "refs": [
     "code-pulse <- code_pulse/stage.py"
    ],
-   "slot": "3",
+   "slot": "1",
    "state": "running",
    "title": "Code-pulse wiring (tasks.md step 35)",
    "xdeps": [
@@ -4392,7 +4428,7 @@
    "plan": "scheduler-events",
    "refs": [],
    "slot": "1",
-   "state": "running",
+   "state": "done",
    "title": "Worker loop and heartbeats (tasks.md step 36)",
    "xdeps": []
   },
@@ -4967,6 +5003,8 @@
    ]
   },
   "web-panel:t01-scaffold": {
+   "base": "3efe66791bf93e5bf507b8bdee4e9029fa621dc4",
+   "commit": "2fcd98b9646658d6a4855bd439be0e1b33b660e3",
    "deletes_data": false,
    "deps": [],
    "files": [
@@ -4982,11 +5020,13 @@
    "md_step": null,
    "plan": "web-panel",
    "refs": [],
-   "state": "todo",
+   "slot": "8",
+   "state": "done",
    "title": "Needs a shell: add Supabase and Playwright dependencies, playwright.config.ts, supabase init.",
    "xdeps": []
   },
   "web-panel:t02-theme": {
+   "base": "bade68d9555b5c2411073138a25a95d0b780cd4c",
    "deletes_data": false,
    "deps": [
     "web-panel:t01-scaffold"
@@ -5006,7 +5046,8 @@
    "md_step": null,
    "plan": "web-panel",
    "refs": [],
-   "state": "todo",
+   "slot": "5",
+   "state": "running",
    "title": "Tests for the existing theme: tokens, contrast, label glyphs, motion tokens.",
    "xdeps": []
   },
