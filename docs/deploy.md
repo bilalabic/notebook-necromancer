@@ -1,0 +1,217 @@
+# Deploy runbook
+
+Ordered steps to put the panel (Vercel), the database (Supabase) and the engine (AWS EC2 t4g.large) online for the judging period in `docs/roadmap.md`. Everything under `scripts/deploy/` is prepared and tested offline. None of it has been run against the live Supabase project, Vercel or AWS. Each step says how to verify it and how to undo it.
+
+Steps a person must do are marked **[HUMAN]**. Secrets are named here, never shown; they live in the shell environment, in `.env` on the server, or in SSM Parameter Store.
+
+## What is ready and what waits
+
+| Part | State on `main` (2026-12-03) | Effect on this runbook |
+| --- | --- | --- |
+| Migrations | worker-foundation (roles, schemas) and resolver (core, private) | Step 1 applies these three files. Later specs add files; rerun step 1 after each lands. |
+| Reports, scheduler-events, web-panel tables | not landed | `seed` import of reports stops with a message until the reports and scheduler-events migrations are applied. |
+| Web panel | screens read fixtures from `lib/demo/`; no Supabase client yet | The Vercel project builds and serves the fixtures. The variables in step 3 are unused until the web-panel plan wires Supabase. |
+| Worker | `python -m necromancer_worker` exits 2 ("no stage selected"); the `worker` subcommand and pool services come with scheduler-events | The EC2 service would restart in a loop until then. Do steps 1 to 3 and the EC2 setup now; start the service when scheduler-events lands. |
+| Sandbox, gate, egress | open as PR #7 (`kirocrew/task/plan_1796301290726206800`) | `compose.sh` adds `docker-compose.prod.gate.yml` by itself once the root compose defines `gate`. |
+
+## 0. Prerequisites
+
+- Accounts: Supabase (project `gnwommlromhbsvigidej`), Vercel, AWS, GitHub (repository `bilalabic/notebook-necromancer`), an ORCID developer account.
+- On the machine that runs the scripts: Python 3.12 (`python` resolves to it), Node.js 24 (the version CI uses; `npx` ships with it), and the PostgreSQL client `psql` (seed only). The scripts install nothing; the Supabase and Vercel CLIs run through pinned `npx` calls (`supabase@3.5.0`, `vercel@68.5.0`).
+- Variables are set per shell, never in a tracked file. PowerShell: `$env:SUPABASE_ACCESS_TOKEN = Read-Host -MaskInput "token"`. bash: `read -rs SUPABASE_ACCESS_TOKEN; export SUPABASE_ACCESS_TOKEN`.
+
+## 1. Database: Supabase migrations
+
+**[HUMAN]** In the Supabase dashboard: Account, Access Tokens, create a token (`SUPABASE_ACCESS_TOKEN`). Project Settings, Database, reset or note the `postgres` password (`SUPABASE_DB_PASSWORD`).
+
+```powershell
+python scripts/deploy/migrate.py            # dry run: lists local files, then the CLI lists what is pending
+python scripts/deploy/migrate.py --apply    # applies the pending files in order
+```
+
+The script checks every file name, then runs `npx supabase@3.5.0 db push --remote=<ref>` with `--dry-run` or `--yes`. The CLI records each file in `supabase_migrations.schema_migrations`, so a later `supabase db push` agrees with this script. Credentials reach the CLI through the environment only.
+
+Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows the three files, and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
+
+Roll back: migrations are forward-only. A mistake is fixed by a new migration file, never by editing an applied one.
+
+Unverified: whether the CLI needs a `supabase/config.toml` for `--workdir` (web-panel's first attended step creates it with `supabase init`); the flags come from the CLI's own `--help`.
+
+### 1a. Role passwords and the worker's connection strings
+
+The first migration creates seven login roles without passwords (`necro_resolver`, `necro_link_pulse`, `necro_code_pulse`, `necro_repairer`, `necro_verifier`, `necro_reporter`, `necro_scheduler`).
+
+**[HUMAN]** In the SQL editor, once per role, with a long random password you generate (keep them in a password manager, not in a file in the repo):
+
+```sql
+alter role necro_resolver password '<new password>';
+```
+
+The worker reads one connection string per role from `NECRO_DB_URL_RESOLVER`, `_LINK_PULSE`, `_CODE_PULSE`, `_REPAIRER`, `_VERIFIER`, `_REPORTER`, `_SCHEDULER`. Form (percent-encode special characters in the password):
+
+```
+postgresql://necro_resolver:<password>@db.gnwommlromhbsvigidej.supabase.co:5432/postgres?sslmode=require
+```
+
+The user must be the bare role name: `core.db.connect` refuses a DSN whose user differs from the role, and it sets `options` at connect time. That rules out the Supabase pooler (user `role.<project-ref>`, no `options` parameter), so the engine uses the direct host. That host resolves to IPv6 only unless the IPv4 add-on is bought (Supabase docs: [IPv4 and IPv6 compatibility](https://supabase.com/docs/guides/troubleshooting/supabase--your-network-ipv4-and-ipv6-compatibility-cHe3BP)). Step 4 therefore gives the EC2 instance an IPv6 address. Test it from the server: `getent ahostsv6 db.gnwommlromhbsvigidej.supabase.co` must print an address, and `psql` with one role's URL must connect (`select current_user;`).
+
+### 1b. Storage buckets
+
+**[HUMAN]** Storage: create two private buckets, `main` and `reports`. Storage, S3 connection: create an S3 access key. The page shows the endpoint and region for `NECRO_BLOB_MAIN_S3_ENDPOINT`, `NECRO_BLOB_MAIN_S3_REGION`, `NECRO_BLOB_REPORTS_*`; set `NECRO_BLOB_MAIN_BACKEND=s3` and `NECRO_BLOB_REPORTS_BACKEND=s3`, buckets `main` and `reports`. Open question: worker-foundation wants separate credentials per store, and a Supabase project has one S3 key scope for all buckets. The `paper_texts` store (target numbers) needs credentials that the repairer never holds, so it should live in a separate AWS S3 bucket with its own IAM user, not in Supabase Storage.
+
+## 2. Supabase Auth
+
+**[HUMAN]** Authentication, URL configuration: Site URL `https://<your-vercel-domain>`; redirect URLs `https://<your-vercel-domain>/auth/callback`, `https://<your-vercel-domain>/auth/confirm`, and `http://localhost:3000/**` for local work. The routes come from the web-panel design.
+
+**[HUMAN]** Providers (web-panel design: GitHub, Google, email link, ORCID):
+
+| Provider | Create | Callback URL to register |
+| --- | --- | --- |
+| GitHub | an OAuth App in GitHub developer settings | `https://gnwommlromhbsvigidej.supabase.co/auth/v1/callback`; put its client id and secret into Authentication, Providers, GitHub |
+| Google | an OAuth client (web) in Google Cloud Console | the same Supabase callback; client id and secret into Providers, Google |
+| Email link | nothing; Supabase's built-in mailer is rate limited, so add custom SMTP under Authentication for the judging period | none |
+| ORCID | a public API client at orcid.org (Developer Tools) | `https://<your-vercel-domain>/auth/orcid/callback`; the id and secret go to Vercel (step 3) as `ORCID_CLIENT_ID` and `ORCID_CLIENT_SECRET`, not to Supabase (Supabase has no ORCID provider) |
+
+Verify: the sign-in page shows four buttons and each completes a round trip. This needs the web-panel auth routes, which are not on `main` yet.
+
+## 3. Panel: Vercel
+
+**[HUMAN]** Create a Vercel token (Account Settings, Tokens): `VERCEL_TOKEN`; set `VERCEL_SCOPE` to the team slug if the project belongs to a team. **[HUMAN]** Install the Vercel GitHub app for `bilalabic/notebook-necromancer` (Vercel dashboard, Add New Project, Import Git Repository, or GitHub Settings, Applications). Project creation fails with a "GitHub integration" message until this is done.
+
+```powershell
+python scripts/deploy/vercel_setup.py project             # dry run: prints the settings
+python scripts/deploy/vercel_setup.py project --apply     # creates or patches the project
+python scripts/deploy/vercel_setup.py verify              # reads it back
+```
+
+Settings: root directory `apps/web`, framework Next.js, Node `24.x` (CI uses 24), repository `bilalabic/notebook-necromancer`. `verify` also compares the production branch with `main` (Vercel uses the repository's default branch; if it differs, set it under Settings, Git).
+
+Set the variables from your shell (the Supabase values are the project's URL and anon key, the rest are yours):
+
+```powershell
+# Needs: SUPABASE_URL, SUPABASE_ANON_KEY, NEXT_PUBLIC_SITE_URL, SUPABASE_SERVICE_ROLE_KEY,
+#        ORCID_CLIENT_ID, ORCID_CLIENT_SECRET, REMOVAL_IP_SALT   (ORCID_BASE_URL is optional)
+python scripts/deploy/vercel_setup.py env             # dry run: names and kinds only
+python scripts/deploy/vercel_setup.py env --apply
+```
+
+Only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_SITE_URL` are stored as plain variables; every other variable is stored as sensitive and has no `NEXT_PUBLIC_` prefix. The script refuses to run if the service role key sits in a public slot. Values travel on stdin to the CLI, never on a command line. `NEXT_PUBLIC_SITE_URL` is the production domain, so create the project first, read its domain, then run `env`. Generate `REMOVAL_IP_SALT` with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and keep it: changing it resets the removal rate limit history.
+
+**[HUMAN]** Deploy: merge to `main` (Vercel builds each push) or run `npx vercel@68.5.0 deploy --prod` from a linked checkout.
+
+Verify: the production URL loads `/explore`; `/p/<unknown id>` returns 404. Roll back: Vercel dashboard, Deployments, promote the previous deployment (instant rollback), or `vercel rollback`.
+
+## 4. Engine: AWS EC2 t4g.large
+
+**[HUMAN]** In the EC2 console, launch:
+
+| Setting | Value |
+| --- | --- |
+| AMI | Ubuntu Server 24.04 LTS, 64-bit (Arm), Canonical |
+| Type | t4g.large (2 vCPU, 8 GB, arm64) |
+| Root volume | 40 GiB gp3, encrypted (Docker images, the `necro_envs` and `necro_runs` volumes, and build cache; raise it if `df -h /` passes 70%) |
+| Key pair | an ed25519 key pair you hold |
+| Network | a subnet with an IPv6 CIDR: VPC, Actions, Edit CIDRs, add IPv6; subnet, edit IPv6 CIDRs; route table, add `::/0` to the internet gateway; instance, auto-assign IPv6 on. Keep auto-assign public IPv4 on (GitHub, PyPI and OpenAI are reached over IPv4) |
+| Security group | inbound: SSH (TCP 22) from your IP as `/32`, nothing else. Outbound: allow all |
+| IAM instance profile | only when using SSM for the `.env`: the policy below |
+
+Nothing else needs to be inbound. The panel never calls the worker: both talk through Supabase (`worker_heartbeats`, `jobs`), so the roadmap's "point the panel's worker address to the server" needs no address. The submission intake (`serve-intake`, scheduler-events) listens on `127.0.0.1:8085` only; opening it to a journal's server is a later decision. An Elastic IP is not needed: no allow-list depends on the address. Allocate one only if Supabase network restrictions are switched on, and release it with the instance, since an idle Elastic IP is billed.
+
+**[HUMAN]** Cost guard: AWS Billing, Budgets, create a monthly cost budget of 150 USD with an alert at 100% of the budget (actual) to your e-mail. The roadmap plans about 100 USD of EC2 and a 100 USD buffer on a 200 USD credit. Budgets alert, they do not stop spending.
+
+### 4a. Environment on the server
+
+Two ways, pick one. Either way the file ends up at `/opt/notebook-necromancer/.env`, mode 600, owner `necro`.
+
+- File: write the variables of `.env.example` (production values) on your machine, `scp` it to the server's home directory, pass `--env-file`. Delete the copy afterwards.
+- SSM: one SecureString parameter per variable, the name's last segment being the variable name (`/necro/prod/NECRO_DB_URL_SCHEDULER`). Create each from a file so the value never appears on a command line: `aws ssm put-parameter --name /necro/prod/NAME --type SecureString --value file://value.txt --overwrite`. The instance role needs `ssm:GetParametersByPath` on `arn:aws:ssm:<region>:<account>:parameter/necro/prod*` and, only if the parameters use a customer managed key, `kms:Decrypt` on that key. Values with a line break are refused. Avoid `$` in values, because compose interpolates `.env`.
+
+Production values to set beyond the placeholders: `NECRO_ENV=production`, the seven `NECRO_DB_URL_*` (step 1a), `NECRO_BLOB_*` (step 1b), `OPENAI_API_KEY_PUBLIC`, `OPENAI_API_KEY_PRIVATE`, `OPENAI_MODEL_REPAIR`, `OPENAI_MODEL_EXTRACT`, `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, the notification secrets (`TELEGRAM_BOT_TOKEN`, `SLACK_WEBHOOK_URL`), and `CODE_PULSE_MEMORY_MB=3072` or less (see the memory plan in `docker-compose.prod.yml`). The scheduler-events design gives each pool its own allow-list of these variables (only the verifier and repairer pools hold model keys, the repairer holds no `reports` store); the pool services are not in the root compose yet, so until they land a single worker service would receive the whole file. Do not start the service with every secret in one process.
+
+### 4b. Install
+
+```bash
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/bilalabic/notebook-necromancer.git /tmp/necro   # a private repo needs a token or deploy key
+sudo bash /tmp/necro/scripts/deploy/ec2/setup.sh --ref origin/main --env-file ~/necro.env
+# or: --ssm-prefix /necro/prod --region <region>
+```
+
+`setup.sh` is idempotent. It installs Docker Engine and the compose plugin from Docker's apt repository, writes Docker log rotation (10 MB x 5), creates the `necro` user (member of the `docker` group, which is root-equivalent on this host, so keep the box single-purpose), makes a 4 GB swap file, clones the repository to `/opt/notebook-necromancer` at `--ref` (a branch as `origin/<name>`, a tag or a commit), installs `.env`, validates the compose files, and enables `necromancer.service`. Add `--start` to start it.
+
+The service runs `scripts/deploy/ec2/compose.sh`, which layers `docker-compose.prod.yml` (restart, log limits, memory 1.5 GB for the worker, 30 s stop grace) on the root `docker-compose.yml`. Images are built on the box, so they are arm64. The override does not touch the sandbox policy and does not mount the Docker socket into the worker; once the code-pulse compose lands, only the `gate` service mounts it.
+
+Verify:
+
+```bash
+systemctl status necromancer --no-pager
+sudo -u necro /opt/notebook-necromancer/scripts/deploy/ec2/compose.sh ps
+journalctl -u necromancer -n 100 --no-pager
+```
+
+and in the SQL editor `select worker_id, pool, state, last_seen_at from public.worker_heartbeats;` (scheduler-events table, not on `main` yet).
+
+### 4c. Update and roll back
+
+```bash
+sudo bash /opt/notebook-necromancer/scripts/deploy/ec2/update.sh origin/main   # prints the commit it leaves and the one it reaches
+sudo bash /opt/notebook-necromancer/scripts/deploy/ec2/update.sh <previous sha>   # rollback
+```
+
+Apply new migrations first (step 1) when the new commit has some; a migration is not undone by a code rollback. To change variables, rerun `setup.sh` with `--env-file` or `--ssm-prefix`, then `sudo systemctl restart necromancer`. Stop: `sudo systemctl stop necromancer` (30 s grace). Remove: `sudo systemctl disable --now necromancer`, then terminate the instance.
+
+## 5. Demo data: the seed
+
+The panel must work when the engine is down, without inventing any result (necro-rules rule 1). A seed holds only two things.
+
+**Demo paper metadata** (`scripts/deploy/seed/demo_papers.json`): title, DOI, arXiv id and publication date of the nine papers in `docs/demo-papers.md`. They have no run and no report, so the panel's `paper_status` shows them as "Not checked yet" until the engine runs them. A file of this kind can only contain the `papers` table; the importer refuses anything else. Repositories and venues are kept in the file's `reference` list only, because `papers` has no such columns and the resolver discovers the code link itself. The roadmap speaks of 30 demo papers; `docs/demo-papers.md` lists nine.
+
+```powershell
+# SEED_TARGET_DB_URL: the project's direct URL as the postgres user (psql runs from your machine, so it needs IPv6 or the IPv4 add-on; otherwise run it on the EC2 box)
+python scripts/deploy/seed/reports_seed.py import --demo-papers            # dry run
+python scripts/deploy/seed/reports_seed.py import --demo-papers --apply
+```
+
+**Real reports exported from a database where the engine ran** (for example the local Docker database after the demo runs):
+
+```powershell
+# SEED_SOURCE_DB_URL: that database; a read-only role is enough
+python scripts/deploy/seed/reports_seed.py export --out reports-export.json
+python scripts/deploy/seed/reports_seed.py import --file reports-export.json            # dry run
+python scripts/deploy/seed/reports_seed.py import --file reports-export.json --apply
+```
+
+The export takes public papers (not confidential, no accepted removal request) that have a public report, with their artifacts, authorships, runs, run stages, report, findings and badge. It never reads `claims`. It leaves out `runs.target_id`, `runs.journal_space_id` and `papers.submission_id`, which point at the source database's owners. The file is written to the path you give; do not commit it unless you have checked it. The import checks the row counts, refuses confidential rows and unknown tables, stops with the name of the owning migration if a table is missing in the target, runs as one transaction, and leaves existing rows untouched (`ON CONFLICT DO NOTHING`). It is written against the resolver, scheduler-events and reports designs; the tables of the last two are not on `main`, so the import of reports is untested against a real schema.
+
+Undo: the demo papers are removable with `delete from public.papers where doi in (<the nine DOIs>);` (only while nothing references them). Imported reports are immutable by design; remove the paper's rows by hand if a wrong file was loaded.
+
+## 6. Checklist of human actions
+
+| # | Where | Action |
+| --- | --- | --- |
+| 1 | Supabase | access token, `postgres` password |
+| 2 | Supabase SQL editor | `alter role ... password` for seven roles (1a) |
+| 3 | Supabase Storage | buckets `main`, `reports`; S3 key (1b); decision on `paper_texts` |
+| 4 | Supabase Auth | site URL, redirect URLs, GitHub and Google OAuth apps, SMTP (2) |
+| 5 | ORCID | public API client with the redirect URI (2) |
+| 6 | Vercel | token; GitHub app for the repository; first production deploy (3) |
+| 7 | AWS | launch the instance with IPv6, security group, key pair; optional IAM role for SSM; the 150 USD budget alert (4) |
+| 8 | Your shell | export the variables named in each step; nothing is stored in the repository |
+
+## 7. Secrets and where each lives
+
+| Variable | Used by | Lives in |
+| --- | --- | --- |
+| `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD` | `migrate.py` | your shell |
+| `VERCEL_TOKEN`, `VERCEL_SCOPE` | `vercel_setup.py` | your shell |
+| `SUPABASE_SERVICE_ROLE_KEY`, `ORCID_CLIENT_SECRET`, `REMOVAL_IP_SALT` | panel, server only | Vercel (sensitive) |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL` | panel, browser | Vercel (plain) |
+| `NECRO_DB_URL_*`, `NECRO_BLOB_*`, `OPENAI_*`, `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, notification secrets | worker | server `.env` (mode 600) or SSM |
+| `SEED_SOURCE_DB_URL`, `SEED_TARGET_DB_URL` | `reports_seed.py` | your shell |
+
+## 8. Open items
+
+- `core.db` rejects pooler logins, so the engine needs IPv6 or the paid IPv4 add-on (1a). Allowing the Supavisor session pooler needs a change in `services/worker` (accept `role.<ref>` users, drop `options` from the connection) and is not part of this plan.
+- The Supabase Storage S3 key cannot separate `paper_texts` from `main` and `reports` (1b).
+- The worker and pool services (scheduler-events) and the gate and egress services (PR #7) are not on `main`; the unit and override were validated against PR #7's compose file, not run.
+- None of the scripts has talked to the live Supabase project, Vercel or AWS; the Vercel REST calls and the Supabase CLI flags follow the vendors' current documentation and `--help` output.
