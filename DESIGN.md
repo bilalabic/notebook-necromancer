@@ -246,7 +246,7 @@ Differences between the Stitch screens and the web-panel spec. The build step fi
 
 **Board**
 - Missing: reason code in the status cell, open findings count, filters for target, verification level and open findings (R9.1, R9.4). The free-text "Notes" column is mock; replace it with these fields.
-- Counters "notebooks re-run this week" and "tested fixes" are not in the spec. The landing counter is the count of public papers (R1.6); drop the other two unless the product owner confirms them.
+- Counters "notebooks re-run this week" and "tested fixes" are not in the spec. The spec has only the count of public papers (R1.6). Decided 2026-12-03: keep both extra counters; the web-panel requirements gain them when the panel plan is updated.
 - The link box on this screen is a "Check" form with another placeholder. Use the label "Paste a paper, notebook or ORCID" (R1.1).
 - "Last check failed on" is drawn in red; make it neutral (section 3).
 - Sparkline draws 9 beats, not 12.
@@ -272,7 +272,7 @@ Differences between the Stitch screens and the web-panel spec. The build step fi
 **Add target**
 - Tab names differ: "Paper or notebook", "Person (ORCID)", "Institution (ROR)". Spec: "Paper", "Person", "Institution", "Sub-unit" (R6.1). Hint text may still name the accepted formats.
 - The preview card "Resolved in 140ms" with a paper title implies a synchronous resolver call. The panel never calls the resolver (R6.7, R7.9). Replace it with a client-side format detection line ("arXiv ID detected") and, after submit, the `resolve_target` job state.
-- The channel picker has a "None" option. The spec offers Slack, Telegram, Discord (R8.5). Confirm with the product owner before keeping it.
+- The channel picker has a "None" option. The spec offers Slack, Telegram, Discord (R8.5). Decided 2026-12-03: keep "None" (the target gets no notifications); the web-panel requirements gain it when the panel plan is updated.
 - The destination field holds "#lab-repro-alerts". The spec needs a Slack webhook URL, a Telegram chat ID or a Discord webhook URL, validated, stored server-side and shown as the last 4 characters (R8.5, R8.6, R8.8).
 - The right panel tags (PASS, PATCHED, MISSING, MANUAL, QUEUED) and the "LIVE INSTRUMENT" caption add a second vocabulary. Remove them.
 - Missing states: inline format error, "Already monitored", queued notice, daily-limit message, engine banner, institution and sub-unit candidate lists, the approval screen.

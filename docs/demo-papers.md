@@ -20,6 +20,15 @@ Wording follows the product's honesty rules: these notes describe the published 
 | 8 | Supervised vs unsupervised multimodal emotion recognition | PeerJ Computer Science | 2021-12-24 | may run | data in the repo; exact pins for Python 3.7 |
 | 9 | Towards story-based classification of movie scenes | PLOS ONE | 2020-02-11 | may run | data in the repo; unpinned `shap` and `xgboost` |
 
+## Demo roles
+
+Decided 2026-12-03:
+
+- **Main "likely fails" demo:** paper 6, EMOGI, run on `example/create_toy_example.ipynb` (its input `example/toy_example.h5` is in the repo, and the full notebooks need days or registered data).
+- **Main "may run" demo:** paper 9, story-based classification of movie scenes (its data is in the repo).
+
+The other seven stay on the public board as the wider sample.
+
 ## Papers
 
 ### 1. Learning under Model Misspecification: Applications to Variational and Ensemble methods
