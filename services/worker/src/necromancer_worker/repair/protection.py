@@ -7,7 +7,8 @@ Plumbing cells and units may change, and cells may move among themselves and aro
 protected ones. Import units are always plumbing (R8.7).
 
 The checks compare the state before with the state after; they never read a cell output or the
-paper's claims. The reason of a rejection names the cell or unit, never its source, so no
+paper's claims. ``check_proposal`` is the single gate every proposal passes, whatever its source
+(R8.8). The reason of a rejection names the cell or unit, never its source, so no
 notebook text reaches a finding through it.
 """
 
@@ -19,11 +20,13 @@ from dataclasses import dataclass
 from necromancer_worker.repair.types import (
     CellLabel,
     CellLabelRow,
+    FixProposal,
     FixStatus,
     PyUnit,
     RepairCell,
 )
 from necromancer_worker.repair.units import source_hash, split
+from necromancer_worker.repair.working_copy import WorkingCopy, WorkingCopyError
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,4 +163,75 @@ def check_py_protection(
             return ProtectionResult.reject(
                 f"unit {unit.unit_id} is scientific or unlabeled and {reason}"
             )
+    return ProtectionResult.accept()
+
+
+def _apply_order(wc: WorkingCopy, order: Sequence[str]) -> None:
+    """Reorder the cells of every notebook to follow ``order``, a list of all cell IDs."""
+    notebook_of = {cell.cell_id: cell.notebook_path for cell in wc.cells}
+    if len(set(order)) != len(order) or set(order) != set(notebook_of):
+        raise WorkingCopyError("the cell order must list every cell exactly once")
+    for notebook in dict.fromkeys(notebook_of.values()):
+        members = [cell_id for cell_id in order if notebook_of[cell_id] == notebook]
+        for position, cell_id in enumerate(members):
+            wc.move_cell(cell_id, position)
+
+
+def apply_proposal(wc: WorkingCopy, proposal: FixProposal) -> None:
+    """Apply a proposal's edits, dependency list and cell order to ``wc``.
+
+    Raises ``WorkingCopyError`` when it does not apply. The working copy may then be partly
+    changed, so callers apply to ``wc.scratch()`` first.
+    """
+    for edit in proposal.edits:
+        wc.apply_edit(edit)
+    if proposal.dependencies is not None:
+        file = proposal.dependency_file or wc.dependency_file
+        if file is None:
+            raise WorkingCopyError("the proposal names no dependency file")
+        wc.set_dependencies("".join(f"{line}\n" for line in proposal.dependencies), file)
+    if proposal.cell_order is not None:
+        _apply_order(wc, proposal.cell_order)
+
+
+def check_proposal(
+    proposal: FixProposal,
+    wc: WorkingCopy,
+    labels: Mapping[str, CellLabelRow],
+) -> ProtectionResult:
+    """The single gate: reject a proposal that touches scientific code, a formula or a parameter.
+
+    The proposal is applied to ``wc.scratch()`` and the result is compared with the state of
+    ``wc`` before the round. ``check_protection`` runs on the cells, ``check_py_protection`` on
+    every edited ``.py`` file and ``check_literals`` on every edited file and cell. The working
+    copy itself is not changed. Raises ``WorkingCopyError`` when the proposal does not apply.
+    """
+    from necromancer_worker.repair.guard import check_literals  # guard imports this module
+
+    scratch = wc.scratch()
+    apply_proposal(scratch, proposal)
+    verdict = check_protection(wc.baseline_cells, scratch.cells, labels)
+    if not verdict.accepted:
+        return verdict
+    before_files = wc.baseline_files
+    after_files = scratch.files
+    edited = sorted(path for path in after_files if after_files[path] != before_files.get(path))
+    for path in edited:
+        if path.endswith(".py"):
+            verdict = check_py_protection(
+                path, before_files.get(path, ""), after_files[path], labels
+            )
+            if not verdict.accepted:
+                return verdict
+    for path in edited:
+        verdict = check_literals(path, before_files.get(path, ""), after_files[path])
+        if not verdict.accepted:
+            return ProtectionResult.reject(f"{path}: {verdict.reason}")
+    before_cells = {cell.cell_id: cell.source for cell in wc.baseline_cells}
+    for cell in scratch.cells:
+        before = before_cells.get(cell.cell_id, "")
+        if cell.source != before:
+            verdict = check_literals(f"{cell.notebook_path}#{cell.cell_id}", before, cell.source)
+            if not verdict.accepted:
+                return ProtectionResult.reject(f"cell {cell.cell_id}: {verdict.reason}")
     return ProtectionResult.accept()
