@@ -37,7 +37,9 @@ jobs:
       postgres:
         image: supabase/postgres@sha256:982abcf1b97c2787f002327d0b30224f1bad819748a22bb1e979bb42dd701a48
         env:
-          POSTGRES_USER: postgres
+          # The image's init script connects as supabase_admin and then creates the postgres,
+          # anon, authenticated and service_role roles; any other initdb user makes it fail.
+          POSTGRES_USER: supabase_admin
           POSTGRES_PASSWORD: necro
           POSTGRES_DB: necro_test
         ports:

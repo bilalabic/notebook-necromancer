@@ -33,6 +33,16 @@ def test_verify_service_image_is_supabase_postgres_pinned_by_digest() -> None:
     assert image.startswith("supabase/postgres@sha256:")
 
 
+def test_verify_service_initdb_user_is_supabase_admin() -> None:
+    """Covers worker-foundation R13.
+
+    The supabase/postgres init script connects as supabase_admin; another initdb user stops the
+    service container from starting.
+    """
+    env = _jobs()["verify"]["services"]["postgres"]["env"]
+    assert env["POSTGRES_USER"] == "supabase_admin"
+
+
 def test_verify_sets_test_database_url_and_no_docker_tests() -> None:
     """Covers worker-foundation R13."""
     job = _jobs()["verify"]
