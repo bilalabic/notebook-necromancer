@@ -30,6 +30,7 @@ from necromancer_worker.code_pulse.sandbox.spec import (
     Limits,
     RunMounts,
     VolumeMount,
+    install_spec,
     notebook_spec,
 )
 
@@ -279,6 +280,24 @@ except OSError:
     assert " 200" in lines["INDEX"]
     assert " 200" not in lines["OTHER"]
     assert "DIRECT BLOCKED" in result.logs
+
+
+def test_real_install_spec_runs_uv_with_its_cache_on_tmp(engine: GateEngine) -> None:
+    """Covers code-pulse R9.1 and R12.1: the install spec as built, no Entrypoint or HOME override.
+
+    The image user has no home directory on the read-only root, so uv works only because
+    install_spec sets HOME=/tmp; the paper Python comes from the image (downloads off).
+    """
+    spec = install_spec(
+        IMAGE,
+        RunMounts(),
+        LIMITS,
+        PROXY_URL,
+        cmd=("uv", "venv", "--python", "3.12", "--python-preference", "only-managed", "/tmp/v"),
+    )
+    result = _run(engine, spec)
+    assert result.exit_code == 0, result.logs
+    assert "/tmp/v" in result.logs
 
 
 def test_data_server_serves_predownloaded_url_and_refuses_unknown(engine: GateEngine) -> None:

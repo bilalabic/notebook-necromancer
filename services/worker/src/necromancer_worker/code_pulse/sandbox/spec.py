@@ -275,6 +275,10 @@ def install_spec(
         raise SpecError("proxy variables come from proxy_url only")
     values["HTTPS_PROXY"] = proxy_url
     values["HTTP_PROXY"] = proxy_url
+    # The image user has no home directory and the root filesystem is read-only, so uv's cache
+    # ($HOME/.cache/uv) must live on the size-limited /tmp tmpfs.
+    values.setdefault("HOME", "/tmp")
+    values.setdefault("LANG", "C.UTF-8")
     return ContainerSpec(
         image=image,
         cmd=tuple(cmd),

@@ -21,10 +21,11 @@ from necromancer_worker.code_pulse.sandbox.runner import (
     SandboxRunner,
     SandboxSettings,
     directory_size,
+    directory_usage,
     key_path,
     key_segment,
 )
-from necromancer_worker.code_pulse.sandbox.spec import ContainerSpec, RunMounts
+from necromancer_worker.code_pulse.sandbox.spec import ContainerSpec, RunMounts, install_spec
 from necromancer_worker.code_pulse.testing import FakeContainerEngine, FakeSandboxRunner
 from necromancer_worker.code_pulse.types import CellStatus, RevisionRole
 from necromancer_worker.core.blobstore import BlobRef, MemoryBlobStore, validate_key
@@ -549,21 +550,41 @@ def test_disk_cap_is_a_setting_with_a_default() -> None:
     assert defaults.out_poll_s > 0
 
 
-def test_directory_size_counts_regular_files_only(tmp_path: Path) -> None:
+def test_directory_size_counts_files_and_directories(tmp_path: Path) -> None:
     """Covers code-pulse R12.3."""
-    assert directory_size(tmp_path / "missing") == 0
+    assert directory_usage(tmp_path / "missing") == (0, 0)
     (tmp_path / "a").write_bytes(b"x" * 10)
     (tmp_path / "sub" / "deeper").mkdir(parents=True)
     (tmp_path / "sub" / "b").write_bytes(b"x" * 20)
     (tmp_path / "sub" / "deeper" / "c").write_bytes(b"x" * 30)
-    assert directory_size(tmp_path) == 60
+    size, entries = directory_usage(tmp_path)
+    assert size >= 60  # file sizes at least; allocated blocks where the platform reports them
+    assert entries == 5  # a, sub, b, deeper, c
+    assert directory_size(tmp_path) == size
     assert directory_size(tmp_path, stop_above=15) > 15
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
-    (outside / "huge").write_bytes(b"x" * 1000)
+    (outside / "huge").write_bytes(b"x" * 100_000)
     try:
         (tmp_path / "link").symlink_to(outside, target_is_directory=True)
         (tmp_path / "filelink").symlink_to(outside / "huge")
     except (OSError, NotImplementedError):
         pytest.skip("symlinks are not available here")
-    assert directory_size(tmp_path) == 60  # symlinks are never followed
+    # Symlinks count as entries but are never followed, so the outside file adds no bytes.
+    assert directory_usage(tmp_path) == (size, 7)
+
+
+def test_directory_usage_stops_at_the_entry_cap(tmp_path: Path) -> None:
+    """Covers code-pulse R12.3: empty files cannot hide below the byte cap."""
+    for i in range(50):
+        (tmp_path / f"e{i}").touch()
+    _, entries = directory_usage(tmp_path, stop_entries=10)
+    assert entries == 11
+    assert directory_usage(tmp_path)[1] == 50
+
+
+def test_install_containers_get_a_writable_home() -> None:
+    """Covers code-pulse R12.1: uv's cache lives under $HOME, which must be the /tmp tmpfs."""
+    limits = SandboxSettings().limits
+    body = install_spec(IMAGE, RunMounts(), limits, "http://p:1").to_api_body()
+    assert "HOME=/tmp" in body["Env"]

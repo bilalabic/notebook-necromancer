@@ -144,6 +144,9 @@ class SandboxSettings:
     # side every `out_poll_s` seconds while the container runs (the /out volume mount has no
     # size limit of its own). Over the cap the container is removed: stopped_by "disk_limit".
     out_max_mb: int = 512
+    # Cap on the number of entries (files, directories, links) under /out, so empty files and
+    # directories cannot exhaust inodes and blocks below the byte cap.
+    out_max_entries: int = 100_000
     out_poll_s: float = 2.0
     file_types: tuple[str, ...] = ("png", "jpg", "svg", "pdf")
     log_max_bytes: int = 4 * _MB
@@ -230,33 +233,52 @@ class _Finished:
     stopped_by: str | None = None
 
 
-def directory_size(path: Path, stop_above: int | None = None) -> int:
-    """Total bytes of the regular files under `path`; symlinks are not followed.
+def _entry_bytes(entry: os.DirEntry[str]) -> int:
+    """Disk use of one file or directory: allocated blocks where the platform reports them."""
+    st = entry.stat(follow_symlinks=False)
+    return max(
+        st.st_size if entry.is_file(follow_symlinks=False) else 0, getattr(st, "st_blocks", 0) * 512
+    )
 
-    Unreadable or vanishing entries count as zero. With `stop_above` the walk ends as soon as
-    the total passes that value, which bounds the cost of checking a directory that keeps growing.
+
+def directory_usage(
+    path: Path, stop_bytes: int | None = None, stop_entries: int | None = None
+) -> tuple[int, int]:
+    """Bytes and number of entries under `path`; symlinks are counted but never followed.
+
+    Bytes are each file's size or allocated blocks, whichever is larger, plus the blocks of
+    every directory, so empty files and directories still count. Unreadable or vanishing
+    entries count as zero bytes. The walk ends as soon as either total passes its cap, which
+    bounds the cost of checking a directory that keeps growing.
     """
     total = 0
+    count = 0
     pending = [path]
     while pending:
         current = pending.pop()
         try:
             with os.scandir(current) as entries:
                 for entry in entries:
+                    count += 1
                     try:
-                        if entry.is_symlink():
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            pending.append(Path(entry.path))
-                        elif entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
+                        if not entry.is_symlink():
+                            total += _entry_bytes(entry)
+                            if entry.is_dir(follow_symlinks=False):
+                                pending.append(Path(entry.path))
                     except OSError:
-                        continue
-                    if stop_above is not None and total > stop_above:
-                        return total
+                        pass
+                    if (stop_bytes is not None and total > stop_bytes) or (
+                        stop_entries is not None and count > stop_entries
+                    ):
+                        return total, count
         except OSError:
             continue
-    return total
+    return total, count
+
+
+def directory_size(path: Path, stop_above: int | None = None) -> int:
+    """Bytes under `path` as `directory_usage` counts them."""
+    return directory_usage(path, stop_bytes=stop_above)[0]
 
 
 class _DiskWatch:
@@ -274,11 +296,13 @@ class _DiskWatch:
         max_bytes: int,
         interval_s: float,
         log_max_bytes: int,
+        max_entries: int | None = None,
     ) -> None:
         self._engine = engine
         self._container_id = container_id
         self._directory = directory
         self._max_bytes = max_bytes
+        self._max_entries = max_entries
         self._interval_s = max(interval_s, 0.001)
         self._log_max_bytes = log_max_bytes
         self._stop = threading.Event()
@@ -296,7 +320,10 @@ class _DiskWatch:
 
     def _loop(self) -> None:
         while not self._stop.wait(self._interval_s):
-            if directory_size(self._directory, self._max_bytes) <= self._max_bytes:
+            used, entries = directory_usage(self._directory, self._max_bytes, self._max_entries)
+            if used <= self._max_bytes and (
+                self._max_entries is None or entries <= self._max_entries
+            ):
                 continue
             self.exceeded = True
             try:  # the logs are gone once the container is removed
@@ -349,6 +376,7 @@ class SandboxRunner:
                     self._settings.out_max_bytes,
                     self._settings.out_poll_s,
                     self._settings.log_max_bytes,
+                    self._settings.out_max_entries,
                 )
                 watch.start()
             self._engine.start(container_id)
