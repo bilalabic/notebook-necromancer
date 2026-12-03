@@ -1,0 +1,30 @@
+# Second production override, used only when the root docker-compose.yml defines the `gate` and
+# `egress` services (code-pulse, PR #7). compose.sh adds it automatically in that case; on a
+# root file without those services it is left out, because an override may not introduce a
+# service that has no image or build.
+#
+# The root file builds the sandbox image for amd64 and arm64. The box has no emulation, so it
+# builds only for its own platform (arm64); `!override` replaces the list instead of extending it.
+services:
+  gate:
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  egress:
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  sandbox:
+    build:
+      platforms: !override
+        - linux/arm64

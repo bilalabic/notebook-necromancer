@@ -1,0 +1,28 @@
+# Production override for the engine on an EC2 t4g.large (2 vCPU, 8 GB, arm64).
+# Layered on the root docker-compose.yml by scripts/deploy/ec2/compose.sh:
+#   docker compose -f docker-compose.yml -f scripts/deploy/ec2/docker-compose.prod.yml ...
+#
+# Production concerns only: log rotation, memory and CPU caps, a longer stop grace. It does not
+# touch networks, volumes, the sandbox policy or the Docker socket: the worker never mounts the
+# socket (code-pulse design, Decision 1); only the gate service does, in the root file.
+#
+# Memory plan for 8 GB: about 1 GB for Ubuntu and dockerd, 1.5 GB worker, 4 GB left for the
+# short-lived notebook containers (their own limit is CODE_PULSE_MEMORY_MB, set it to 3072 or
+# less in .env), the rest is headroom plus the 4 GB swap file made by setup.sh.
+services:
+  worker:
+    mem_limit: 1536m
+    cpus: 1.0
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  sandbox:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

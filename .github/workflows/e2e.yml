@@ -1,0 +1,70 @@
+name: E2E
+
+# Golden path of the two demo papers (docs/e2e.md). Runs on main and on demand, never on pull
+# requests: it needs network, Docker and a model key, and a full run takes tens of minutes.
+# Until the plans it needs have landed, every test skips with a reason and the job is green.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: E2E golden path (tests/e2e)
+    runs-on: ubuntu-latest
+    # Two CPU notebook runs, two environment builds, repair trials and the queue's own waits.
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: supabase/postgres@sha256:982abcf1b97c2787f002327d0b30224f1bad819748a22bb1e979bb42dd701a48
+        env:
+          # The image's init script connects as supabase_admin and then creates the postgres,
+          # anon, authenticated and service_role roles; any other initdb user makes it fail.
+          POSTGRES_USER: supabase_admin
+          POSTGRES_PASSWORD: necro
+          POSTGRES_DB: necro_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d necro_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NECRO_E2E: "1"
+      NECRO_TEST_DATABASE_URL: postgresql://postgres:necro@localhost:5432/necro_test
+      # Role passwords for the worker processes the harness starts (see docs/e2e.md).
+      NECRO_E2E_ROLE_PASSWORD: necro
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          activate-environment: true
+      - name: Install repo tools (ruff) and the worker environment
+        run: |
+          uv sync --locked
+          uv sync --locked --directory services/worker
+      - name: Lint tests/e2e (ruff check, ruff format, mypy strict)
+        run: |
+          uv run ruff check tests/e2e
+          uv run ruff format --check tests/e2e
+          uv run --directory services/worker mypy --config-file ../../pyproject.toml ../../tests/e2e
+      - name: Build the compose stack (only when code-pulse has added its files)
+        if: hashFiles('docker-compose.test.yml') != ''
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml build
+      - name: Run the golden path
+        env:
+          # Only this step sees the key, not the install or lint steps. Empty when the secret is
+          # not set: the repair-dependent tests then skip with a reason.
+          OPENAI_API_KEY_PUBLIC: ${{ secrets.OPENAI_API_KEY_PUBLIC }}
+        run: uv run --locked --directory services/worker pytest ../../tests/e2e -rs -p no:cacheprovider
