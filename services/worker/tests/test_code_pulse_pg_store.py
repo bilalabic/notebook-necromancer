@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+
 from necromancer_worker.code_pulse.pg_store import PgCodePulseStore
 from necromancer_worker.code_pulse.types import (
     Cell,
@@ -46,7 +47,9 @@ def database_url() -> Iterator[str]:
 def _open(database_url: str) -> PgCodePulseStore:
     """A store on its own connection, acting as the code-pulse role."""
     psycopg = pytest.importorskip("psycopg")
+    migrate = pytest.importorskip("necromancer_worker.core.migrate")
     conn = psycopg.connect(database_url)
+    migrate.allow_set_role(conn, "necro_code_pulse")
     conn.execute("set role necro_code_pulse")
     conn.commit()
     return PgCodePulseStore(conn)

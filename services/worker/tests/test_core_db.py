@@ -77,9 +77,14 @@ def test_session_settings_and_rollback() -> None:
     admin_url = os.environ["NECRO_TEST_DATABASE_URL"]
     with fresh_database(admin_url) as url:
         with psycopg.connect(url, autocommit=True) as admin:
+            # Roles are cluster-wide: an earlier test's migrations may have created it.
+            exists = admin.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname = %s", (DbRole.RESOLVER.value,)
+            ).fetchone()
             admin.execute(
-                sql.SQL("CREATE ROLE {} LOGIN PASSWORD 'pw'").format(
-                    sql.Identifier(DbRole.RESOLVER.value)
+                sql.SQL("{} ROLE {} LOGIN PASSWORD 'pw'").format(
+                    sql.SQL("ALTER" if exists else "CREATE"),
+                    sql.Identifier(DbRole.RESOLVER.value),
                 )
             )
             admin.execute("CREATE TABLE t (x int)")
