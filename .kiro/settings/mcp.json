@@ -17,7 +17,7 @@
                 "create_repository",
                 "fork_repository"
             ],
-            "disabled": true
+            "disabled": false
         },
         "playwright": {
             "command": "npx",
@@ -28,7 +28,7 @@
             "disabled": false
         },
         "supabase": {
-            "url": "https://mcp.supabase.com/mcp?project_ref=YOUR_PROJECT_REF&features=database,docs",
+            "url": "https://mcp.supabase.com/mcp?project_ref=gnwommlromhbsvigidej&features=database,docs",
             "disabled": true
         },
         "kaggle": {
@@ -36,14 +36,14 @@
             "headers": {
                 "Authorization": "Bearer ${KAGGLE_API_TOKEN}"
             },
-            "disabled": true
+            "disabled": false
         },
         "stitch": {
             "url": "https://stitch.googleapis.com/mcp",
             "headers": {
                 "X-Goog-Api-Key": "${STITCH_API_KEY}"
             },
-            "disabled": true
+            "disabled": false
         }
     }
 }
