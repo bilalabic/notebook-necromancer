@@ -1,6 +1,6 @@
 """Read-only git adapter: heads, commit selection for a date and snapshots.
 
-Covers resolver R15.1, R15.2, R15.3, R15.5, R15.6, R15.9 and R15.10. The module only reads:
+Covers resolver R15.1, R15.2, R15.3, R15.5, R15.6, R15.7, R15.9 and R15.10. The module only reads:
 it never pushes, forks, opens a pull request or writes to a remote (R15.6).
 """
 
@@ -11,12 +11,14 @@ import os
 import re
 import subprocess
 import tempfile
+from base64 import b64encode
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 
 from necromancer_worker.resolver.config import ResolverSettings
 from necromancer_worker.resolver.sources import Lookup, NotFound, SourceUnavailable
@@ -42,6 +44,7 @@ _NOT_FOUND_MARKERS = (
     "unable to read tree",
     "bad default revision",
 )
+GITHUB_HOST = "github.com"
 _NETWORK_MARKERS = ("could not resolve host", "timed out", "connection", "unable to access")
 
 
@@ -58,6 +61,16 @@ class CommitReason(StrEnum):
 
     ON_OR_BEFORE_PUBLICATION = "on_or_before_publication"
     NO_COMMIT_BEFORE_PUBLICATION = "no_commit_before_publication"
+
+
+@dataclass(frozen=True)
+class NotebookFile:
+    """A notebook file in a snapshot and the newest commit that touched it (R15.7)."""
+
+    path: str
+    content_path: Path
+    commit: str
+    committed_at: datetime
 
 
 @dataclass(frozen=True)
@@ -179,7 +192,7 @@ class GitAdapter:
         bad = self._check_url(repo_url)
         if bad is not None:
             return bad
-        out = self._git(["ls-remote", "--symref", "--", repo_url, "HEAD"], None)
+        out = self._git(["ls-remote", "--symref", "--", repo_url, "HEAD"], None, repo_url)
         if isinstance(out, (NotFound, SourceUnavailable)):
             return out
         sha = self._head_sha(out.stdout)
@@ -223,20 +236,63 @@ class GitAdapter:
         except OSError:
             return SourceUnavailable(SERVICE, "os_error")
         cloned = self._git(
-            ["clone", "--filter=blob:none", "--no-checkout", "--", repo_url, str(dest)], None
+            ["clone", "--filter=blob:none", "--no-checkout", "--", repo_url, str(dest)],
+            None,
+            repo_url,
         )
         if isinstance(cloned, (NotFound, SourceUnavailable)):
             return cloned
-        checked = self._git(["checkout", "--detach", commit, "--"], dest)
+        checked = self._git(["checkout", "--detach", commit, "--"], dest, repo_url)
         if isinstance(checked, (NotFound, SourceUnavailable)):
             return checked
-        shown = self._git(["show", "-s", "--format=%H%x09%ct", commit, "--"], dest)
+        shown = self._git(["show", "-s", "--format=%H%x09%ct", commit, "--"], dest, repo_url)
         if isinstance(shown, (NotFound, SourceUnavailable)):
             return shown
         parsed = _parse_log(shown.stdout)
         if not parsed:
             return SourceUnavailable(SERVICE, "bad_output")
         return parsed[0]
+
+    def notebook_at(self, repo_url: str, ref: str, path: str, dest: Path) -> Lookup[NotebookFile]:
+        """The file at ``path`` in the snapshot of ``ref`` and its newest touching commit (R15.7).
+
+        ``ref`` is a commit ID, branch or tag. A missing path gives ``NotFound``.
+        """
+        bad = self._check_url(repo_url)
+        if bad is not None:
+            return bad
+        parts = Path(path.replace("\\", "/")).parts if path else ()
+        if not parts or path.startswith(("-", "/")) or ".." in parts or ":" in parts[0]:
+            return NotFound(SERVICE)
+        if not ref or ref.startswith("-") or any(c.isspace() for c in ref):
+            return NotFound(SERVICE)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return SourceUnavailable(SERVICE, "os_error")
+        cloned = self._git(
+            ["clone", "--filter=blob:none", "--no-checkout", "--", repo_url, str(dest)],
+            None,
+            repo_url,
+        )
+        if isinstance(cloned, (NotFound, SourceUnavailable)):
+            return cloned
+        checked = self._git(["checkout", "--detach", ref, "--"], dest, repo_url)
+        if isinstance(checked, NotFound):
+            checked = self._git(["checkout", "--detach", f"origin/{ref}", "--"], dest, repo_url)
+        if isinstance(checked, (NotFound, SourceUnavailable)):
+            return checked
+        rel = "/".join(parts)
+        log = self._git(["log", "-1", "--format=%H%x09%ct", "HEAD", "--", rel], dest, repo_url)
+        if isinstance(log, (NotFound, SourceUnavailable)):
+            return log
+        commits = _parse_log(log.stdout)
+        if commits is None:
+            return SourceUnavailable(SERVICE, "bad_output")
+        content = dest.joinpath(*parts)
+        if not commits or not content.is_file():
+            return NotFound(SERVICE)
+        return NotebookFile(rel, content, commits[0].sha, commits[0].committed_at)
 
     # -- helpers ------------------------------------------------------------------------------
 
@@ -266,10 +322,11 @@ class GitAdapter:
             cloned = self._git(
                 ["clone", "--bare", "--filter=blob:none", "--no-tags", "--", repo_url, str(repo)],
                 None,
+                repo_url,
             )
             if isinstance(cloned, (NotFound, SourceUnavailable)):
                 return cloned
-            log = self._git(["log", "--format=%H%x09%ct", "HEAD", "--"], repo)
+            log = self._git(["log", "--format=%H%x09%ct", "HEAD", "--"], repo, repo_url)
             if isinstance(log, (NotFound, SourceUnavailable)):
                 return log
         commits = _parse_log(log.stdout)
@@ -279,10 +336,30 @@ class GitAdapter:
             return NotFound(SERVICE)
         return commits
 
-    def _git(self, args: Sequence[str], cwd: Path | None) -> Lookup[GitOutput]:
+    def _env_for(self, repo_url: str | None) -> dict[str, str]:
+        """Base environment plus the GitHub token, only for https github.com remotes (R15.7).
+
+        The token travels in the subprocess environment, never in arguments or logs.
+        """
+        env = dict(self._env)
+        token = self._settings.github_token
+        if repo_url is None or token is None or not token.reveal():
+            return env
+        parts = urlsplit(repo_url)
+        if parts.scheme != "https" or (parts.hostname or "").lower() != GITHUB_HOST:
+            return env
+        pair = b64encode(f"x-access-token:{token.reveal()}".encode()).decode("ascii")
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = f"http.https://{GITHUB_HOST}/.extraHeader"
+        env["GIT_CONFIG_VALUE_0"] = f"Authorization: Basic {pair}"
+        return env
+
+    def _git(
+        self, args: Sequence[str], cwd: Path | None, repo_url: str | None = None
+    ) -> Lookup[GitOutput]:
         """Run git and map failures to NotFound or SourceUnavailable (R15.5)."""
         try:
-            out = self._runner.run(args, cwd, self._env)
+            out = self._runner.run(args, cwd, self._env_for(repo_url))
         except GitRunnerError as exc:
             logger.warning("git %s failed: %s", args[0], exc.reason)
             return SourceUnavailable(SERVICE, exc.reason)
