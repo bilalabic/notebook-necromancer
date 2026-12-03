@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t d">
+<title id="t">Notebook Necromancer</title>
+<desc id="d">Notebook Necromancer. A pen line on graph paper runs flat with one tick for each check, lifts over a hatched gap where a check did not finish, then beats again in green. A gold specimen tag reads: condition, reproducible with a tested fix.</desc>
+<style>.s{font-family:'Iowan Old Style','Palatino Linotype',Georgia,serif}.m{font-family:ui-monospace,'Cascadia Mono',Consolas,monospace}.pen{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<defs><pattern id="gn" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#4a4033" stroke-width="1" opacity=".55"/></pattern><pattern id="gj" width="160" height="160" patternUnits="userSpaceOnUse"><path d="M160 0H0V160" fill="none" stroke="#4a4033" stroke-width="1.5"/></pattern></defs>
+<rect width="1280" height="640" fill="#1e1913"/>
+<rect y="390" width="1280" height="250" fill="#16120d"/>
+<rect y="390" width="1280" height="250" fill="url(#gn)"/>
+<rect y="390" width="1280" height="250" fill="url(#gj)"/>
+<path d="M0 390H1280" stroke="#85775f" stroke-width="1.5"/>
+<text x="80" y="190" class="s" font-size="104" font-weight="600" fill="#eee4cf">Notebook Necromancer</text>
+<text x="80" y="266" class="s" font-size="42" fill="#b9ac93">Tests the code behind scientific papers</text>
+<text x="80" y="322" class="s" font-size="42" fill="#b9ac93">and repairs what breaks.</text>
+<g transform="translate(0 136.5) scale(1.0667)">
+<path d="M0 352H548" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M96 352v-14" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M176 352v-14" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M256 352v-14" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M336 352v-14" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M416 352v-14" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M496 352v-14" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M566 374l22 -44M580 374l22 -44M594 374l22 -44M608 374l22 -44M622 374l22 -44M636 374l22 -44" class="pen" stroke="#85775f" stroke-width="1.5"/>
+<path d="M650 352H838" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+<path d="M838 352h12q8 -12 16 0h10l4 7l8 -56l8 70l5 -21h16q10 -20 20 0h8h12q8 -12 16 0h10l4 7l8 -56l8 70l5 -21h16q10 -20 20 0h8h12q8 -12 16 0h10l4 7l8 -56l8 70l5 -21h16q10 -20 20 0h8" pathLength="1" class="pen beat" stroke="#86cdb4" stroke-width="5"/>
+<path d="M1159 352H1200" class="pen" stroke="#b9ac93" stroke-width="3.4"/>
+</g>
+</svg>
