@@ -1,1 +1,1 @@
-"""Notebook Necromancer worker."""
+"""Notebook Necromancer engine worker."""

@@ -1,0 +1,67 @@
+# Part 2 of 2 (t36-cleanup to rf01-sink-getter), cut verbatim from tasks.yaml. Start it after part 1 is merged and scheduler-events and code-pulse are merged (t36 uses scheduler/registry.py, t37 uses code_pulse/repair_service.py).
+# Crew Task Runner plan for repair-loop (Crew 0.14.1 decompose_yaml). Same steps and order as tasks.md.
+# Prerequisites: worker-foundation merged; scheduler-events merged before t36; code-pulse merged before
+# t37 (link-pulse is reached only through the scheduler registry at run time); reports merged before t38 only for its optional validate_card test.
+# M = services/worker/src/necromancer_worker/model, R = services/worker/src/necromancer_worker/repair,
+# T = services/worker/tests.
+# Rules for every step (each prompt says "Follow the rules in the header of
+# .kiro/specs/repair-loop/tasks.yaml"): read .kiro/specs/repair-loop/requirements.md and design.md
+# first. Edit files only; do not run shell commands, uv, pytest or git (the runner runs
+# `python scripts/verify.py` and commits); step t01 is the only exception (it needs a shell).
+# Ruff-formatted code (line length 100), full type hints for mypy strict, pathlib and logging, no
+# print. Do not add or change any dependency, pyproject or lock file. No model-ID literal in source
+# (tests use synthetic IDs such as "fake-large"). Never put values from a real paper in code, data or
+# tests. Never write a secret value anywhere. Never edit an existing migration and never write a
+# corrective migration. Never edit files under necromancer_worker/core, code_pulse, link_pulse,
+# scheduler, verifier or reports. Every test docstring starts with `Covers repair-loop R<n>.`
+agents:
+  t36-cleanup:
+    agent: necro-builder
+    timeout: "45m"
+    force_approval: true
+    description: "Confidential cleanup participant (deletes data)"
+    prompt: |
+      Task 36 of .kiro/specs/repair-loop/tasks.md. This step implements data deletion and needs human approval. Precondition: scheduler-events is merged (necromancer_worker/scheduler/registry.py defines CleanupTarget and CleanupResult); if not, stop and report. Create R/cleanup.py with cleanup_confidential_run(run_id, deps) -> int and make_participant(deps) -> Callable[[CleanupTarget], CleanupResult] as in design.md "Learning, export and cleanup": when target.confidential is true, delete every repair_attempts, cell_labels, recipe_uses and repair_runs row of target.run_id (RepairStore.delete_run_records) and its fix bundles under runs/<run_id>/repair/ in blob store main, without reading any per-row value, and call ModelCallStore.clear_text(run_id) so prompt_text and response_text are NULL while tokens and cost stay; record deleted_at; a non-confidential target deletes nothing and returns zero rows with note not_confidential; on failure set deletion_state pending and re-raise for the job's backoff. Tests in T/test_repair_cleanup.py with the memory stores and MemoryBlobStore: nothing is deleted before the call, totals before and after are equal, a non-confidential target deletes nothing, failures keep "deletion pending". Requirements: R19.1-R19.5.
+      Follow the rules in the header of .kiro/specs/repair-loop/tasks.yaml.
+
+  t37-adapters-code-pulse:
+    agent: necro-builder
+    timeout: "45m"
+    description: "Production adapters over code-pulse and the link checker"
+    prompt: |
+      Task 37 of .kiro/specs/repair-loop/tasks.md. Precondition: code-pulse is merged (code_pulse/repair_service.py exists with run_cell(run_id, fix, cell_id, deps) and TrialDeps, and code_pulse.types.LinkResult has recovery_ref); if not, stop and report instead of guessing their API. Create R/adapters.py with CodePulseTrials (TrialRunner over code_pulse.repair_service with TrialDeps as code-pulse defines them, connecting as necro_code_pulse), PgCellSource (CellSource: read-only queries on engine.cells, engine.cell_runs with masked error type, message and traceback only, never output keys, and engine.environments as necro_repairer; environment through repair_service.environment_info), CodePulseImportMap (ImportMap over code-pulse's import-to-package data through its loader) and LinkCheckerRecovery (RecoveryChecker: artifact_for_url reads public.artifacts as necro_code_pulse; check_and_recover calls a LinkChecker built from a factory callable resolved at call time and maps LinkResult to RecoveryResult including recovery_ref). This is the only repair module that imports code_pulse. Tests in T/test_repair_adapters.py using code_pulse.testing fakes for the trial service and a fake LinkChecker; a db-marked test for PgCellSource selects no output column. Requirements: R5.1, R6.2, R6.3, R9.1, R11.4, R12.1, R12.3.
+      Follow the rules in the header of .kiro/specs/repair-loop/tasks.yaml.
+
+  t38-adapters-external:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t37-adapters-code-pulse]
+    description: "PyPI versions and finding sink adapters"
+    prompt: |
+      Task 38 of .kiro/specs/repair-loop/tasks.md. Add to R/adapters.py PyPiPackageVersions (PackageVersions over core.http GET https://pypi.org/pypi/<name>/json with the timeout, rate limit, network-error backoff and 24 h cache of core.http; each release with its earliest file upload_time; core.http.Unavailable -> Unavailable) and RegistryFindingSink(registry) (FindingSink: maps RepairFinding to a card with exactly the CARD_SCHEMA keys what_broke, why, evidence{excerpt, log_location}, before, after, fix_status, class, priority, stage = repairing, run_id, per design.md "Adapters and wiring"; scientific cards carry "needs the author's attention" and no after; calls registry.finding_sink.add_finding(run_id, card) resolved at call time; an empty slot raises FindingSinkMissing). Tests in T/test_repair_adapters_external.py: MockTransport PyPI JSON (synthetic package), outage, cache hit; card key set and scientific-card rules with a stub registry; when necromancer_worker.reports.findings is importable (pytest.importorskip in a separate test), validate_card returns no errors. Requirements: R6.1, R8.1, R9.4, R12.1, R12.3.
+      Follow the rules in the header of .kiro/specs/repair-loop/tasks.yaml.
+
+  t39-wiring:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t36-cleanup, t38-adapters-external]
+    description: "Wiring, CLI entries and boundary tests (registers the confidential cleanup participant)"
+    prompt: |
+      Task 39 of .kiro/specs/repair-loop/tasks.md. Create R/wiring.py with build_deps(env, registry) and wire(registry, env) per design.md "Adapters and wiring" (read necromancer_worker/scheduler/registry.py): guard_env.check(env) first; build the model adapter as necro_repairer, the Postgres repair stores and the adapters (link checker factory and finding sink from the registry, resolved at call time); register make_run_repairing(deps) for stage repairing, make_run_recipe_learning(deps) for job kind recipe_learning and make_participant(...) as cleanup participant "repairer", all in pool repairer. Create R/__main__.py (guard_env.check(os.environ), then core.stage.run_cli("repairing", make_run_repairing(build_deps(os.environ, None)))) and R/learning_main.py (same for "reported" and the learning handler). Tests in T/test_repair_wiring.py with a Registry and fake deps: the three registrations exist with pool repairer; wire raises before registering anything when the guard fails; both CLI entries run the guard first and hand the handler to run_cli (monkeypatched). Create T/test_repair_boundaries.py walking necromancer_worker with ast: only model/openai_provider.py imports openai; no repair module imports necromancer_worker.verifier, link_pulse or reports; model imports neither repair nor verifier; no source file outside tests contains a string literal matching a model ID pattern (gpt-*, claude-*, o1-*, o3-*); no module under repair/ contains the strings claims, claim_results or paper_texts (no exemption); only model/keys.py contains OPENAI_API_KEY_PUBLIC or OPENAI_API_KEY_PRIVATE; only repair/adapters.py imports code_pulse; only repair/wiring.py imports scheduler. Create T/test_repair_roles.py marked `db` using core.migrate fixtures and as_role: necro_repairer, necro_code_pulse and necro_link_pulse have no USAGE on schema verifier_private and no privilege on claims, claim_results or engine.paper_texts (each asserted when the object exists); selecting prompt_text as necro_repairer from rows of non-repair purposes returns only NULL. If a boundary test fails, report the violation in your final message instead of editing other steps' modules. Requirements: R15.1-R15.6, R16.1, R16.3, R17.5.
+      Follow the rules in the header of .kiro/specs/repair-loop/tasks.yaml.
+
+  rf01-sink-getter:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t39-wiring]
+    description: "review-followup: get the finding sink through registry.get_finding_sink(role)"
+    prompt: |
+      review-followup. Finding: RegistryFindingSink reads registry.finding_sink, but
+      scheduler-events' Registry (design.md "Registry and wiring") hands the sink out with
+      registry.get_finding_sink(role: DbRole) -> CardSink (add_finding(run_id, card)), inserting as
+      the caller's role, and raises RegistryError when unset. Fix: RegistryFindingSink calls
+      registry.get_finding_sink(DbRole.REPAIRER) on every call and maps RegistryError to the
+      existing infrastructure failure. Update design.md "Adapters and wiring".
+      Tests: update T/test_repair_wiring.py with a fake Registry: the sink is looked up per call with
+      the repairer role; RegistryError gives the infrastructure failure. Docstrings start with
+      "Covers repair-loop R10.1." Requirements: R10.1. Follow the rules in the header of this file.

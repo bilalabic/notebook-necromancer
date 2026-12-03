@@ -1,0 +1,44 @@
+# Part 2 of 2 (t23-worker-adapter to t24-worker-boundaries), cut verbatim from tasks.yaml. Start it after part 1 is merged and resolver is merged (step t23 reads services/worker/src/necromancer_worker/resolver/sources.py).
+# Crew Task Runner plan for necromancer-mcp (same steps and order as tasks.md).
+# P = packages/necromancer-mcp/src/necromancer_mcp, T = packages/necromancer-mcp/tests.
+# Night steps edit files only; the runner runs `python scripts/verify.py` and commits.
+agents:
+  t23-worker-adapter:
+    agent: necro-builder
+    timeout: "45m"
+    description: "Worker adapter for the resolver's sources (tasks.md step 23)"
+    prompt: |
+      Create services/worker/src/necromancer_worker/mcp_sources/resolver.py as in
+      .kiro/specs/necromancer-mcp/design.md "Worker adapter": McpOpenAlexSource, McpArxivSource,
+      McpZenodoSource, McpSoftwareHeritageSource implementing the Protocols in
+      necromancer_worker/resolver/sources.py (read that file for the exact record fields and Lookup
+      types), to_lookup, the frozen dataclass ResolverMcpSources(openalex, arxiv, zenodo,
+      software_heritage) typed with resolver's four Protocols (field names as ResolverDeps names
+      them; read resolver's deps), and resolver_sources(client). Map Ok -> resolver record, NotFound ->
+      NotFound(service), Unavailable and InvalidInput -> SourceUnavailable(service, reason) (log
+      InvalidInput at error level). List methods read every page with iter_pages; any non-Ok page ->
+      SourceUnavailable. download_directory uses the Vault download into dest.
+      Tests: services/worker/tests/test_mcp_sources_resolver.py building necromancer_mcp.Necromancer
+      on an httpx.MockTransport with synthetic responses: each adapter is accepted where resolver's
+      Protocol is expected (mypy and isinstance with runtime_checkable when available); the four result
+      kinds map as stated; a three-page author work list is complete; an unavailable page gives
+      SourceUnavailable. Docstrings cite necromancer-mcp R1.1, R2.5, R7.4.
+      Requirements: R1.1, R2.5, R7.4.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Do not edit anything under necromancer_worker/resolver. Synthetic data only.
+
+  t24-worker-boundaries:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t23-worker-adapter]
+    description: "Worker adapter boundary test (tasks.md step 24)"
+    prompt: |
+      Create services/worker/tests/test_mcp_sources_boundaries.py with ast: mcp_sources imports only
+      necromancer_mcp, necromancer_worker.core and necromancer_worker.resolver.sources (plus stdlib);
+      no worker module other than necromancer_worker.mcp_sources.* and
+      necromancer_worker.link_pulse.mcp_adapter (if present) imports necromancer_mcp; wiring modules
+      (necromancer_worker.scheduler.wiring.*, necromancer_worker.link_pulse.wiring, if present) build
+      the facade only through necromancer_worker.mcp_sources.client_from_env.
+      Docstring "Covers necromancer-mcp R1.3."
+      Requirements: R1.3.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.

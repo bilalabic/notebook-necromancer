@@ -5,39 +5,43 @@ fileMatchPattern: "apps/web/**"
 
 # Design rules for apps/web
 
-The full reference is `DESIGN.md` at the repo root. Read it before building or changing a screen. This sheet lists the rules that must not be broken.
+The full reference is `DESIGN.md` at the repo root; `/design` in the app shows every component and state. Read `DESIGN.md` before building or changing a screen. This sheet lists the rules that must not be broken.
 
-## Tokens and fonts
+## Direction and tokens
 
-- Use color tokens by name (`background`, `surface-container`, `on-surface`, `on-surface-variant`, `primary`, `status-fix`, `status-unavailable`, `status-gray`, `outline`, `outline-variant`). Never write a raw hex in a component. Never invent a token; add it to `DESIGN.md` first.
-- Dark theme only. One accent: life green `primary`. No purple, no orange, no pumpkins, ghosts or skulls.
-- Fonts: Newsreader for headings and paper titles, Inter for UI, JetBrains Mono for numbers, dates, DOIs, hashes, versions, code and uppercase labels. Never Public Sans.
-- Radius: 8px controls and chips, 12px cards and tables. Borders, not shadows. Shadows only on tooltip, dialog and menu.
+- Direction: "Archive after hours". Walnut ground, parchment ink, a gold die-cut specimen tag, a verdigris beat. Dark by default (web-panel R19.1).
+- Colours only through the tokens in `app/globals.css` (`ground`, `surface`, `raised`, `well`, `ink`, `ink-soft`, `rule`, `rule-strong`, `verdigris`, `gold`, `gold-ink`, `gold-ink-soft`, `rose`) and the shadcn variables mapped onto them. Never a raw hex in a component; a new token goes into `DESIGN.md` and `globals.css` first.
+- Gold is for the specimen tag only. Verdigris is for the beat, tested work and the focus ring only.
+- Fonts: Literata for titles, text, labels and controls; Spline Sans Mono for identifiers, paths, code and diffs only, never for labels. Sentence case, untracked.
+- Radius 3px. Borders and surface steps, not shadows (shadows only on floating layers).
 
-## Status labels
+## Status and wording
 
-- Show the five public labels verbatim: "Reproducible" (green), "Reproducible with a tested fix" (amber), "Code or data unavailable" (muted red), "Not automatically repairable" (gray), "Not checked yet" (dashed gray outline, no fill). The label text comes from data; colors come from `lib/labels.ts`.
-- "Link dead" and "Could not be checked" are link states only. "Last check failed on <date>" is a neutral note next to an unchanged label.
-- Never call a paper dead, wrong, broken or failed. Never add tags like PASS or MISSING beside a label.
-- Claim verdicts are lowercase: replicated, partial, not replicated, could not be checked. Qualitative claims carry "LLM assessment, low confidence".
+- The five public labels come from data and are shown verbatim: "Reproducible", "Reproducible with a tested fix", "Code or data unavailable", "Not automatically repairable", "Not checked yet". `lib/labels.ts` maps a label to its glyph and colour; it never decides a label.
+- Status is shape plus text, never colour alone. The history (`PulseHistory`, `PulseLine`) has its own strokes (tick per flat check, lifted pen, beat) and never reuses a label glyph.
+- "Link dead" and "Could not be checked" stay in separate groups. "Last check failed on <date>" is a neutral note beside an unchanged label. Claim verdicts are lowercase.
+- Never call a paper dead, wrong, broken or failed. Dates are ISO; only the badge uses "Mon d, yyyy".
+- Illustrative or sample data always carries `IllustrativeNote`. Never show a paper's result numbers. Never invent an identifier, a person or a metric; counters are counted from data.
 
-## Pulse line
+## Specimen record
 
-- Stroke 1.5px, round caps. Beat for Reproducible (green) and tested fix (amber), solid flat line for unavailable (red) and not repairable (gray), dashed gap for a check that did not finish, fully dashed for not checked yet.
-- Board sparkline is 96x24px with the last 12 checks, 8px per check. Give it `role="img"` and a text alternative.
-- Motion: the newest beat traces in once over 600ms. Nothing loops. Under `prefers-reduced-motion` draw it static with no fade.
+- Accession numbers come only from `accessionNumber` in `lib/format.ts` (publication date plus DOI suffix). Before a target is resolved the slot says so in the body face.
+- One word per field everywhere (`SPECIMEN_TERMS`): Published, Venue, Repository, Notebook, Condition.
+- No decoration in place of data: no drop caps, ornaments, italic accent words, small caps, tracked capitals, eyebrows, middle-dot meta strings, decorative dots, or "→" glued to links.
 
-## Build rules
+## Motion
 
-- shadcn/ui components and Tailwind CSS utilities only. No other UI library, no CSS-in-JS, no Material Symbols font (use lucide-react).
-- Server Components by default. Client Components only for interactivity. Never import from `services/`, `packages/` or `scripts/`.
-- The panel never calls the resolver. Do not show a resolved title before the `resolve_target` job has written one.
-- Never write "Replicated on a sample". Use "Replicated on critical cells" only as the product document defines it.
-- Stitch mock content is fictional. Never copy its titles, DOIs, domains or ORCID iD into code or fixtures. Use synthetic seed data and reserved domains.
+- Durations and easings only from `lib/motion.ts` and the `--dur-*` / `--ease-*` tokens. Only `transform` and `opacity` animate (colour on hover); never `transition: all`.
+- One moment per screen: the newest beat draws in once. The live pulse runs only while a check is running. Tickers animate only when a value changes after mount.
+- Under `prefers-reduced-motion: reduce` nothing moves and the same information stays visible.
+
+## Build
+
+- Reuse the components in `components/` (`DESIGN.md` §9) before writing new ones; shadcn/ui and Tailwind CSS 4 only; lucide icons.
+- Server Components by default; client components only for interactivity. Components take data as props and never fetch. Never import from `services/`, `packages/` or `scripts/`.
+- Text grids use `minmax(0, 1fr)` and `min-w-0`; tables, code and diffs scroll in their own box; every screen fits at 320, 390 and 1440 px.
+- Keep `partialPrefetching: false` in `next.config.ts` so unknown ids return a real 404.
 
 ## Accessibility
 
-- WCAG AA on every screen. Muted text is `on-surface-variant`; `outline` is for borders and never for text.
-- Form controls get a 1px `outline` border. Focus is a visible 2px `primary` ring on every interactive element.
-- Status is never color alone: text plus dot or line shape; diffs keep `+` and `-`.
-- 1440x900 and 768x1024 with no horizontal page scroll; primary actions stay in the viewport.
+- WCAG AA contrast; one `h1` per page; real headings; `th scope`; a visible label on every control; `:focus-visible` appears instantly; traces have `role="img"` and a text alternative; reflow at 320 px.

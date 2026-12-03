@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>EMOGI paper: pulse history and latest report, Notebook Necromancer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,300..800&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* hallmark v2.0.0; theme: custom; direction: B, Archive after hours; idea: "a conservation lab at night: the paper is an object brought back from storage and tagged, and its pulse is a line plotted on a ruled catalogue ledger"; vibe: "warm dark archive, brass tag, verdigris line"; paper: dark / serif-literata / verdigris; hero: title and brass specimen tag over a ruled ledger plate; signature: the restarted beat, drawn in once on the ledger line after four flat checks and one gap */
+/* critique: the brass tag is the one loud object and stays because a tag is this subject's own label; verdigris is spent only on the beat, the added diff lines and the badge; no motion runs until a check is running, except the single draw-in. */
+
+:root {
+  color-scheme: dark;
+
+  /* ground: deep walnut, lifted off black; surface: catalogue card; well: recessed code */
+  --ground: #1e1913;
+  --surface: #28211a;
+  --well: #16120d;
+
+  /* ink: parchment text; ink-soft: secondary text, 7.7:1 on ground */
+  --ink: #eee4cf;
+  --ink-soft: #b9ac93;
+
+  /* rules: decoration (rule) and control edges at 3:1 or better (rule-strong) */
+  --rule: #4a4033;
+  --rule-strong: #85775f;
+
+  /* verdigris: the trace and tested work; brass: catalogued objects and the tag */
+  --verdigris: #86cdb4;
+  --brass: #cfa85f;
+  --brass-ink: #261e14;
+  --brass-ink-soft: #3d3220;
+
+  /* rose: removed lines in a diff, always with a minus sign */
+  --rose: #e2a1a6;
+
+  --font-text: "Literata", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-code: "Spline Sans Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --step-small: 0.875rem;
+  --step-0: 1.0625rem;
+  --step-1: 1.25rem;
+  --step-2: 1.625rem;
+  --step-title: clamp(1.65rem, 1rem + 1.9vw, 2.15rem);
+
+  --radius: 3px;
+  --measure: 66ch;
+  --container: 77.5rem;
+  --side: 22rem;
+  --gutter: clamp(1rem, 4vw, 3rem);
+  --trace-w: 2.6;
+  --trace-hair: 1.1;
+  --ease-out: cubic-bezier(0.22, 0.7, 0.2, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+html { -webkit-text-size-adjust: 100%; scrollbar-color: var(--rule-strong) var(--ground); }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 var(--step-0) / 1.6 var(--font-text);
+  font-optical-sizing: auto;
+  font-variant-numeric: lining-nums;
+  caret-color: var(--brass);
+  accent-color: var(--verdigris);
+}
+::selection { background: var(--brass); color: var(--brass-ink); }
+[hidden] { display: none !important; }
+
+h1, h2, h3, h4 { margin: 0; font-weight: 600; color: var(--ink); overflow-wrap: break-word; min-width: 0; }
+p { margin: 0; }
+code, pre { font-family: var(--font-code); font-size: 0.875em; }
+
+a { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; text-decoration-color: var(--rule-strong); transition: color 0.15s, text-decoration-color 0.15s; }
+a:hover { color: var(--brass); text-decoration-color: var(--brass); }
+a:focus-visible, button:focus-visible, pre:focus-visible {
+  outline: 2px solid var(--verdigris);
+  outline-offset: 3px;
+  border-radius: var(--radius);
+}
+
+.wrap { max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
+
+.skip { position: absolute; left: var(--gutter); top: -4rem; background: var(--brass); color: var(--brass-ink); padding: 0.5rem 0.9rem; border-radius: var(--radius); z-index: 5; }
+.skip:focus-visible { top: 0.5rem; }
+
+.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* glyphs: one small trace per label and state */
+.glyph { width: 3rem; height: 1.125rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- bar ---------- */
+.bar { border-bottom: 1px solid var(--rule); }
+.bar .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.5rem; }
+.mark { display: inline-flex; align-items: center; gap: 0.6rem; font-weight: 600; font-size: var(--step-1); text-decoration: none; }
+.mark .glyph { color: var(--verdigris); width: 2.4rem; }
+.bar nav { display: flex; gap: 1.5rem; }
+.bar nav a { padding-block: 0.5rem; }
+
+/* ---------- record header ---------- */
+.record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "title" "tag" "meta" "note";
+  gap: 1.5rem;
+  padding-block: 2rem 2.5rem;
+}
+.record h1 { grid-area: title; font-size: var(--step-title); line-height: 1.18; max-width: 25em; text-wrap: balance; font-weight: 560; }
+.meta { grid-area: meta; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem 2.5rem; max-width: 46rem; }
+.meta div { display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); gap: 0.75rem; }
+.meta dt { color: var(--ink-soft); font-size: var(--step-small); padding-top: 0.12rem; }
+.meta dd { margin: 0; font-variant-numeric: lining-nums tabular-nums; }
+.note { grid-area: note; color: var(--ink-soft); font-size: var(--step-small); max-width: 46rem; }
+
+@media (min-width: 60rem) {
+  .record { grid-template-columns: minmax(0, 1fr) var(--side); grid-template-areas: "title tag" "meta tag" "note tag"; grid-template-rows: auto auto 1fr; column-gap: 3rem; padding-block: 2.25rem 2.75rem; }
+  .meta { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 80rem) {
+  .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .meta .wide { grid-column: 1 / -1; }
+}
+
+/* ---------- the specimen tag ---------- */
+.tag {
+  grid-area: tag;
+  position: relative;
+  background: var(--brass);
+  color: var(--brass-ink);
+  padding: 2.9rem 1.4rem 1.25rem;
+  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%, 0 16px);
+  align-self: start;
+}
+.tag::before {
+  content: "";
+  position: absolute;
+  top: 0.95rem;
+  left: 50%;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-left: -0.45rem;
+  border-radius: 50%;
+  background: var(--ground);
+}
+.tag-label { font-size: var(--step-2); line-height: 1.18; font-weight: 620; color: var(--brass-ink); text-wrap: balance; }
+.tag .glyph { width: 4.6rem; height: 1.75rem; color: var(--brass-ink); margin-top: 0.85rem; stroke-width: 1.5; }
+.tag dl { margin: 1rem 0 0; }
+.tag dl div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 0.6rem; padding-block: 0.5rem; border-top: 1px solid color-mix(in oklab, var(--brass-ink) 35%, transparent); }
+.tag dt { color: var(--brass-ink-soft); font-size: var(--step-small); }
+.tag dd { margin: 0; font-size: 0.9375rem; overflow-wrap: anywhere; font-variant-numeric: lining-nums tabular-nums; }
+.tag code { font-size: 0.8125rem; }
+
+/* ---------- pulse history ---------- */
+.history { margin-bottom: 3.5rem; }
+.head-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 2rem; margin-bottom: 1rem; }
+.head-row h2 { font-size: var(--step-2); line-height: 1.2; }
+.head-row p { color: var(--ink-soft); max-width: 54ch; }
+.head-row .btn { margin-left: auto; align-self: center; }
+
+.plot { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0 1.25rem; }
+.live-banner { display: flex; align-items: center; gap: 0.75rem; padding-block: 0.75rem; border-bottom: 1px solid var(--rule); font-size: var(--step-small); }
+.live-banner .glyph { color: var(--verdigris); }
+
+.trace { display: block; width: 100%; height: auto; margin-top: 0.5rem; }
+.trace .col { stroke: var(--rule); stroke-width: 1; fill: none; vector-effect: non-scaling-stroke; }
+.trace .flat { stroke: var(--ink-soft); stroke-width: var(--trace-w); fill: none; stroke-linecap: butt; }
+.trace .flat.hair { stroke-width: var(--trace-hair); opacity: 0.8; }
+.trace .gap { stroke: var(--ink-soft); stroke-width: var(--trace-hair); fill: none; }
+.trace .beat { stroke: var(--verdigris); stroke-width: calc(var(--trace-w) * 1.45); fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100; stroke-dashoffset: 0; animation: draw 1.9s var(--ease-out) 0.6s backwards; }
+.trace .live-track { stroke: var(--rule-strong); stroke-width: var(--trace-hair); fill: none; }
+.trace .live-pulse { stroke: var(--verdigris); stroke-width: calc(var(--trace-w) * 1.45); fill: none; stroke-linecap: round; stroke-dasharray: 14 86; stroke-dashoffset: 14; animation: travel 2.4s linear infinite; }
+.history:not([data-running]) .live { display: none; }
+
+@keyframes draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes travel { from { stroke-dashoffset: 14; } to { stroke-dashoffset: -86; } }
+
+.ledger { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--rule); }
+.ledger li { padding: 0.75rem 0.75rem 1rem; border-left: 1px solid var(--rule); font-size: var(--step-small); line-height: 1.45; min-width: 0; }
+.ledger li:first-child { border-left: 0; padding-left: 0; }
+.ledger .n { display: block; font-weight: 600; font-size: 0.9375rem; color: var(--ink); }
+.ledger .d { display: block; color: var(--ink-soft); font-variant-numeric: lining-nums tabular-nums; }
+.ledger .t { display: block; margin-top: 0.35rem; color: var(--ink-soft); }
+.ledger li.current { border-top: 2px solid var(--brass); margin-top: -1px; }
+.ledger li.current .t, .ledger li.current .d { color: var(--ink); }
+.ledger .run { display: none; }
+.history[data-running] .ledger .idle { display: none; }
+.history[data-running] .ledger .run { display: block; }
+
+.legend { list-style: none; margin: 0; padding: 0.9rem 0 1rem; border-top: 1px solid var(--rule); display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; color: var(--ink-soft); font-size: var(--step-small); }
+.legend li { display: inline-flex; align-items: center; gap: 0.5rem; }
+.legend .glyph { color: var(--ink); }
+
+/* ---------- report ---------- */
+.report-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 2rem; padding-bottom: 1rem; border-bottom: 1px solid var(--rule); margin-bottom: 2rem; }
+.report-head h2 { font-size: var(--step-2); line-height: 1.2; }
+.report-head p { color: var(--ink-soft); font-variant-numeric: lining-nums tabular-nums; }
+.report-head .actions { margin-left: auto; display: flex; align-items: center; gap: 1rem; }
+
+.report-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3rem; }
+@media (min-width: 64rem) {
+  .report-grid { grid-template-columns: minmax(0, 46rem) var(--side); justify-content: space-between; align-items: start; }
+}
+
+.main > h3:first-child { margin-top: 0; }
+.main h3 { font-size: var(--step-1); line-height: 1.25; margin-top: 2.5rem; margin-bottom: 0.6rem; }
+.main p { max-width: var(--measure); }
+.main p + p { margin-top: 0.75rem; }
+.main .quiet { color: var(--ink-soft); font-size: var(--step-small); }
+
+.evidence { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.9375rem; }
+.evidence caption { text-align: left; color: var(--ink-soft); font-size: var(--step-small); padding-bottom: 0.4rem; }
+.evidence th, .evidence td { text-align: left; font-weight: 400; vertical-align: top; padding: 0.55rem 1rem 0.55rem 0; border-top: 1px solid var(--rule); }
+.evidence tr:last-child th, .evidence tr:last-child td { border-bottom: 1px solid var(--rule); }
+.evidence thead th { color: var(--ink-soft); font-size: var(--step-small); }
+.evidence tbody th { white-space: nowrap; width: 1%; }
+
+.diff { margin: 0.9rem 0 0; padding: 0.9rem 1rem; background: var(--well); border: 1px solid var(--rule); border-radius: var(--radius); overflow-x: auto; line-height: 1.7; font-size: 0.8125rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff span { display: block; padding-inline: 0.5rem; margin-inline: -0.5rem; }
+.diff .add { background: color-mix(in oklab, var(--verdigris) 14%, transparent); }
+.diff .del { background: color-mix(in oklab, var(--rose) 13%, transparent); }
+.diff .add b { color: var(--verdigris); font-weight: 500; }
+.diff .del b { color: var(--rose); font-weight: 500; }
+
+.fix-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; margin-top: 0.9rem; }
+.fix-status .verdict { display: inline-flex; align-items: center; gap: 0.6rem; color: var(--verdigris); font-weight: 600; }
+.fix-status .verdict .glyph { color: var(--verdigris); }
+.fix-status .btn { margin-left: auto; }
+
+.link-group { margin-top: 1.25rem; }
+.link-group h4 { display: flex; align-items: center; gap: 0.75rem; font-size: 1rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--rule); }
+.link-group ul { list-style: none; margin: 0; padding: 0; }
+.link-group li { padding-block: 0.6rem; border-bottom: 1px solid var(--rule); }
+.link-group li > code, .link-group li > strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.link-group li > strong { font-family: var(--font-text); font-size: 1rem; }
+.link-group li span { display: block; color: var(--ink-soft); font-size: 0.9375rem; }
+
+/* ---------- catalogue card (aside) ---------- */
+.card { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.5rem 1.25rem 1.25rem; }
+.card section { padding-block: 1rem; }
+.card section + section { border-top: 1px solid var(--rule); }
+.card h3 { font-size: var(--step-1); line-height: 1.25; margin-bottom: 0.6rem; }
+.card dl { margin: 0; }
+.card dl div { padding-block: 0.45rem; border-top: 1px solid var(--rule); }
+.card dl div:first-child { border-top: 0; padding-top: 0; }
+.card dt { color: var(--ink-soft); font-size: var(--step-small); }
+.card dd { margin: 0; font-size: 0.9375rem; overflow-wrap: anywhere; font-variant-numeric: lining-nums tabular-nums; }
+.card .btn { margin-top: 0.85rem; }
+.card p { font-size: 0.9375rem; color: var(--ink-soft); }
+
+.steps { list-style: none; margin: 0.25rem 0 0; padding: 0 0 0 0.25rem; border-left: 1px solid var(--rule-strong); margin-left: 0.25rem; }
+.steps li { position: relative; display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0 0.3rem 1.1rem; font-size: 0.9375rem; }
+.steps li::before { content: ""; position: absolute; left: -0.25rem; top: 50%; width: 0.75rem; border-top: 1px solid var(--rule-strong); }
+.steps .s { color: var(--ink-soft); text-align: right; font-size: var(--step-small); }
+
+.badge { display: inline-flex; flex-wrap: wrap; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--rule-strong); font-size: var(--step-small); line-height: 1.35; }
+.badge span { padding: 0.35rem 0.65rem; }
+.badge .l { background: var(--well); color: var(--ink); }
+.badge .r { background: var(--verdigris); color: var(--ground); font-weight: 600; }
+
+/* ---------- controls ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  min-height: 2.5rem; padding: 0.45rem 0.95rem;
+  font: inherit; font-size: 0.9375rem; line-height: 1.2;
+  color: var(--ink); background: transparent;
+  border: 1px solid var(--rule-strong); border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.btn:hover { border-color: var(--brass); color: var(--brass); background: color-mix(in oklab, var(--brass) 8%, transparent); }
+.btn:active { transform: translateY(1px); }
+.btn[aria-pressed="true"] { border-color: var(--verdigris); color: var(--verdigris); background: color-mix(in oklab, var(--verdigris) 10%, transparent); }
+.btn:disabled { color: var(--ink-soft); border-color: var(--rule); border-style: dashed; cursor: not-allowed; background: transparent; }
+
+.foot { border-top: 1px solid var(--rule); margin-top: 4rem; padding-block: 1.5rem 3rem; color: var(--ink-soft); font-size: var(--step-small); }
+.foot p { max-width: 70ch; }
+.foot p + p { margin-top: 0.4rem; }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- narrow ---------- */
+@media (max-width: 47.9375rem) {
+  :root { --trace-w: 6; --trace-hair: 2.4; }
+  body { font-size: 1rem; }
+  .meta div { grid-template-columns: 5.5rem minmax(0, 1fr); }
+  .head-row .btn { margin-left: 0; }
+  .plot { padding-inline: 1rem; }
+  .ledger { grid-template-columns: minmax(0, 1fr); }
+  .ledger li, .ledger li:first-child { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); column-gap: 0.75rem; border-left: 0; border-top: 1px solid var(--rule); padding: 0.7rem 0; }
+  .ledger li:first-child { border-top: 0; }
+  .ledger li.current { border-top: 2px solid var(--brass); margin-top: 0; }
+  .ledger .t { margin-top: 0; grid-column: 2; grid-row: 1 / span 2; }
+  .ledger .run { grid-column: 2; grid-row: 1 / span 2; }
+  .trace .col { display: none; }
+  .fix-status .btn { margin-left: 0; }
+  .report-head .actions { margin-left: 0; }
+  .tag { padding-inline: 1.1rem; }
+}
+
+/* ---------- reduced motion: same information, no movement ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .trace .beat { animation: none; stroke-dashoffset: 0; }
+  .trace .live-pulse { animation: none; stroke-dasharray: 14 86; stroke-dashoffset: -40; }
+  .btn, a { transition: none; }
+  .btn:active { transform: none; }
+}
+</style>
+</head>
+<body>
+
+<svg class="defs" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="g-beat" viewBox="0 0 48 18"><path d="M2 12 H14 L17 14 L22 2 L27 17 L30 12 H34 C36 8 40 8 42 12 H46"/></symbol>
+    <symbol id="g-fix" viewBox="0 0 48 18"><path d="M2 10 H15 M2 14 H15 M18 12 L20 14 L25 2 L30 17 L33 12 H37 C39 8 43 8 45 12 H46"/></symbol>
+    <symbol id="g-flat" viewBox="0 0 48 18"><path d="M2 10 H46 M2 14 H46"/></symbol>
+    <symbol id="g-dash" viewBox="0 0 48 18"><path d="M2 12 H46" stroke-dasharray="5 4"/></symbol>
+    <symbol id="g-gap" viewBox="0 0 48 18"><path d="M2 10 H13 M2 14 H13 M16 5 V19 M32 5 V19 M35 10 H46 M35 14 H46"/></symbol>
+    <symbol id="g-none" viewBox="0 0 48 18"><path d="M24 4 V18"/></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#report">Skip to the report</a>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="mark" href="#">Notebook Necromancer <svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-beat"/></svg></a>
+    <nav aria-label="Main">
+      <a href="#">Board</a>
+      <a href="#">Sign in</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <section class="record" aria-labelledby="title">
+      <h1 id="title">Integration of multiomics data with graph convolutional networks to identify new cancer genes and their associated molecular mechanisms</h1>
+
+      <section class="tag" aria-labelledby="label">
+        <p class="tag-label" id="label">Reproducible with a tested fix</p>
+        <svg class="glyph" role="img" aria-label="Flat line, then a beat"><use href="#g-fix"/></svg>
+        <dl>
+          <div><dt>Level reached</dt><dd>1, Code runs</dd></div>
+          <div><dt>Last check</dt><dd><time datetime="2026-12-01">2026-12-01</time></dd></div>
+          <div><dt>Notebook</dt><dd><code>example/create_toy_example.ipynb</code></dd></div>
+        </dl>
+      </section>
+
+      <dl class="meta">
+        <div><dt>Venue</dt><dd>Nature Machine Intelligence</dd></div>
+        <div><dt>Published</dt><dd><time datetime="2021-04-12">2021-04-12</time> (journal, first online)</dd></div>
+        <div><dt>DOI</dt><dd><a href="https://doi.org/10.1038/s42256-021-00325-y">10.1038/s42256-021-00325-y</a></dd></div>
+        <div><dt>Repository</dt><dd><a href="https://github.com/schulter/EMOGI">github.com/schulter/EMOGI</a>, GPL-3.0, last push 2022-05-17, 42 notebooks</dd></div>
+      </dl>
+
+      <p class="note">Illustration: no engine run has happened yet, so the pulse history and the report below are examples. The paper and repository facts are real.</p>
+    </section>
+
+    <section class="history" id="history" aria-labelledby="h-history">
+      <div class="head-row">
+        <h2 id="h-history">Pulse history</h2>
+        <p>Six checks, June to December 2026. The line lay flat for four checks, stopped once during an outage, and beat again on 2026-12-01.</p>
+        <button class="btn" id="preview" type="button" aria-pressed="false" hidden>Preview a check running</button>
+      </div>
+
+      <div class="plot">
+        <p class="live-banner" id="live-banner" role="status" hidden>
+          <svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-beat"/></svg>
+          <span>Check 7 is running: building environment. The report below is from check 6.</span>
+        </p>
+
+        <svg class="trace" viewBox="0 0 1050 140" role="img" aria-labelledby="trace-t trace-d">
+          <title id="trace-t">Pulse line of six checks</title>
+          <desc id="trace-d">Checks 1 to 4 are flat lines. Check 5 did not finish and leaves a gap. Check 6, on 2026-12-01, beats again.</desc>
+          <g class="cols">
+            <path class="col" d="M150 0 V140"/><path class="col" d="M300 0 V140"/><path class="col" d="M450 0 V140"/>
+            <path class="col" d="M600 0 V140"/><path class="col" d="M750 0 V140"/><path class="col" d="M900 0 V140"/>
+          </g>
+          <g>
+            <path class="flat" d="M0 84 H600"/>
+            <path class="flat hair" d="M0 90 H600"/>
+          </g>
+          <g>
+            <path class="gap" d="M612 70 V98"/>
+            <path class="gap" d="M738 70 V98"/>
+          </g>
+          <path class="beat" pathLength="100" d="M750 84 H770 C775 73 787 73 792 84 H802 L810 91 L825 12 L840 126 L848 84 H862 C868 68 884 68 890 84 H900"/>
+          <g class="live">
+            <path class="live-track" d="M900 84 H1050"/>
+            <path class="live-pulse" pathLength="100" d="M900 84 H1050"/>
+          </g>
+        </svg>
+
+        <ol class="ledger">
+          <li><span class="n">Check 1</span><span class="d">June 2026</span><span class="t">The environment builds. The notebook stops at the unpinned GitHub installs.</span></li>
+          <li><span class="n">Check 2</span><span class="t">Same stop.</span></li>
+          <li><span class="n">Check 3</span><span class="t">Same stop.</span></li>
+          <li><span class="n">Check 4</span><span class="t">Same stop.</span></li>
+          <li><span class="n">Check 5</span><span class="t">Did not finish. An outage interrupted it.</span></li>
+          <li class="current" aria-current="true"><span class="n">Check 6</span><span class="d"><time datetime="2026-12-01">2026-12-01</time></span><span class="t">Beats again. A tested fix pins gcn and DeepExplain.</span></li>
+          <li><span class="n">Check 7</span><span class="t idle">Next check follows the target's interval.</span><span class="t run">Running: building environment.</span></li>
+        </ol>
+
+        <ul class="legend" aria-label="How to read the line">
+          <li><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-beat"/></svg>Working check</li>
+          <li><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-fix"/></svg>Working with a tested fix</li>
+          <li><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-flat"/></svg>Not automatically repairable</li>
+          <li><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-dash"/></svg>Code or data unavailable</li>
+          <li><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-gap"/></svg>Check did not finish</li>
+          <li><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-none"/></svg>Not checked yet</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="report" id="report" aria-labelledby="h-report" tabindex="-1">
+      <div class="report-head">
+        <h2 id="h-report">Latest report</h2>
+        <p>Check 6, <time datetime="2026-12-01">2026-12-01</time>. Final state: repaired. Level reached: 1, Code runs.</p>
+        <div class="actions">
+          <a href="#timeline">Run timeline</a>
+          <button class="btn" type="button" disabled>PDF not available</button>
+        </div>
+      </div>
+
+      <div class="report-grid">
+        <div class="main">
+          <h3>What broke</h3>
+          <p>The notebook <code>example/create_toy_example.ipynb</code> needs two packages, <code>gcn</code> and <code>DeepExplain</code>, that the README installs from GitHub without naming a commit. What installs depends on the day a check runs, not on the paper's date. Checks 1 to 4 stopped at those installs.</p>
+          <p>Class: plumbing. The fix touches versions and installs only. No formula, parameter or data rule changes.</p>
+
+          <h3>What the engine read</h3>
+          <table class="evidence">
+            <caption>Install steps in the README. The repository has no environment file.</caption>
+            <thead><tr><th scope="col">Package</th><th scope="col">How the README installs it</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>tensorflow</code></th><td>Pinned: <code>==1.15.3</code>, tested on Python 3.6</td></tr>
+              <tr><th scope="row"><code>h5py</code>, <code>mygene</code></th><td>No version named</td></tr>
+              <tr><th scope="row"><code>gcn</code></th><td>GitHub HEAD, no commit named</td></tr>
+              <tr><th scope="row"><code>DeepExplain</code></th><td>GitHub HEAD, no commit named</td></tr>
+            </tbody>
+          </table>
+
+          <h3>Tested fix</h3>
+          <p>Pin both packages to their last commit on or before the publication date. Nothing newer than 2021-04-12 is installed.</p>
+          <pre class="diff" id="diff" tabindex="0" aria-label="Fix as a diff"><span class="del"><b>-</b> gcn          GitHub HEAD</span><span class="add"><b>+</b> gcn          @&lt;last commit on or before 2021-04-12&gt;</span><span class="del"><b>-</b> DeepExplain  GitHub HEAD</span><span class="add"><b>+</b> DeepExplain  @&lt;last commit on or before 2021-04-12&gt;</span></pre>
+          <div class="fix-status">
+            <span class="verdict"><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-fix"/></svg>tried in sandbox, works</span>
+            <button class="btn" type="button" data-copy="#diff" hidden>Copy diff</button>
+          </div>
+          <p class="quiet" style="margin-top:0.75rem">Not applied to the authors' repository. The decision stays with the authors.</p>
+
+          <h3>Claims</h3>
+          <p>No claims were compared in this check. Claims are compared at level 2, and this check reached level 1.</p>
+          <p class="quiet">When claims are compared, each gets one verdict: replicated, partial, not replicated or could not be checked. Qualitative claims carry "LLM assessment, low confidence".</p>
+
+          <h3>Links</h3>
+          <div class="link-group">
+            <h4><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-flat"/></svg>Link dead</h4>
+            <ul>
+              <li><code>210.107.182.61/digseeOld/</code><span>The optional DigSEE host refuses connections.</span></li>
+            </ul>
+          </div>
+          <div class="link-group">
+            <h4><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-gap"/></svg>Could not be checked</h4>
+            <ul>
+              <li><strong>COSMIC</strong><span>Needs registration. The engine does not sign in.</span></li>
+              <li><strong>OMIM</strong><span>Needs registration. The engine does not sign in.</span></li>
+              <li><strong>OncoKB</strong><span>Needs registration. The engine does not sign in.</span></li>
+            </ul>
+          </div>
+          <div class="link-group">
+            <h4><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-beat"/></svg>Link works</h4>
+            <ul>
+              <li><code>owww.molgen.mpg.de/~sasse/EMOGI/</code><span>The pretrained models still list.</span></li>
+              <li><strong>NCG gene list</strong><span>The URL redirects to <code>network-cancer-genes.org</code> over plain HTTP.</span></li>
+            </ul>
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Record of this check">
+          <section aria-labelledby="h-env">
+            <h3 id="h-env">Environment</h3>
+            <dl id="env">
+              <div><dt>Revision</dt><dd>Default branch, last push 2022-05-17</dd></div>
+              <div><dt>Environment file</dt><dd>None in the repository</dd></div>
+              <div><dt>Pinned in README</dt><dd>tensorflow==1.15.3, tested on Python 3.6</dd></div>
+              <div><dt>Date cutoff</dt><dd>2021-04-12</dd></div>
+              <div><dt>Input</dt><dd>example/toy_example.h5, in the repository</dd></div>
+              <div><dt>Notebooks run</dt><dd>1 of 42</dd></div>
+            </dl>
+            <button class="btn" type="button" data-copy="#env" hidden>Copy environment</button>
+          </section>
+
+          <section aria-labelledby="timeline">
+            <h3 id="timeline">Run timeline</h3>
+            <ol class="steps">
+              <li>Queued<span class="s">done</span></li>
+              <li>Resolving<span class="s">done</span></li>
+              <li>Link check<span class="s">done</span></li>
+              <li>Building environment<span class="s">done</span></li>
+              <li>Running<span class="s">done</span></li>
+              <li>Repairing<span class="s">done</span></li>
+              <li>Verifying<span class="s">no claims at level 1</span></li>
+              <li>Reported<span class="s">done</span></li>
+            </ol>
+          </section>
+
+          <section aria-labelledby="h-badge">
+            <h3 id="h-badge">Badge</h3>
+            <p class="badge" role="img" aria-label="Badge: Notebook Necromancer, Reproducible with a tested fix, Dec 1, 2026"><span class="l">Notebook Necromancer</span><span class="r">Reproducible with a tested fix, Dec 1, 2026</span></p>
+            <button class="btn" type="button" data-copy-text="Reproducible with a tested fix, Dec 1, 2026" hidden>Copy badge text</button>
+          </section>
+
+          <section aria-labelledby="h-remove">
+            <h3 id="h-remove">Are you an author?</h3>
+            <p>Ask to have this page removed. One click, no reason needed.</p>
+            <button class="btn" type="button">Request removal</button>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>Most of the code does not run as published; the board shows what we tried.</p>
+    <p>Necromancer fixes the plumbing, not the science, and never touches a repository.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var history = document.getElementById('history');
+  var toggle = document.getElementById('preview');
+  var banner = document.getElementById('live-banner');
+  toggle.hidden = false;
+  toggle.addEventListener('click', function () {
+    var on = toggle.getAttribute('aria-pressed') !== 'true';
+    toggle.setAttribute('aria-pressed', String(on));
+    if (on) { history.setAttribute('data-running', ''); } else { history.removeAttribute('data-running'); }
+    banner.hidden = !on;
+  });
+
+  var buttons = document.querySelectorAll('[data-copy], [data-copy-text]');
+  Array.prototype.forEach.call(buttons, function (btn) {
+    if (!navigator.clipboard) { return; }
+    btn.hidden = false;
+    btn.addEventListener('click', function () {
+      var text = btn.dataset.copyText || document.querySelector(btn.dataset.copy).innerText;
+      var label = btn.textContent;
+      navigator.clipboard.writeText(text).then(function () {
+        btn.textContent = 'Copied';
+        setTimeout(function () { btn.textContent = label; }, 1500);
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

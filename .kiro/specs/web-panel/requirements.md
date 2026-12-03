@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The web panel is the product's face: landing page, sign-in, adding targets with check frequency and notification channel, the pulse board, the report page with history and PDF download, the run timeline, the badge and the paper's public health page with its "Request removal" control, the operator's removal review, and the journal editor space. It also owns Supabase Auth, the `users` and `targets` tables and the RLS policies for every panel read. It implements no run stage: it reads and writes Supabase and enqueues jobs through the enqueue interface, and never runs engine code. Code lives in `apps/web` (Next.js App Router, React, TypeScript strict, Tailwind CSS, shadcn/ui, deployed on Vercel) and `supabase/` (Auth configuration, migrations, policies); visual rules come from `.kiro/steering/design.md`.
+The web panel is the product's face: landing page, sign-in, adding targets with check frequency and notification channel, the pulse board, the report page with history and PDF download, the run timeline, the badge and the paper's public health page with its "Request removal" control, the operator's removal review, and the journal editor space. It also owns Supabase Auth, the `users` and `targets` tables and the RLS policies for every panel read. It implements no run stage: it reads and writes Supabase and enqueues jobs through the enqueue interface, and never runs engine code. Code lives in `apps/web` (Next.js App Router, React, TypeScript strict, Tailwind CSS, shadcn/ui, deployed on Vercel) and `supabase/` (Auth configuration, migrations, policies); the visual design is "Archive after hours", specified in `DESIGN.md` at the repo root (tokens, type, motion, components) with its rule sheet in `.kiro/steering/design.md`. The screens, components and design tokens already exist in `apps/web` on fixtures (`lib/demo/`); the plan wires them to Supabase and does not rebuild them.
 
 Not covered here: resolving targets into papers, institution search results, sub-unit author matching and notebook URL normalization (resolver); the job queue, the job kinds, schedules, the enqueue interface, the daily run limit, the reason-code list, `check_failed` jobs and their retries, the worker heartbeat and its staleness threshold, and OJS submission intake, including linking each intake submission to a journal space (scheduler-events); report content, public status labels, badge data, `paper_status`, PDF rendering, the resurrection spec, the `notifications` outbox and the engine notifier that delivers it (reports); the revision choice, the "Current version" result and `publication_date_source` (code-pulse and resolver); claim verdicts (verifier); stage records and logs (code-pulse, scheduler-events).
 
@@ -32,8 +32,9 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 5. WHEN a classified input does not identify a public paper THEN the panel SHALL open sign-in and, after sign-in, the add-target page prefilled with the input.
 6. WHEN `/` is rendered THEN it SHALL show a slice of the public pulse board of at most `LANDING_BOARD_ROWS` rows (default 10, proposal) and a counter of public papers that refreshes every `LANDING_COUNTER_REFRESH` (default 30 s, proposal) without a page reload.
 7. WHEN `/` is rendered THEN it SHALL show a "how it works" section of three steps: link pulse, code pulse and result verification.
+8. WHEN `/` is rendered THEN it SHALL show, next to the counter of public papers (R1.6), the two counters of R10.11, "notebooks re-run this week" and "tested fixes".
 
-**Test:** Playwright - each input class routes as specified, invalid input shows the error, the board slice and counter render, and the counter updates after a seeded insert.
+**Test:** Playwright - each input class routes as specified, invalid input shows the error, the board slice and the three counters render, and the public-papers counter updates after a seeded insert.
 
 ### R2: Sign-in
 
@@ -141,12 +142,13 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 2. WHEN a user edits a target's frequency THEN the panel SHALL offer only the values of a configurable list (default, proposal: link pulse daily, weekly, monthly; code pulse weekly, monthly, quarterly).
 3. WHEN a user requests full replication for a paper THEN the panel SHALL enqueue a `full_replication` job (level 3, night queue) and show it as "queued".
 4. THE panel SHALL schedule no `full_replication` run without a user request.
-5. WHEN a user chooses a notification channel THEN the panel SHALL offer Slack, Telegram and Discord and ask for the matching destination: a Slack incoming webhook URL, a Telegram chat ID or a Discord webhook URL.
+5. WHEN a user chooses a notification channel THEN the panel SHALL offer Slack, Telegram, Discord or None, and for Slack, Telegram and Discord ask for the matching destination: a Slack incoming webhook URL, a Telegram chat ID or a Discord webhook URL. None means the target gets no notifications.
 6. WHEN a stored channel destination is rendered THEN the panel SHALL show only its last 4 characters.
 7. WHEN a user requests a critical-cell check for a paper THEN the panel SHALL enqueue a `code_pulse` job with `requested_level` 2 and show it as "queued".
 8. WHEN a channel destination is saved THEN the panel SHALL validate its form (Slack URL on `hooks.slack.com`, Discord URL on `discord.com/api/webhooks`, Telegram chat ID as an optionally negative integer) and store it in a table readable only by the service role and the engine's notifier, never by `anon` or `authenticated`.
+9. WHEN a user chooses None THEN the panel SHALL store no channel and no destination for the target and delete any destination stored for it earlier; a target created without a channel choice SHALL also have none.
 
-**Test:** Playwright and RLS test - default frequencies are stored, only listed values are accepted, a full replication request and a level-2 request each create one job with the stated level, invalid destinations are refused, a saved destination renders masked and is unreadable for `authenticated`.
+**Test:** Playwright and RLS test - default frequencies are stored, only listed values are accepted, a full replication request and a level-2 request each create one job with the stated level, invalid destinations are refused, a saved destination renders masked and is unreadable for `authenticated`, and choosing None leaves `channel` and `destination_id` null with the earlier destination row deleted.
 
 ### R9: Pulse board
 
@@ -180,8 +182,9 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 8. THE public board and public pages SHALL use only neutral wording: the public status labels, "Last check failed on <date>" and "Not checked yet", never "dead", "wrong" or "broken" about a paper.
 9. IF one source submits more than `REMOVAL_REQUESTS_PER_DAY` unsigned requests (default 5 per IP address per day, proposal) THEN the panel SHALL store no further request from it that day and show "Too many requests today".
 10. IF an `anon` or `authenticated` caller writes `users.orcid` or `users.sign_in_method`, or calls the removal request function directly, THEN the database SHALL reject the call, so that only the server's verified ORCID and session user ID decide `accepted_author`.
+11. WHEN anyone opens the public board THEN the panel SHALL show three counters counted from stored data of public papers only: the number of public papers (R1.6), "notebooks re-run this week" (public papers' notebooks with a completed run that ended in the last 7 days) and "tested fixes" (findings with fix status `works_in_sandbox` in the latest report of each public paper); a counter SHALL be 0 when no data matches and SHALL never be a constant, and no confidential or removed paper SHALL count.
 
-**Test:** Playwright and RLS test - seeded public, demo and confidential papers: the public board and `anon` queries return the public and demo papers only; a matching-ORCID author's request hides the paper at once and its page returns 404; another user's request stays `pending` until an operator accepts it; a non-operator's status update is rejected; the sixth unsigned request of the day is refused; a self-written ORCID and a direct RPC call of the removal function are rejected for `anon` and `authenticated`.
+**Test:** Playwright and RLS test - seeded public, demo and confidential papers: the public board and `anon` queries return the public and demo papers only; a matching-ORCID author's request hides the paper at once and its page returns 404; another user's request stays `pending` until an operator accepts it; a non-operator's status update is rejected; the sixth unsigned request of the day is refused; a self-written ORCID and a direct RPC call of the removal function are rejected for `anon` and `authenticated`; the three counters equal the seeded counts of public papers, notebooks re-run in the last 7 days and tested fixes, ignore confidential and removed papers, and read 0 on an empty database.
 
 ### R11: Report page
 
@@ -313,14 +316,17 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 #### Acceptance Criteria
 
 1. WHEN any page loads without a stored theme preference THEN it SHALL render the dark theme.
-2. WHEN a status is rendered THEN the panel SHALL use the design.md palette with the reports labels: "Reproducible" -> Revived (green), "Reproducible with a tested fix" -> Repairable (amber), "Not automatically repairable" -> Dead (gray), "Code or data unavailable" -> Data missing (muted red), and "Not checked yet" and "Last check failed on <date>" -> a neutral style distinct from these four (gray outline without fill until the Stitch `DESIGN.md` defines one).
+2. WHEN a status is rendered THEN the panel SHALL show the public label verbatim with the glyph and colour `DESIGN.md` (Archive after hours, section 3) assigns it, so that each of the five labels differs from the others by shape and text and not by colour alone; "Last check failed on <date>" SHALL be a neutral note beside an unchanged label.
 3. WHEN each of the seven screens (landing, sign-in, add target, pulse board, report, run timeline, badge and public page) is checked THEN an automated WCAG AA check SHALL report no contrast violation.
 4. WHEN each screen is rendered at 1440 x 900 and at 768 x 1024 THEN it SHALL have no horizontal scroll and its primary actions SHALL be inside the viewport: landing - link box and its submit button; sign-in - the four sign-in buttons; add target - the four tabs and the submit button; pulse board - the filter controls; report - the PDF button, the environment copy button and the history link; run timeline - the stage list; badge and public page - the badge Markdown copy button and the "Request removal" button.
-5. WHEN numbers and code are rendered THEN they SHALL use the monospace font token of design.md.
+5. WHEN identifiers, paths, code and diffs are rendered THEN they SHALL use the monospace family of `DESIGN.md` section 4, and labels and captions SHALL NOT.
 6. WHEN a user navigates each screen by keyboard only THEN every interactive element SHALL be reachable and show a visible focus indicator.
 7. WHEN the timeline, the landing counter or the board update live THEN the panel SHALL receive the change through a Supabase Realtime subscription and SHALL fall back to polling at the same interval when the subscription is not connected.
+8. WHEN each screen is rendered at 320 x 640, 390 x 844 and 1440 x 900 THEN it SHALL have no horizontal page scroll, with tables, code and diffs scrolling inside their own box.
+9. WHILE the user agent reports `prefers-reduced-motion: reduce` THEN the panel SHALL animate nothing (no ticker, beat draw-in, live pulse, page or list transition) and SHALL show the same information as without it.
+10. THE panel SHALL take every colour from the tokens of `app/globals.css`, every duration and easing from `lib/motion.ts` or the `--dur-*` and `--ease-*` tokens, and SHALL write no raw hex colour in a component.
 
-**Test:** Playwright - an automated accessibility scan per screen, viewport checks at both sizes asserting each listed primary action is inside the viewport, computed palette and font checks against design.md tokens, a keyboard traversal, and a live-update check with Realtime blocked that still updates through polling.
+**Test:** Playwright - an automated accessibility scan per screen, viewport checks at both sizes asserting each listed primary action is inside the viewport and at 320, 390 and 1440 px asserting no horizontal page scroll, computed palette and font checks against the `DESIGN.md` tokens, a keyboard traversal, a reduced-motion run showing the same text and no running animation, a source scan finding no raw hex colour in `components/` and `app/` outside `globals.css`, and a live-update check with Realtime blocked that still updates through polling.
 
 ## Open questions
 

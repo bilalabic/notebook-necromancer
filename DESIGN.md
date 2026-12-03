@@ -1,279 +1,175 @@
 # DESIGN.md: Notebook Necromancer web panel
 
-Full visual reference for `apps/web`. The short rule sheet is `.kiro/steering/design.md`. This file wins on any detail.
+The design reference for `apps/web`, written from the built tokens and components (2026-12-03). The short rule sheet is `.kiro/steering/design.md`; this file wins on any detail. `/design` in the app shows every component and state live.
 
-## 1. Overview and principles
+How it was reached: `docs/design/brief.md` (users, jobs, feeling, rules), three Phase 1 directions with an independent critique (`docs/design/phase1/`), the owner's pick, and three critique rounds on the built app (`docs/design/phase3/`). The first Google Stitch pass (near-black with an acid-green accent) was rejected as a generic look.
 
-The panel is a lab instrument for the health of published research code. It is dark, calm and precise. It has one vivid "life" green and near-black neutrals.
+## 1. Direction: Archive after hours
 
-- **Pulse first.** An ECG line is the signature motif. A working check draws a beat, a check that did not run draws a flat line, and a check that could not finish draws a dotted gap.
-- **Honest wording.** Use only the public status labels in section 3. Never call a paper dead, wrong, broken or failed.
-- **Status is never color alone.** Every status has text, and a dot or line shape.
-- **Borders over shadows.** Depth comes from the surface steps. Shadows are used only on floating layers (tooltip, dialog, menu).
-- **Dark theme first.** Pages render dark when no theme preference is stored (R19.1). The tokens are named so a light theme can be added later.
-- **Desktop 1440px first, tablet 768px second.** No horizontal page scroll at either size.
-- **No Halloween styling.** No pumpkins, ghosts, skulls, purple or orange.
-- **Mock content is fictional.** Every title, author, DOI, repo, domain and ORCID iD in the Stitch screens is made up. None of it goes into the product or into fixtures as it stands (see section 12).
+A conservation lab in a museum archive at night. Each paper is a specimen brought back from storage: it gets a tag, an accession number and a condition. Its health is a pen line plotted on graph paper, which lay flat while the code did not run and beats again once a tested fix makes it run.
 
-Where Stitch drifted, the agreed value wins:
-- Stitch set the label font to `Public Sans`. We use JetBrains Mono for uppercase labels and numbers.
-- The `font-mono` class in the board export was never configured, so the browser used a default mono face. We use JetBrains Mono.
-- The brand name is "Notebook Necromancer". Stitch also wrote "Necromancer Pulse" (the design system's name) on three screens.
-- Stitch used shadows on cards. We use borders and surface steps.
+- **Calm:** one thing moves, and only when it means something.
+- **Precise:** dates are ISO, identifiers are exact and aligned, every number is counted from data.
+- **Trustworthy:** labels are the engine's words, verbatim; illustrative data says so.
+- **Slightly uncanny:** from the subject (a watch kept over abandoned code, a flat line that starts to beat), never from costume.
 
-## 2. Color tokens
+The memorable element is the **die-cut gold specimen tag** with its accession number and specimen fields. Gold appears nowhere else. Verdigris is spent only on the beat, on tested work and on the focus ring.
 
-Source: the Tailwind config shared by the four Stitch screens, reconciled with the `Necromancer Pulse` design system. The design system's hexes (#0A0E0D, #111816, #182220, #26332F, #E7EEEB, #9AABA5, #3EE58F, #E07A73, #A3ABA8, #6F7C78) are close to the screen values, but the screens use their own set (#0B0F0E, #141B19, #18211F, #3E4A47, #DBE8E4, #A1AEAA, #38E18C, #EE7D77). We keep the screen values and the Stitch token names, so exported class names still map. Exceptions: gray status dots and the flat gray line use #A3ABAA from the design system, and the muted text color is also used for placeholders.
+Away from the generic warm-serif-editorial look: identity rests on archive objects that carry data (tag, accession number, specimen fields, register), not on mood. No drop caps, ornaments, italic accent words, small caps, tracked capitals, eyebrows, middle-dot meta strings, decorative dots or "→" glued to links.
 
-Define the tokens in `app/globals.css` under `@theme` (Tailwind CSS 4) and map the shadcn variables to them (`--background`=background, `--foreground`=on-surface, `--card`=surface-container, `--muted-foreground`=on-surface-variant, `--border`=outline-variant, `--input`=outline, `--ring`=primary, `--primary`=primary, `--primary-foreground`=on-primary, `--destructive`=error).
+## 2. Colour tokens
 
-| Token | Hex | Use |
-| --- | --- | --- |
-| `background` / `surface` | #0B0F0E | Page background, header |
-| `surface-container-low` | #0F1513 | Filter bar, counters strip, zebra rows, inset panels |
-| `surface-container` | #141B19 | Cards, tables, link box, tiles |
-| `surface-container-high` | #18211F | Table header, row hover, raised tiles, badge pill, tooltip body |
-| `surface-container-highest` | #1C2825 | Gray chip fill, tooltip, hairline baseline in charts |
-| `surface-container-lowest` | #000000 | Code, log and diff blocks |
-| `outline-variant` (border) | #3E4A47 | Decorative borders: header rule, dividers, card edges |
-| `outline` | #6B7875 | Control borders (inputs, selects, tabs), dashed "not checked" outline, gap line, decorative icons. Never body text |
-| `on-surface` | #DBE8E4 | Primary text |
-| `on-surface-variant` (muted) | #A1AEAA | Secondary text, labels, placeholders, inactive nav, column headers |
-| `primary` (accent, life) | #38E18C | Primary buttons, active nav, focus ring, "Reproducible" |
-| `primary-dim` | #1ED37F | Primary button hover |
-| `on-primary` | #004B29 | Text on a primary fill |
-| `primary-container` | #00522D | Selected tile or tab fill (selected notification channel) |
-| `on-primary-container` | #47EB95 | Text on `primary-container` |
-| `status-fix` (secondary) | #F2B544 | "Reproducible with a tested fix", repairing stage, partial verdict |
-| `status-fix-container` | #513600 | Solid amber chip fill on the report header |
-| `status-unavailable` (error) | #EE7D77 | "Code or data unavailable" dot and flat line, error borders |
-| `on-error-container` | #FF9993 | Red chip text, "not replicated", "Link dead" text, diff removed text |
-| `error-container` | #7F2927 | Source of the red chip fill |
-| `status-gray` | #A3ABAA | "Not automatically repairable" dot and flat line |
-| `chip-ok` | #19392A | Derived solid chip fill (primary at 15% over `surface-container`) |
-| `chip-fix` | #392B0A | Derived solid chip fill (`status-fix-container` at 60% over `surface-container`) |
-| `chip-unavailable` | #4A2220 | Derived solid chip fill (`error-container` at 50% over `surface-container`) |
-| `diff-add-bg` | #082115 | Diff added line (primary at 15% over black) |
-| `diff-remove-bg` | #401414 | Diff removed line (`error-container` at 50% over black) |
+Defined in `app/globals.css` (`:root`, mapped to Tailwind with `@theme`). Dark is the default and only theme for now (web-panel R19.1). Contrast ratios are WCAG 2 values computed from the hexes.
 
-The five `chip-*` and `diff-*` tokens are derived solids. They keep the contrast fixed on both zebra row colors. Do not use opacity utilities for chips.
+| Token | Hex | Use | Contrast |
+| --- | --- | --- | --- |
+| `ground` | #1e1913 | Page background (walnut) | |
+| `surface` | #28211a | Panels, report aside | |
+| `raised` | #322a21 | Menus, popovers | |
+| `well` | #16120d | Inputs, code and diff blocks, chart paper | |
+| `ink` | #eee4cf | Primary text (parchment) | 13.8 on ground, 12.6 on surface, 14.8 on well |
+| `ink-soft` | #b9ac93 | Secondary text, field names, placeholders | 7.8 on ground, 7.1 on surface, 6.3 on raised |
+| `rule` | #4a4033 | Decorative rules and dividers | non-text |
+| `rule-strong` | #85775f | Control edges | 4.0 on ground, 3.6 on surface, 3.2 on raised (3:1 for UI parts) |
+| `verdigris` | #86cdb4 | The beat, tested fix, focus ring | 9.5 on ground |
+| `gold` | #cfa85f | The specimen tag only | |
+| `gold-ink` | #1d1708 | Every value on the tag, including the mono path and accession number | 8.0 on gold |
+| `gold-ink-soft` | #2f2615 | Field names and notes on the tag | 6.7 on gold |
+| `rose` | #e2a1a6 | Removed diff lines, invalid fields | 8.2 on ground |
 
-Unused Stitch tokens (`*-fixed`, `*-fixed-dim`, `inverse-*`, `tertiary*`, `surface-tint`, `*-dim` other than `primary-dim`) stay out of the build.
+shadcn variables map onto these (`--background` ground, `--foreground` ink, `--card` surface, `--popover` raised, `--primary` ink, `--muted` well, `--muted-foreground` ink-soft, `--border` rule, `--input` rule-strong, `--ring` verdigris, `--destructive` rose). Components never use a raw hex.
 
-## 3. Label-to-color mapping
+## 3. Status: five labels, five shapes
 
-The label text comes from the data and is shown verbatim. Colors are chosen by label in `lib/labels.ts`.
+The label text comes from data (`paper_status.public_label`) and is shown verbatim; `lib/labels.ts` maps it to a glyph and a colour and never decides a label. Every label is shape plus text, never colour alone. Glyphs are 48 x 18 strokes.
 
-| Public label | Dot / line | Chip fill | Chip text | Pulse line drawing | Earlier palette swatch |
-| --- | --- | --- | --- | --- | --- |
-| Reproducible | #38E18C | `chip-ok` #19392A | #38E18C | Beat, green | Revived green |
-| Reproducible with a tested fix | #F2B544 | `chip-fix` #392B0A | #F2B544 | Beat, amber | Repairable amber |
-| Code or data unavailable | #EE7D77 | `chip-unavailable` #4A2220 | #FF9993 | Flat line, red | Data missing red |
-| Not automatically repairable | #A3ABAA | `surface-container-highest` #1C2825 | #A1AEAA | Flat line, gray | Gray |
-| Not checked yet | #6B7875 | none, 1px dashed #6B7875 | #A1AEAA | Fully dashed line, #6B7875 | Neutral outline |
+| Public label | Glyph | Drawing | Glyph colour |
+| --- | --- | --- | --- |
+| Reproducible | `beat` | one heartbeat on a line | verdigris |
+| Reproducible with a tested fix | `fix` | a double line, then a beat | verdigris |
+| Code or data unavailable | `dash` | a dashed line | ink |
+| Not automatically repairable | `flat` | a double flat line | ink |
+| Not checked yet | `none` | a stub (⊥) | ink-soft |
 
-Other states use these styles:
-- **Link states.** "Link dead" uses the red chip. "Could not be checked" uses the neutral dashed outline chip with muted text. They are two different states and are always shown in separate groups.
-- **Note "Last check failed on <date>".** Neutral style (R19.2): muted text #A1AEAA, JetBrains Mono 12px, a small clock icon, no fill, placed next to the unchanged label. Stitch drew it in red; we do not.
-- **Claim verdicts.** "replicated" uses the green chip, "partial" the amber chip, "not replicated" the red chip. "could not be checked" uses the neutral dashed chip.
-- **Data missing.** When a report's overall status is `data_missing`, the page shows none of the verdicts "replicated" or "partial" and none of the labels "Replicated on critical cells", "Fully replicated", "Reproducible" or "Reproducible with a tested fix" (web-panel R14.8).
-- **Words.** "dead" appears only in "Link dead". Nothing else is called dead, wrong, broken or failed.
+- "Link dead" and "Could not be checked" are link states, always in separate groups with their own icons.
+- "Last check failed on <date>" (`FailedCheckNote`) is a neutral ink-soft note beside an unchanged label.
+- Claim verdicts are lowercase: replicated, partial, not replicated, could not be checked, not compared yet. Qualitative claims carry "LLM assessment, low confidence".
+- A `data_missing` report shows none of the verdicts "replicated" or "partial" and none of the labels "Replicated on critical cells", "Fully replicated", "Reproducible" or "Reproducible with a tested fix" (web-panel R11.8).
 
 ## 4. Typography
 
-Fonts (self-hosted through `next/font`): Newsreader (400, 500, 600), Inter (400, 500, 600), JetBrains Mono (400, 500). Tailwind names: `font-headline` and `font-display` = Newsreader, `font-body` = Inter, `font-mono` = JetBrains Mono. There is no `font-label` token.
+Two families through `next/font/google`, self-hosted at build time.
 
-| Level | Family | Size / line height | Weight | Use |
-| --- | --- | --- | --- | --- |
-| Display | Newsreader | 48/55 (lg), 36/41 (sm), tracking -0.025em | 500 | Paper title on report and public page |
-| H1 | Newsreader | 36/40 | 500 | Page titles (Add target, person name) |
-| H2 | Newsreader | 20/28 | 500 | Section titles, finding titles, panel titles |
-| Row title | Newsreader | 16/22 | 400 | Paper title in a table row |
-| Body | Inter | 14/20 | 400 | Paragraphs, form text, table cells |
-| UI | Inter | 14/20 | 500 | Buttons, nav, tabs, field labels |
-| Small | Inter | 12/16 | 400 | Author lines, hints, footer |
-| Chip | Inter | 12/16 | 500 | Status chips, filter chips |
-| Eyebrow, column header | JetBrains Mono | 11/16, uppercase, tracking 0.08em | 500 | Section eyebrow ("01 / WATCHLIST INTAKE"), table headers |
-| Data | JetBrains Mono | 12/16 | 400 | Dates, DOIs, hashes, durations, versions, URLs |
-| Counter | JetBrains Mono | 18/28 | 500 | Landing counters |
-| Stat | JetBrains Mono | 30/36 | 500 | Status summary numbers on a target page |
-| Code | JetBrains Mono | 12/20 | 400 | Diff, log and evidence blocks |
+- **Literata** (variable weight and optical size, `font-optical-sizing: auto`): titles, body, labels and controls. Sentence case, untracked.
+- **Spline Sans Mono**: identifiers only (DOIs, accession numbers, paths, hosts, package names), code and diffs. Never for labels or captions.
 
-Numbers and code always use the mono face (R19.5). Minimum text size is 11px, only for eyebrow and column headers.
+| Tailwind size | rem / px | Line height | Use |
+| --- | --- | --- | --- |
+| `text-xs` | 0.8125 / 13 | 1.45 | Tag notes, captions, axis labels |
+| `text-sm` | 0.875 / 14 | 1.5 | Field names, table cells, helper text |
+| `text-base` | 1.0625 / 17 | 1.6 | Body (the root size, `--step-0`) |
+| `text-lg` | 1.25 / 20 | 1.3 | Section titles |
+| `text-xl` | 1.625 / 26 | 1.2 | Tag label, page titles on narrow screens |
+| `text-2xl` | clamp 26.4 to 34.4 | 1.18 | Paper and page titles |
 
-## 5. Spacing, radius, elevation
+Body measure is at most 66ch (`--measure`). Dates and counts use tabular figures of Literata.
 
-- **Base unit:** 4px (Tailwind default scale).
-- **Page container:** `max-w-[1440px] px-8` for the board. `max-w-7xl px-6 lg:px-12` for every other page.
-- **Header:** 64px (`h-16`), `border-b border-outline-variant`, `bg-background/90 backdrop-blur`.
-- **Page rhythm:** sections 48px apart (`gap-12`). Inside a card, 24px (`p-6`), 32px (`lg:p-8`) for large panels.
-- **Table cells:** `py-3.5` vertical, `px-4`, first and last cell `px-5`. Zebra rows alternate `surface-container` and `surface-container-low`.
-- **Radius:** controls, chips and buttons 8px (`rounded-lg`). Cards, tables and panels 12px (`rounded-xl`). Code tags 4px (`rounded`). Avatars and dots fully round. Stitch also used 6px on board chips; use 8px.
-- **Elevation:** none on cards. Tooltip, dialog and menu use `shadow-lg`. Header has no shadow.
-- **Control height:** inputs and selects 40px, buttons 40px (primary action 44px), filter chips 32px. Hit targets are at least 24px.
-- **Icons:** `lucide-react` (shadcn default), 16 to 20px, `stroke-width 1.5`. Stitch used Material Symbols; do not add that font.
+## 5. Layout, radius, depth
 
-## 6. Pulse-line motif
+- Container `--container` 77.5rem, centred; gutter `clamp(1rem, 4vw, 3rem)`; side column `--side` 22rem (tag, report aside, intake slip).
+- Grids that hold text use `minmax(0, 1fr)` tracks and `min-w-0`; tables, code and diffs scroll inside their own box; long identifiers break at `/`, `-`, `.` or `_` (`BreakableText`), never mid-word.
+- Radius 3px everywhere except the tag's die cut. Depth comes from the surface steps and rules; shadows only on floating layers (`--pop-shadow`).
+- Every screen fits at 320, 390 and 1440 px with no horizontal page scroll (measured with `overflow-x: clip` switched off).
 
-- **Stroke:** 1.5px, round caps and joins, `vector-effect: non-scaling-stroke`. In the large history chart the newest beat is 2px.
-- **Color:** each segment takes the color of its check's label (section 3). A gap is always #6B7875.
-- **Slot:** each check owns an 8px-wide slot, left to right, oldest first. Baseline at the vertical middle.
-- **Beat (Reproducible, tested fix):** small bump, tall spike up, deep dip, return to baseline. In a 96x24 viewBox with baseline y=12 and slot width 8: `h2 l1.5 -8 l1.5 16 l1.5 -8 h1.5`.
-- **Flat (Not automatically repairable, Code or data unavailable):** solid `h8` on the baseline, gray #A3ABAA or red #EE7D77.
-- **Gap (a `check_failed` job, or a check that did not finish):** dashed `h8`, `stroke-dasharray: 2 3`, #6B7875.
-- **Not checked yet:** all 12 slots dashed.
-- **Board sparkline:** 96x24px, the last `BOARD_PULSE_POINTS` (12) report states, so 12 slots of 8px. The export drew about 9 beats; the build draws exactly 12 slots.
-- **Report history chart:** full width, 144px high, `viewBox 0 0 1200 100`, `preserveAspectRatio="none"`. Baseline hairline `surface-container-highest`. Month ticks under it in JetBrains Mono 11px. A tooltip (`surface-container-highest`, mono 12px) shows "<date> · <result>".
-- **Motion:** on load the newest beat traces in once over 600ms (`stroke-dashoffset`, ease-out). Nothing loops. Hover and focus color changes take 150ms.
-- **Reduced motion:** under `prefers-reduced-motion: reduce` the line is drawn static, with no trace and no tooltip fade.
-- **Accessibility:** the SVG has `role="img"` and an `aria-label` that counts the states, for example "Last 12 checks: 9 reproducible, 2 with a tested fix, 1 did not finish". In the history chart each beat is a focusable element with the tooltip text as its accessible name.
+## 6. Pulse motif
 
-## 7. Components
+Two separate vocabularies, so the history never reuses a label glyph:
 
-All components use Tailwind utilities and the tokens above. No UI library beyond shadcn/ui.
+| Where | Strokes |
+| --- | --- |
+| Label glyphs (section 3) | beat, double line plus beat, dashed, double flat, stub |
+| History (`PulseHistory`, `PulseLine`) | a single pen line with one tick per check where the notebook did not run; a lifted-pen break over hatching where a check did not finish; a beat where the notebook ran |
 
-| Component | shadcn/ui base | Notes |
+- **`EcgTrace`**: the animated SVG used by both. Flat stretches never move. The newest beat (a restarted beat after a tested repair) draws in once, 1200 ms after a 300 ms delay. A live pulse travels along a segment only while a check is running.
+- **`PulseLine`** (board): fixed 96 x 24 px, 12 slots of 8 px, newest on the right. Empty slots carry faint marks with no baseline, so a short history reads as "few checks" and can never look like the dashed glyph. `role="img"` with a text alternative counting the slots used.
+- **`PulseHistory`** (paper page): a real time axis in short month names with the year once in a caption, a weekly graph-paper grid, check numbers under the line, a "pen: today" marker, margin notes in the page flow that explain each stretch (flat = where it stops, pen lifts = did not finish, beats again = tested fix), a stroke legend, and a per-check table with date, stroke and what happened, so nothing depends on the drawing.
+
+## 7. Specimen record
+
+- **Accession number** (`accessionNumber` in `lib/format.ts`): `YYYY.MMDD-<DOI suffix>` from the publication date and the DOI, for example `2021.0412-s42256-021-00325-y`. It is Necromancer's own identifier, derived, stable once assigned, and the tag says "From the publication date and the DOI". Before the engine has resolved a target the slot reads "Assigned once the engine resolves the identifier", set in the body face so it never reads as a value. A paper without a DOI has no accession number yet (open question for the resolver design).
+- **Specimen fields** (`SPECIMEN_TERMS`, one word per field everywhere): Published (the publication date and its source), Venue, Repository, Notebook, Condition (the level reached and the latest finished check, `conditionText`).
+- **Where:** the tag on the paper page; the first column and field pairs of every board and register row; the register framing of person and institution pages (register number = ORCID iD or ROR id); the intake slip on the add-target form, with empty labelled slots ("Empty until resolved") and no resolved data before a job has written it.
+
+## 8. Motion
+
+Tokens in `lib/motion.ts` (seconds, for `motion/react`) and `app/globals.css` (`--dur-*`, `--ease-*`, for CSS); keep both in step.
+
+| Token | Value | Use |
 | --- | --- | --- |
-| Board table (`BoardTable`) | `Table` | Header row `surface-container-high`, mono uppercase headers. Columns: Paper, Status (chip plus reason code), Last check (mono, ISO date), Pulse (sparkline), Open findings, note. Row hover `surface-container-high`. Below 1024px the note column is hidden and its content moves under the status chip. A row never turns red |
-| Board filters (`BoardFilters`) | `ToggleGroup`, `Input`, `Select` | Five status filter chips (the five labels with dots), a text filter, plus Target, Verification level and Open findings selects. A pressed chip has a 1px `primary` border. "Not checked yet" keeps its dashed outline |
-| Sparkline (`PulseLine`) | none (inline SVG) | Section 6 |
-| Status chip (`StatusBadge`) | `Badge` | 12px Inter 500, `rounded-lg`, `px-2.5 py-1`, 6px dot, then the label. Colors from section 3. The dot is `aria-hidden` |
-| Failed-check note (`FailedCheckNote`) | none | Neutral muted mono text, clock icon, "Last check failed on <date>" |
-| Public badge | none (SVG route) | 24px high pill, `surface-container-high` fill, 1px `outline-variant` border, 4px radius, status dot, mono 12px text "Necromancer: <label> · <Mon d, yyyy>" in `on-surface`. Never-checked papers read "Necromancer: Not checked yet" with no date. Served as an image; the Markdown snippet sits in a mono code block with a `CopyButton` |
-| Finding card (`FindingCard`) | `Card` | `surface-container`, `rounded-xl`, `p-8`. Eyebrow "WHAT BROKE", H2 title, "WHY" paragraph, two columns: evidence and diff. Top-right: fix-status chip (check icon, green outline, text "tried in sandbox, works"). Also shows class and priority as small mono chips. Class `scientific` shows "needs the author's attention" in a neutral chip and no diff |
-| Diff view | `ScrollArea` | `surface-container-lowest` block, mono 12/20, line numbers in muted text. Added lines `diff-add-bg` with #38E18C text, removed lines `diff-remove-bg` with #FF9993 text. Each line starts with `+` or `-`, so color is not the only cue. Long lines scroll inside the block |
-| Evidence block | `ScrollArea` | Same block style, plain `on-surface` text |
-| Links table (`LinksSection`) | `Table` | Columns Artifact, URL (mono), Last checked (mono), State. Two groups with their own headings: "Link dead" and "Could not be checked". A one-line outage note when an external service was down |
-| Claims table (`ClaimTable`) | `Table` | Columns Claim, Paper value, Produced value (mono; the produced value takes the verdict color), Verdict chip. Numeric claims also show the partial factor. Qualitative claims carry the tag "LLM assessment, low confidence" (mono 11px, `surface-container-high`, 1px `outline-variant`). Budget-exceeded claims show "could not be checked" |
-| Environment list (`EnvironmentList`) | `Card`, `Button` | Mono `name==version` lines and a `CopyButton` |
-| Run timeline (`Timeline`) | `Collapsible` | Eight stage tiles in a grid (`grid-cols-2 sm:grid-cols-4 lg:grid-cols-8`, 12px gap): `queued`, `resolving`, `link check`, `building environment`, `running`, `repairing` (only when present), `verifying`, `reported`. Tile `surface-container`, `rounded-lg`, `p-3.5`: state dot, mono duration and cost, stage name in Inter 12px 500. Expanding a tile shows the last 500 log lines in a code block and a "Full log" link, or "log deleted". A run header shows run id, total duration and total cost. Stage dots: done `primary`, in progress hollow `primary` ring, waiting hollow `outline`, repairing `status-fix`. A `check_failed` run shows a neutral "Check failed" row with end time and retry count |
-| Add-target tabs (`AddTargetTabs`) | `Tabs`, `Input`, `Select`, `RadioGroup`, `Button` | Tab list in `surface-container-low`, active tab `primary` text with a 2px `primary` underline. Inputs have `surface-container` fill and a 1px `outline` border; focus turns the border `primary` and adds a ring |
-| Channel picker | `RadioGroup` | Tiles for Slack, Telegram, Discord. A selected tile uses `primary-container` with `on-primary-container` text and a filled dot. The destination field masks a stored value to its last 4 characters |
-| Removal-request link | `Button` (variant `link`), `Dialog` | Text button "Request removal" in `on-surface-variant` with an underline, 40px high, inside the viewport. Opens a confirmation dialog. Stitch used a tiny muted text link |
-| Primary button | `Button` | `primary` fill, `on-primary` text, `rounded-lg`, 14px Inter 500, trailing arrow icon where it submits |
-| Counters strip (`LiveCounter`) | none | `surface-container-low`, `rounded-xl`, mono 18px number, mono 11px caption in muted text |
-| Engine banner, queued notice | `Alert` | `surface-container-high` with a 1px `outline-variant` border and an icon; no red |
+| press | 90 ms | Buttons and toggles sink 1px on `:active` |
+| hover | 150 ms | Colour and border only; `:focus-visible` appears instantly |
+| list | 260 ms, 25 ms stagger, at most 8 rows | Board rows entering, leaving or reordering on a filter change (`AnimatePresence`, layout) |
+| page | 320 ms | Page fades in and rises 6 px (`app/template.tsx`, CSS, visible without script) |
+| ticker | 900 ms | `LiveCounter` counts from the old to the new value, only when the value changes after mount; never on first paint |
+| beat | 1200 ms after 300 ms | The newest beat draws in once per page load |
+| live | 2400 ms per pass | The live pulse, looping only while a check runs |
+| `ease-out` | cubic-bezier(0.22, 0.7, 0.2, 1) | Entrances, tickers, the beat |
+| `ease-in-out` | cubic-bezier(0.65, 0, 0.35, 1) | The live pulse |
 
-## 8. Screens
+Only `transform` and `opacity` animate (plus colour on hover); never `transition: all`. Under `prefers-reduced-motion: reduce` nothing moves: tickers swap the number, the beat is drawn, the live pulse is a static marked segment with the same text, pages and lists appear in place (`MotionConfig reducedMotion="user"` plus the CSS media query).
 
-The four Stitch screens are references for layout and tone. The other spec screens follow the same rules.
+## 9. Components
 
-### Board (public board)
-- Stitch screen: `9c971d0e3d11422ebe6bbda0d45bb764` "Notebook Necromancer — Public Board". Maps to `/explore` (public board), `/board` (own board) and the board slice on `/`.
-- Layout: header; top row with the link box (8 of 12 columns) and the counters strip (4 of 12); filter bar; full-width board table; footer with "Most of the code does not run as published; the board shows what we tried."
-- Key content: eyebrow "REPRODUCIBILITY MONITOR / LIVE QUEUE" with a green dot, link box, three counters, five status filter chips, text filter, table with sparkline per row.
+All under `apps/web/components/`; they take data as props and never fetch. Names follow `.kiro/specs/web-panel/design.md` so the plan's steps reuse them.
 
-### Report and public paper page
-- Stitch screen: `39197b2b1c274f658127e439a933a1dc` "Paper Detail — Necromancer Pulse". Maps to `/reports/[reportId]` and `/p/[paperId]`.
-- Layout, top to bottom: status chip with venue, and badge text pill on the right; Display title; authors, DOI and repo in mono; Pulse History panel; Verification Run Pipeline (timeline tiles); Diagnostic Findings and Tested Fix (finding cards); Referenced Links and Artifacts; Evaluated Claims; removal-request control; footer.
-- Public page shows title, DOI or arXiv ID, label with reason code, pulse line, last check date, link states, claim summary, the "Current version" block, the publication date with its source, the badge snippet and "Request removal". Report page adds the achieved level label, finding cards, environment list with copy button, PDF button, history link and resurrection spec link.
+| Component | Base | Notes |
+| --- | --- | --- |
+| `status/StatusBadge` (+ `LabelGlyph`) | none | Glyph plus label text; label in full ink |
+| `status/EcgTrace` | inline SVG | Section 6 |
+| `status/PulseLine` | inline SVG | Board sparkline, 12 slots |
+| `status/PulseHistory` | inline SVG + `Table` | Axis, grid, margin notes, legend, per-check table |
+| `status/FailedCheckNote` | none | Neutral note; `explain={false}` for dense lists |
+| `common/AccessionTag` | none | Die-cut gold tag; `accessionPending` for the intake slip |
+| `common/SpecimenFields` | `dl` | Aligned field pairs, spacing instead of rules |
+| `common/BreakableText`, `CopyButton`, `EmptyState`, `ErrorState`, `IllustrativeNote`, `PaperSkeleton`, `SiteHeader`, `SiteNav`, `SiteFooter`, `MotionProvider` | `Button`, `Skeleton` | Shared chrome and states |
+| `report/FindingCard` | none | What broke, why, evidence, class ("plumbing" or "needs the author's attention"), priority |
+| `report/DiffView` | `ScrollArea` | `+` and `-` on every line, rose and verdigris tints, scrolls in its box |
+| `report/ClaimTable`, `EnvironmentList`, `LinksSection`, `CurrentVersion`, `BadgePreview`, `RemovalRequest` | `Table`, `Button`, `Dialog` | Report sections; `LinksSection` keeps "Link dead" and "Could not be checked" apart |
+| `timeline/Timeline` | `Collapsible` | Eight stages in state-machine order, durations, "Check failed" |
+| `board/BoardTable`, `BoardFilters` | `Table`, `ToggleGroup`, `Input`, `Select` | Filters in URL params, animated rows, empty state, row count in `role="status"` |
+| `landing/LiveCounter` | none | Number ticker inside a `dl` |
+| `targets/AddTargetTabs`, `IntakeSlip` | `Tabs`, `Input`, `Select`, `RadioGroup` | Paper, Person, Institution, Sub-unit; frequencies; Slack, Telegram, Discord or None; client-side format detection only |
+| `ui/*` | shadcn/ui 4.24 on Radix | Restyled to the tokens; exported APIs unchanged |
 
-### Target page (person or institution)
-- Stitch screen: `dbdda0fe137e473aa55cf7687e4b4a25` "Researcher Profile - Necromancer Pulse". Maps to `/targets/[id]` for a person or institution target. The spec has no public researcher page.
-- Layout: eyebrow with ORCID iD in mono; Display name; affiliation; five status tiles (one per public label, with a mono count in the status color); frequency line; two columns: papers table (Title, Year, Label, Last check, Pulse) and a linked repositories list.
+## 10. Screens
 
-### Add target
-- Stitch screen: `144fd485ce4643fdbc88479d69fae614` "Add Target — Necromancer Pulse". Maps to `/targets/new`. This is the panel's submission form; journal manuscripts arrive through the engine's intake service, never through the panel.
-- Layout: 7/5 column grid. Left: eyebrow, H1, intro, four tabs, identifier field with hint, link and code frequency selects, channel picker, destination field, privacy line with shield icon ("Checks run in an isolated sandbox. We never change the author's repository."), "Start watching" button. Right: "What a check does" panel with the pulse legend, two short explanations and the five public labels.
+| Route | Screen | Data today |
+| --- | --- | --- |
+| `/explore` | Public paper board: counters (public papers, notebooks re-run this week, tested fixes), filters, board table | `lib/demo` |
+| `/p/[paperId]` | Paper page: title, specimen fields, tag, pulse history, latest report, badge, removal request; a running banner while a check runs | `lib/demo`; unknown ids return 404 |
+| `/targets/[id]` | Person or institution register with the same table | `lib/demo` (`sample-person`, `sample-institution`) |
+| `/targets/new` | Add a target with the intake slip | stub Server Action |
+| `/design` | Every component and state, the motion spec, the accession rules | fixtures |
+| `/` | Redirects to `/explore` until the landing page (web-panel step 19) | |
 
-### Screens without a Stitch design
-Build these from the same tokens and components. A later Stitch round can replace them.
-- **Landing `/`:** link box labeled "Paste a paper, notebook or ORCID", board slice (at most 10 rows), counter of public papers, three "how it works" steps (link pulse, code pulse, result verification).
-- **Sign-in `/sign-in`:** four equal buttons (ORCID, GitHub, Google, email link) on `surface-container`, one column, 400px wide.
-- **Run timeline `/runs/[runId]`:** the `Timeline` component from the report screen, full page.
-- **Report history, badge criteria, journal space, approval screen, removal review:** `Table` and `Card` layouts. The approval screen has exactly two decision controls, Approve and Reject.
+Fixtures use the nine real papers in `docs/demo-papers.md` (real metadata only; histories and reports are illustrative, and every screen showing them carries `IllustrativeNote`). The person sample is ORCID's documented fictional test researcher, Josiah Carberry (`0000-0002-1825-0097`), with synthetic papers; the institution sample is synthetic. No paper's result numbers appear anywhere.
 
-## 9. UI wording
+## 11. Wording
 
-Use these strings verbatim. They come from the product and web-panel specs, or are defined here.
+- Labels, link states, notes and verdicts as in section 3.
+- Findings: "tried in sandbox, works"; "Not applied to the authors' repository. The decision stays with the authors."; "needs the author's attention" for scientific cells.
+- Running: "The label and the report stay as they are until this check ends."
+- Footer: "Most of the code does not run as published; the board shows what we tried." Never "dead", "wrong", "broken" or "failed" about a paper.
+- Dates are ISO `YYYY-MM-DD`; the badge uses "Mon d, yyyy" (web-panel R14).
+- Plain verbs and sentence case; buttons say what happens ("Add target", "Request removal", "Copy diff").
 
-- **Public labels:** "Reproducible", "Reproducible with a tested fix", "Code or data unavailable", "Not automatically repairable", "Not checked yet".
-- **Link states:** "Link dead", "Could not be checked".
-- **Notes:** "Last check failed on <date>". "Check failed on <date>" (journal space). "Check failed" (timeline).
-- **Claim verdicts:** "replicated", "partial", "not replicated", "could not be checked". Tag: "LLM assessment, low confidence".
-- **Findings:** "tried in sandbox, works", "needs the author's attention".
-- **Levels:** "Ready to run" or "missing: …" (0), "Code runs" (1), "Replicated on critical cells" (2, only when the cells behind the main results ran on the full data and matched), "Fully replicated" (3). Never "Replicated on a sample": level 2 never falls back to a sample.
-- **Controls:** "Request removal", "Start watching", "Check", "Approve", "Reject", "PDF not available".
-- **Messages:** "Already monitored", "This link has expired", "Too many requests today", "log deleted", "The engine is paused; new requests are queued.", "Daily run limit reached; your request is queued and will run on <date>."
-- **Legend for the pulse line:** "Working check", "Working with a tested fix", "Not automatically repairable", "Code or data unavailable", "Check did not finish".
-- **Dates:** tables and notes use ISO `YYYY-MM-DD`. The badge uses "Mon d, yyyy".
-- **Never:** "dead", "wrong", "broken", "failed" about a paper. No "Passed", "PASS", "MISSING" or similar tags next to labels.
+## 12. Accessibility
 
-## 10. Accessibility
+WCAG AA: text contrast in section 2; one `h1` per page; real headings; tables with `th scope`; a visible label on every control; `:focus-visible` as a 2px verdigris outline that appears instantly; status by shape and text; every trace has `role="img"` and a text alternative; live changes announced through `role="status"`; reflow at 320 px (WCAG 1.4.10); reduced motion as in section 8.
 
-Target: WCAG AA on every screen, checked by an automated scan (R19.3). Contrast ratios, computed from the hexes:
+## 13. Implementation notes
 
-- #DBE8E4 on #0B0F0E 15.3:1. On #141B19 13.9:1.
-- #A1AEAA on #0B0F0E 8.4:1. On #141B19 7.6:1. On #1C2825 6.6:1.
-- #38E18C on #0B0F0E 11.3:1. On #141B19 10.3:1. On #19392A 7.4:1.
-- #F2B544 on #392B0A 7.5:1. On #141B19 9.5:1.
-- #FF9993 on #4A2220 6.6:1. On #141B19 8.5:1.
-- #004B29 on #38E18C 6.0:1.
-- #47EB95 on #00522D 6.1:1.
-- #6B7875 on #141B19 3.8:1: allowed for borders, dashed outlines and gap lines (3:1), never for text.
-
-Rules:
-- Semantic HTML. One `h1` per page. Tables use `th scope`. `aria-current="page"` on the active nav item.
-- Every control has a visible label. Placeholders are hints only, in muted text.
-- Form controls have a 1px `outline` border, because the surface fill alone does not reach 3:1 against the page.
-- Focus: 2px `primary` ring with 2px offset on every interactive element. Never remove it.
-- Status is shown by text and shape as well as color: label text, dot, line style (beat, flat, dashed), `+` and `-` in diffs.
-- Pulse lines and charts carry text alternatives (section 6). The history chart is keyboard-focusable per beat.
-- Live updates (timeline, counter, board) announce through `aria-live="polite"` on a visually hidden status region, not on the table.
-- Reduced motion: no trace-in, no fade. Section 6.
-- No horizontal page scroll at 1440x900 or 768x1024. Primary actions stay inside the viewport (R19.4).
-
-## 11. Source
-
-- Stitch project id: `4829088655282585398`.
-- Design system: `Necromancer Pulse`, id `assets/9415868622604543682`.
-- Screen ids: board `9c971d0e3d11422ebe6bbda0d45bb764`, paper `39197b2b1c274f658127e439a933a1dc`, profile `dbdda0fe137e473aa55cf7687e4b4a25`, add target `144fd485ce4643fdbc88479d69fae614`.
-- Export date: 2026-12-03.
-
-## 12. Known gaps
-
-Differences between the Stitch screens and the web-panel spec. The build step fixes each one in code; none of this copy ships as it stands.
-
-**All screens**
-- Mock content is fictional: titles, authors, venues, DOIs, repo names, hostnames and counts. Several look real: DOI prefixes `10.1038`, `10.1016`, `10.1103` and others, `10.48550/arXiv.2410.08841`, `github.com/vance-lab/...`, `zenodo.org/records/10948211`, `intranet.cs.stanford.edu/~evance/mirror` (a real institution), `arxiv.org/abs/2403.08192`, and the profile ORCID iD `0000-0002-1825-0097` (the ORCID documentation example). Seed data uses synthetic values and reserved domains (`example.org`, `.invalid`), and never a real paper's numbers. Mock dates are 2025; the paper screen uses 2026.
-- Brand name differs between screens ("Notebook Necromancer" vs "Necromancer Pulse"). Use "Notebook Necromancer" with the pulse icon after it.
-- Navigation differs on every screen and contains items the spec has no page for: "Methodology", "Submit", "Researchers", "Institutions", "Runs" (no index route; only `/runs/[runId]` exists), "Papers". Build: signed out "Board", "Sign in"; signed in "Board", "Targets", "Add target". Active item = `primary` text, no filled pill (the add-target screen used a pill).
-- Header search box on the profile screen ("hash") has no spec; drop it.
-- The header avatar and the word "Researcher" are placeholders. Show the signed-in user's name.
-- Stitch draws shadows on cards and the header on one screen; we use borders.
-- Several Stitch texts use `#6B7875` ("outline") as text color (DOIs, placeholders, "Not checked yet"). That is about 4.2:1 on the page and 3.8:1 on cards, below AA. Use `on-surface-variant`.
-- Inputs and selects have no border in Stitch. Add the 1px `outline` border.
-
-**Board**
-- Missing: reason code in the status cell, open findings count, filters for target, verification level and open findings (R9.1, R9.4). The free-text "Notes" column is mock; replace it with these fields.
-- Counters "notebooks re-run this week" and "tested fixes" are not in the spec. The landing counter is the count of public papers (R1.6); drop the other two unless the product owner confirms them.
-- The link box on this screen is a "Check" form with another placeholder. Use the label "Paste a paper, notebook or ORCID" (R1.1).
-- "Last check failed on" is drawn in red; make it neutral (section 3).
-- Sparkline draws 9 beats, not 12.
-
-**Report and public page**
-- No "Request removal" button; only a small text line "Are you an author? Request removal". Make it a real button inside the viewport (R10.3, R19.4).
-- Missing: reason code, achieved level label, publication date with source, revision note, "Current version" block, environment list with copy button, PDF button, history link, resurrection spec link, "Last check failed on" note, badge Markdown snippet with copy button.
-- The footer line "Replicated on a sample: the code runs and the method is consistent; it does not confirm the exact number." came from an outdated prompt and breaks the rule that level 2 never falls back to a sample. Remove it. Use the "Replicated on critical cells" definition from the product document.
-- Finding card lacks class and priority, and has no state for class `scientific` ("needs the author's attention").
-- Links are one mixed table with states "Alive" and "Recovered from archive". Split into "Link dead" and "Could not be checked" groups (R11.7), add the outage note, and confirm the names of the healthy states against the link-pulse and reports specs.
-- Run timeline tiles show duration only. Add cost, expandable logs, "log deleted", the total cost and the "Check failed" state (R13).
-- Claims table has no partial factor and no budget-exceeded example.
-- The history legend uses "Passed with patch", "Did not run" and "Could not be checked". Use the legend wording in section 9.
-- The badge pill shows an ISO date; the spec example uses "Dec 3, 2026".
-- Fix-status chip is capitalised ("Tried in sandbox, works"); the spec string is "tried in sandbox, works".
-
-**Target page (profile screen)**
-- No spec route exists for a researcher page. It is used only as the layout for `/targets/[id]`.
-- "Watch this person" is the add-target action. "Dr." and the affiliation come from resolver data only if present.
-- "next check 2026-12-08" has no source: `targets` has no due-time column (R4.7). Show it only if scheduler-events exposes it; otherwise show the frequencies only.
-- "Linked repositories" uses status-colored dots with no defined meaning. Use a neutral dot or the repo's own latest label.
-
-**Add target**
-- Tab names differ: "Paper or notebook", "Person (ORCID)", "Institution (ROR)". Spec: "Paper", "Person", "Institution", "Sub-unit" (R6.1). Hint text may still name the accepted formats.
-- The preview card "Resolved in 140ms" with a paper title implies a synchronous resolver call. The panel never calls the resolver (R6.7, R7.9). Replace it with a client-side format detection line ("arXiv ID detected") and, after submit, the `resolve_target` job state.
-- The channel picker has a "None" option. The spec offers Slack, Telegram, Discord (R8.5). Confirm with the product owner before keeping it.
-- The destination field holds "#lab-repro-alerts". The spec needs a Slack webhook URL, a Telegram chat ID or a Discord webhook URL, validated, stored server-side and shown as the last 4 characters (R8.5, R8.6, R8.8).
-- The right panel tags (PASS, PATCHED, MISSING, MANUAL, QUEUED) and the "LIVE INSTRUMENT" caption add a second vocabulary. Remove them.
-- Missing states: inline format error, "Already monitored", queued notice, daily-limit message, engine banner, institution and sub-unit candidate lists, the approval screen.
-- The "Check frequency" selects must offer only the configured lists (R8.2).
+- Next.js 16 with Cache Components on. Partial Prefetching is off on purpose: with it, an unknown dynamic path was answered with a 200 fallback shell before `notFound()` ran, and non-public papers must return a real 404 (web-panel R15.3, R14.3). Pages that read `searchParams` stream behind a `loading.tsx` boundary.
+- Server Components by default; client components only for the filters, table animation, ticker, form, copy buttons and the trace's running state.
+- The level ladder names in `lib/labels.ts` (`LEVELS`) are for the ladder only; the report's achieved-level label is shown as the report JSON writes it (reports R1.2).
+- The first CSS line is the hallmark stamp; hallmark `sloplint --scope app` passes with one confirmed false positive (the accession number in mono).

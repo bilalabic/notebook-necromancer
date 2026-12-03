@@ -1,6 +1,6 @@
 # Implementation Plan: necromancer-mcp
 
-Runs in the first wave of the next night (W5), in parallel with scheduler-events. Steps 1 and 22 need a shell (dependencies, lock files); every other step edits files only and leaves `python scripts/verify.py` green. Package code lives in `packages/necromancer-mcp/src/necromancer_mcp/` (P), tests in `packages/necromancer-mcp/tests/` (T). Every test docstring cites `Covers necromancer-mcp R<n>.` All test data is synthetic.
+Runs in two parts cut verbatim from `tasks.yaml`: `tasks.part1.yaml` (steps 1-22) needs only worker-foundation; `tasks.part2.yaml` (steps 23-24) starts after resolver is merged, because step 23 implements the Protocols in `resolver/sources.py`. Both parts merge before scheduler-events starts. Steps 1 and 22 need a shell (dependencies, lock files); every other step edits files only and leaves `python scripts/verify.py` green. Package code lives in `packages/necromancer-mcp/src/necromancer_mcp/` (P), tests in `packages/necromancer-mcp/tests/` (T). Every test docstring cites `Covers necromancer-mcp R<n>.` All test data is synthetic.
 
 - [ ] 1. Project skeleton, dependencies and lock (needs a shell)
   - Files: `packages/necromancer-mcp/pyproject.toml`, `uv.lock`, `README.md`, `P/__init__.py`, `P/py.typed`, `T/test_project.py`, `.env.example`
