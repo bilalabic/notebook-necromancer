@@ -1,0 +1,884 @@
+# Crew Task Runner plan for the resolver spec (same steps and order as tasks.md).
+# Assumes worker-foundation is merged. Steps edit files only; the runner runs
+# `python scripts/verify.py` and commits each step.
+agents:
+  t01-models:
+    agent: necro-builder
+    timeout: "45m"
+    description: "Resolver shared models (tasks.md step 1)"
+    prompt: |
+      Task: create the resolver package skeleton and its shared models.
+      Read first: .kiro/specs/resolver/design.md (section "Models"), .kiro/specs/resolver/requirements.md.
+      Files to create: services/worker/src/necromancer_worker/resolver/__init__.py (docstring only),
+      services/worker/src/necromancer_worker/resolver/models.py.
+      Build: the StrEnums ResolutionResult, ArtifactKind, ArtifactSource, DiscoveryStep, DatePrecision,
+      PublicationDateSource (journal, preprint, notebook_commit, notebook_version), the constant
+      REVISION_SOURCE_CURRENT = "current" (no RevisionSource enum: code-pulse owns that value set),
+      MatchRule and the frozen dataclasses PaperIdentity,
+      PaperRecord, ArtifactRecord, AuthorshipRecord exactly as in design.md.
+      Tests: services/worker/tests/test_resolver_models.py - enum string values match design.md,
+      dataclasses are frozen. Docstrings: "Covers resolver R2.4.", "Covers resolver R2.8.",
+      "Covers resolver R12.6.".
+      Requirements: R2.4, R2.8, R12.6.
+      Rules: edit files only; never run shell commands or git (the runner verifies and commits).
+      Code must already be ruff-formatted (line length 100) and pass mypy strict. Add no dependency;
+      do not touch any pyproject.toml or uv.lock. Never hardcode values from a real paper; test data
+      is synthetic. Import only necromancer_worker.core.* and earlier resolver modules; never import
+      openai or necromancer_worker.model, repair, verifier, code_pulse or link_pulse.
+
+  t02-config:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-models]
+    description: "Resolver settings (tasks.md step 2)"
+    prompt: |
+      Task: add ResolverSettings.
+      Read first: design.md "Decisions" (settings list), services/worker/src/necromancer_worker/core/settings.py
+      (use its real API names).
+      File: services/worker/src/necromancer_worker/resolver/config.py.
+      Build: a frozen ResolverSettings with the defaults listed at the end of design.md "Decisions"
+      (http_timeout_s 30, per-service rate limits Crossref 10/s, ROR 5/s, DataCite 10/s, GitHub 1/s,
+      cache_ttl_s 86400, subunit_evidence_count 3, institution_candidate_limit 20,
+      github_code_owner_share 0.5, git_timeout_s 300, kaggle_executable "kaggle",
+      max_download_bytes 104857600) and a loader that reads overrides through core.settings with the
+      prefix RESOLVER_ (worker-foundation design: `RESOLVER_` plus the upper-cased field name, as
+      listed in .env.example). The GitHub token and the Kaggle token are core.settings Secret values
+      (GITHUB_TOKEN, KAGGLE_API_TOKEN), optional; there is no KAGGLE_USERNAME or KAGGLE_KEY. Also
+      read the name of the dedicated paper-text blob store ("paper_texts") as used by core.blobstore's
+      multi-store support (use its real API).
+      Tests: services/worker/tests/test_resolver_config.py - defaults, an override through a fake
+      environment mapping, both secrets are masked in repr and str. Docstrings cite R16.1, R16.2,
+      R16.5, R4.6, R5.6, R6.2, R13.7 ("Covers resolver R16.1." etc.).
+      Requirements: R4.6, R5.6, R6.2, R13.7, R16.1, R16.2, R16.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted (line length 100), mypy strict. No new
+      dependency, no pyproject.toml or uv.lock change. No paper values. Import only core and resolver.
+
+  t03-inputs-identifiers:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-models]
+    description: "Identifier normalization and input classification (tasks.md step 3)"
+    prompt: |
+      Task: implement identifier normalization and input classification.
+      Read first: requirements.md R1 and Glossary "Normalized identifier"; design.md "Inputs".
+      File: services/worker/src/necromancer_worker/resolver/inputs.py.
+      Build: PaperInput, PersonInput, InstitutionInput, InputError(code), normalize_doi,
+      normalize_arxiv_id (new and old style, strip version and "arXiv:"), normalize_orcid,
+      orcid_checksum_ok (ISO 7064 11,2), normalize_ror_id, normalize_github_login and classify_input
+      for DOI, arXiv, ORCID, GitHub profile and ROR inputs. classify_input raises InputError("invalid_orcid")
+      for a bad checksum and InputError("unsupported_input") for anything else. Leave a clearly named
+      hook for notebook URLs (step 4 adds it); for now notebook URLs raise unsupported_input.
+      Tests: services/worker/tests/test_resolver_inputs.py with Hypothesis - every accepted spelling of
+      a generated identifier normalizes to one form; normalization is idempotent; generated ORCIDs with
+      a wrong check digit are rejected; random text is unsupported_input. Docstrings
+      "Covers resolver R1.1." ... "Covers resolver R1.8." as applicable.
+      Requirements: R1.1, R1.2, R1.3, R1.4, R1.5, R1.6, R1.8.
+      Rules: edit files only; no shell, no git. Ruff-formatted (line length 100), mypy strict. No new
+      dependency (hypothesis is already a dev dependency of the worker). Synthetic data only.
+
+  t04-inputs-notebooks:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t03-inputs-identifiers]
+    description: "Notebook URL classification (tasks.md step 4)"
+    prompt: |
+      Task: add notebook URL classification to inputs.py.
+      Read first: requirements.md R1.7, R1.9, R1.10; design.md "Inputs"; the existing inputs.py.
+      File: services/worker/src/necromancer_worker/resolver/inputs.py (extend).
+      Build: NotebookInput and classify_notebook_url. kaggle.com/code/<owner>/<slug> -> source KAGGLE;
+      github.com/<o>/<r>/blob/<ref>/<path>.ipynb, raw.githubusercontent.com/<o>/<r>/<ref>/<path>.ipynb,
+      nbviewer.org/github/<o>/<r>/blob/<ref>/<path>.ipynb and
+      colab.research.google.com/github/<o>/<r>/blob/<ref>/<path>.ipynb -> source GITHUB with
+      repo_url "https://github.com/<o>/<r>" (lowercased owner/repo, no .git), ref and path kept
+      as given; only colab.research.google.com URLs that do not point to GitHub (Drive-hosted) ->
+      source COLAB. Wire it into classify_input.
+      Tests: services/worker/tests/test_resolver_inputs_notebooks.py with Hypothesis - the four GitHub
+      spellings of one generated (owner, repo, ref, path) give identical results with source GITHUB
+      (including the Colab-GitHub spelling); Drive Colab gives COLAB; Kaggle URLs give KAGGLE. Docstrings "Covers resolver R1.7.", "R1.9", "R1.10".
+      Requirements: R1.7, R1.9, R1.10.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t05-github-urls:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-models]
+    description: "GitHub URL extraction and normalization (tasks.md step 5)"
+    prompt: |
+      Task: implement GitHub repository URL extraction from free text.
+      Read first: requirements.md R8.4; design.md "Resolution functions" (extract_github_urls).
+      File: services/worker/src/necromancer_worker/resolver/code_links.py (create).
+      Build: normalize_repo_url(url) -> (repo_url, path_in_repo) | None returning
+      "https://github.com/<owner>/<repo>" lowercased, without ".git", trailing punctuation or
+      fragments, and the in-repo path separately; reject github.com pages that are not repos
+      (/orgs, /features, /topics, /sponsors, /settings, /login, /about, user profile URLs without a repo).
+      extract_github_urls(text) -> list[ArtifactRecord-ready tuples or a small dataclass] in first-seen
+      order without duplicates.
+      Tests: services/worker/tests/test_resolver_github_urls.py with Hypothesis - generated owner/repo
+      names embedded in random text with punctuation are found once and normalized; normalization is
+      idempotent; generated non-repo GitHub paths are never returned. Docstring "Covers resolver R8.4.".
+      Requirements: R8.4.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency. No LLM.
+
+  t06-sources:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-models]
+    description: "Source Protocols, result types and fakes (tasks.md step 6)"
+    prompt: |
+      Task: define every external source the resolver uses as a Protocol, plus in-memory fakes.
+      Read first: design.md "Sources" and "Decisions"; .kiro/specs/necromancer-mcp/requirements.md
+      (R3-R7, for the field names of the mcp-backed sources).
+      Files: services/worker/src/necromancer_worker/resolver/sources.py,
+      services/worker/src/necromancer_worker/resolver/deps.py (frozen dataclass Sources with one field
+      per Protocol), services/worker/src/necromancer_worker/resolver/fakes.py.
+      Build: SourceUnavailable(service, reason) (named so it never shadows core.http.Unavailable; the
+      worker clients convert core.http.Unavailable into it), NotFound(service), the Lookup alias, the frozen record
+      dataclasses (OpenAlexWork with doi, arxiv_id, openalex_id, title, publication_date and its
+      precision, is_journal_date flag, authorships with raw affiliation strings, referenced URLs,
+      open-access PDF URL; OpenAlexAuthor; OpenAlexInstitution; ArxivRecord with version dates;
+      ZenodoRecord; SwhSnapshot; CrossrefWork; DataCiteRelation; RorOrganization with children) and
+      the Protocols OpenAlexSource, ArxivSource, ZenodoSource, SoftwareHeritageSource, CrossrefSource,
+      DataCiteSource, RorSource, GitHubSource, Downloader as in design.md. fakes.py: one fake per
+      Protocol, configured with dicts of responses, recording every call; plus NotConfiguredSource
+      helpers returning SourceUnavailable(service, "not_configured").
+      Tests: services/worker/tests/test_resolver_sources.py - each fake returns the configured found,
+      NotFound or SourceUnavailable value and records calls; SourceUnavailable and NotFound are
+      distinct types and SourceUnavailable is not core.http.Unavailable.
+      Docstring "Covers resolver R16.6.".
+      Requirements: R16.6.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+      Synthetic data only. Do not import necromancer_mcp (it does not exist yet).
+
+  t07-store-memory:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-sources]
+    description: "Store Protocol, identity merge and in-memory store (tasks.md step 7)"
+    prompt: |
+      Task: implement the resolver store interface and an in-memory implementation.
+      Read first: design.md "Store" and "Data model"; requirements.md R3, R2.7, R9.5.
+      Files: services/worker/src/necromancer_worker/resolver/store.py (Protocol ResolverStore,
+      dataclasses TargetResolution, SubunitMatch, InstitutionCandidate, StoredText, pure function
+      merge_identity), services/worker/src/necromancer_worker/resolver/fakes.py (created in step 6;
+      extend it with InMemoryResolverStore).
+      Build: upsert_paper matches an existing paper on any shared DOI, arXiv ID, OpenAlex ID,
+      notebook URL or submission ID and merges with merge_identity (adds missing identifiers, never
+      overwrites a stored one); add_artifacts ignores rows whose (kind, normalized_url) already exist
+      for the paper and returns the number added; replace_authorships keeps one row per position;
+      link_target returns only newly linked paper IDs; the other methods as in design.md.
+      Tests: services/worker/tests/test_resolver_store.py with Hypothesis - for generated sequences of
+      upserts over overlapping identifiers there is one paper per connected identity and one link per
+      (target, paper) pair; repeating the same sequence changes no counts; authorships stay one per
+      position. Docstrings cite R3.1, R3.2, R3.3, R3.5, R2.7, R9.5.
+      Requirements: R2.7, R3.1, R3.2, R3.3, R3.5, R9.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t08-migration-core:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-store-memory]
+    force_approval: true
+    description: "Migration: core resolver tables (tasks.md step 8, adds a migration)"
+    prompt: |
+      Task: write the first resolver migration. This step adds a migration and needs human approval.
+      Read first: design.md "Data model" (tables papers, artifacts, target_papers, target_resolutions,
+      authorships and the grants table); the existing files in supabase/migrations/ (worker-foundation
+      created the necro_* roles and the engine schema; check the role names there).
+      File: supabase/migrations/20261203200000_resolver_core.sql.
+      Build: the five tables in schema public with the columns, checks, unique constraints and indexes
+      from design.md; enable row level security on each (no policies: web-panel adds them); grants
+      exactly as in the design's grants table for these tables, including select for "authenticated"
+      on all five. No foreign keys to targets or jobs. Make it re-runnable only through the migration
+      tool (plain CREATE statements, no DROP).
+      Tests: services/worker/tests/test_resolver_migrations.py marked "db" (skip unless
+      NECRO_TEST_DATABASE_URL is set), applying migrations with core.migrate: tables exist; inserting
+      two papers with the same doi, arxiv_id or openalex_id fails; duplicate (paper_id, kind,
+      normalized_url) artifact fails; role necro_resolver can insert; "authenticated" has select on
+      authorships; necro_repairer has no privilege on these tables. Docstrings "Covers resolver R3.4."
+      and "Covers resolver R2.9.".
+      Requirements: R2.9, R3.4.
+      Rules: edit files only; no shell, no git. Python ruff-formatted, mypy strict. No new dependency.
+      Never delete or rename an existing migration.
+
+  t09-migration-private:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-migration-core]
+    force_approval: true
+    description: "Migration: paper texts, sub-unit matches, institution candidates (tasks.md step 9, adds a migration)"
+    prompt: |
+      Task: write the second resolver migration. This step adds a migration and needs human approval.
+      Read first: design.md "Data model" (paper_texts in schema engine, subunit_author_matches and
+      institution_candidates in public, grants table); supabase/migrations/20261203200000_resolver_core.sql.
+      File: supabase/migrations/20261203200100_resolver_private.sql.
+      Build: engine.paper_texts, public.subunit_author_matches, public.institution_candidates with the
+      columns from design.md; RLS on the two public tables; grants: necro_resolver select, insert,
+      update (and delete on engine.paper_texts); necro_verifier select on engine.paper_texts; no grant
+      of any kind to necro_repairer on engine.paper_texts; "authenticated" select on the two public
+      tables.
+      Tests: services/worker/tests/test_resolver_migrations_private.py marked "db": connecting as
+      necro_repairer and selecting from engine.paper_texts raises a permission error; necro_verifier can
+      select; tables and primary keys exist. Docstrings cite R10.4, R6.2, R5.3.
+      Requirements: R5.3, R6.2, R10.4.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+      Never delete or rename an existing migration.
+
+  t10-store-postgres:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t09-migration-private]
+    description: "Postgres resolver store (tasks.md step 10)"
+    prompt: |
+      Task: implement PostgresResolverStore.
+      Read first: design.md "Store" and "Data model"; resolver/store.py; core/db.py (use its real
+      connection factory and role names).
+      File: services/worker/src/necromancer_worker/resolver/pg_store.py.
+      Build: every ResolverStore method on the tables of the two resolver migrations, connecting as
+      necro_resolver through core.db. upsert_paper runs in one transaction: select candidate rows
+      matching any identifier FOR UPDATE, merge with store.merge_identity, then insert or update.
+      add_artifacts uses ON CONFLICT DO NOTHING on (paper_id, kind, normalized_url). Paper texts go to
+      engine.paper_texts. Use parameterized queries only.
+      Tests: services/worker/tests/test_resolver_pg_store.py marked "db": the same scenario run on
+      InMemoryResolverStore and PostgresResolverStore yields equal papers, artifacts, links and
+      authorships; repeated upserts keep counts; an arXiv-only paper gains a DOI on a second upsert.
+      Docstrings cite R3.1, R3.3, R3.4, R3.5, R2.7.
+      Requirements: R2.7, R3.1, R3.3, R3.4, R3.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t11-client-crossref:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config, t06-sources]
+    description: "Crossref client (tasks.md step 11)"
+    prompt: |
+      Task: implement the Crossref client as a CrossrefSource.
+      Read first: design.md "Sources" and "Error handling"; core/http.py and core/cache.py (use their
+      real API: timeout, per-host rate limit, backoff, core.http.Unavailable result, optional cache).
+      Files: services/worker/src/necromancer_worker/resolver/clients/__init__.py,
+      services/worker/src/necromancer_worker/resolver/clients/crossref.py.
+      Build: CrossrefClient(http, settings) implementing CrossrefSource.work(doi): GET
+      https://api.crossref.org/works/<doi>; map title, issued/published date parts with precision,
+      relation and link fields needed by R8 and R9 into CrossrefWork; 404 -> NotFound("crossref");
+      core.http.Unavailable -> SourceUnavailable("crossref", reason); cache successful responses for
+      settings.cache_ttl_s, never failures; timeout and rate limit from settings.
+      Tests: services/worker/tests/test_resolver_client_crossref.py using httpx.MockTransport through
+      core.http with synthetic JSON: fields mapped; 404 sent once and NotFound; 503, 503, 200 succeeds;
+      repeated 503 gives SourceUnavailable; a second call within TTL sends no request. Docstrings cite
+      R2.2, R16.1, R16.3, R16.4, R16.5, R16.6.
+      Requirements: R2.2, R16.1, R16.3, R16.4, R16.5, R16.6.
+      Rules: edit files only; no shell, no git; tests never use the network. Ruff-formatted, mypy
+      strict. No new dependency. Synthetic data only.
+
+  t12-client-ror:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config, t06-sources]
+    description: "ROR client (tasks.md step 12)"
+    prompt: |
+      Task: implement the ROR client as a RorSource.
+      Read first: design.md "Sources"; core/http.py; resolver/clients/crossref.py for the house style.
+      File: services/worker/src/necromancer_worker/resolver/clients/ror.py.
+      Build: RorClient(http, settings) with organization(ror_id) returning name, country and child
+      organizations (ROR "child" relationships with their ROR IDs and names) and search(name, limit)
+      using the ROR organizations query endpoint, capped at limit; NotFound on 404; SourceUnavailable on
+      outage; cache successful responses; rate limit from settings (ROR 5/s default).
+      Tests: services/worker/tests/test_resolver_client_ror.py with MockTransport and synthetic
+      records: children mapped; search returns at most limit; outage is SourceUnavailable; cache hit.
+      Docstrings cite R5.3, R5.6, R16.2, R16.5, R16.6.
+      Requirements: R5.3, R5.6, R16.2, R16.5, R16.6.
+      Rules: edit files only; no shell, no git; no network in tests. Ruff-formatted, mypy strict. No
+      new dependency. Synthetic data only.
+
+  t13-client-datacite:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config, t06-sources]
+    description: "DataCite client (tasks.md step 13)"
+    prompt: |
+      Task: implement the DataCite client as a DataCiteSource.
+      Read first: design.md "Sources"; requirements.md R8.3, R9.1; core/http.py.
+      File: services/worker/src/necromancer_worker/resolver/clients/datacite.py.
+      Build: DataCiteClient(http, settings).relations(doi) reading the DataCite DOI record's
+      relatedIdentifiers and returning DataCiteRelation(relation_type, identifier, identifier_type,
+      resource_type) items; mark software records and dataset records; a Zenodo software record whose
+      relation names a GitHub release/repository is returned with that GitHub URL. NotFound on 404,
+      SourceUnavailable on outage, cache successful responses.
+      Tests: services/worker/tests/test_resolver_client_datacite.py with MockTransport: dataset and
+      software relations, a Zenodo-GitHub release, 404, outage. Docstrings cite R8.3, R9.1, R16.5, R16.6.
+      Requirements: R8.3, R9.1, R16.5, R16.6.
+      Rules: edit files only; no shell, no git; no network in tests. Ruff-formatted, mypy strict. No
+      new dependency. Synthetic data only.
+
+  t14-client-github:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config, t06-sources]
+    description: "GitHub client (tasks.md step 14)"
+    prompt: |
+      Task: implement the GitHub REST client as a GitHubSource.
+      Read first: requirements.md R4.3, R4.6, R15.7; design.md "Sources" and "Error handling";
+      core/http.py and core/settings.py (Secret).
+      File: services/worker/src/necromancer_worker/resolver/clients/github.py.
+      Build: GitHubClient(http, settings) with profile_orcid(login) (an ORCID iD found in the user's
+      bio, blog field or social accounts, normalized with resolver.inputs.normalize_orcid and checked
+      with orcid_checksum_ok; None when there is none) and public_repos(login) (all pages, forks
+      excluded, normalized repo URLs). Send the optional GitHub token as an Authorization header only
+      to api.github.com; never log it. Rate limit 1/s default.
+      Tests: services/worker/tests/test_resolver_client_github.py with MockTransport: ORCID found in
+      bio and in social accounts; none; forks excluded across two pages; the token header appears only
+      on api.github.com requests; caplog never contains the token value. Docstrings cite R4.3, R4.6,
+      R15.7, R16.2.
+      Requirements: R4.3, R4.6, R15.7, R16.2.
+      Rules: edit files only; no shell, no git; no network in tests. Ruff-formatted, mypy strict. No
+      new dependency. Synthetic data only; use an obviously fake token string.
+
+  t15-metadata:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-sources, t07-store-memory]
+    description: "Paper metadata (tasks.md step 15)"
+    prompt: |
+      Task: implement paper metadata resolution.
+      Read first: requirements.md R2; design.md "Resolution functions" and "Error handling";
+      resolver/sources.py, resolver/deps.py, resolver/models.py.
+      File: services/worker/src/necromancer_worker/resolver/metadata.py.
+      Build: PaperMetadata dataclass (PaperRecord fields plus authorships, referenced URLs, OpenAlex
+      locations and open-access PDF URL), choose_publication_date(journal, preprint) (journal date with
+      its precision and source JOURNAL if known, else the first arXiv version date with precision DAY
+      and source PREPRINT), and resolve_paper_metadata(ident, sources): OpenAlex by DOI or arXiv ID;
+      missing title or date filled from Crossref for a DOI; arXiv metadata for the first version date;
+      authorships from OpenAlex with normalized ORCID; returns ResolutionResult.PAPER_NOT_FOUND when no
+      source knows it and SourceUnavailable naming the first unavailable service otherwise (never
+      PAPER_NOT_FOUND when any source was unavailable).
+      Tests: services/worker/tests/test_resolver_metadata.py with the fakes: field mapping, Crossref
+      fallback, year/month precision, journal vs preprint source, authorships with and without ORCID,
+      not found, outage; Hypothesis property for choose_publication_date (journal wins whenever given,
+      source matches the date used). Docstrings cite R2.1-R2.8.
+      Requirements: R2.1, R2.2, R2.3, R2.4, R2.5, R2.6, R2.7, R2.8.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+      Synthetic data only.
+
+  t16-code-links:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t05-github-urls, t15-metadata]
+    description: "Code link discovery order (tasks.md step 16)"
+    prompt: |
+      Task: implement the code link discovery order.
+      Read first: requirements.md R8 and Glossary "Code link discovery order"; design.md; the existing
+      resolver/code_links.py.
+      File: services/worker/src/necromancer_worker/resolver/code_links.py (extend).
+      Build: find_code_links(meta, text, sources) trying, in order: (1) GitHub URLs in the arXiv text
+      (text argument), (2) DataCite relations of the DOI (software records; for a Zenodo-GitHub release
+      store both the Zenodo record and the GitHub repo), (3) Crossref relation/link records, (4) the
+      "code availability" section of the text (heading match, case-insensitive). Stop at the first step
+      with at least one URL. Return ArtifactRecord items (kind CODE, source GITHUB or ZENODO, the
+      discovery step). No URL anywhere -> ResolutionResult.CODE_LINK_NOT_FOUND; if any step was
+      SourceUnavailable and no later step found a URL -> that SourceUnavailable.
+      Tests: services/worker/tests/test_resolver_code_links.py with fakes and synthetic text: each step
+      alone, stop at first hit, Zenodo + GitHub pair, not found, outage in step 2 with nothing later.
+      Docstrings cite R8.1, R8.2, R8.3, R8.5, R8.6.
+      Requirements: R8.1, R8.2, R8.3, R8.5, R8.6.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency. No LLM:
+      text is data, only URL extraction is applied.
+
+  t17-data-links:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t15-metadata]
+    description: "Data and supplementary links (tasks.md step 17)"
+    prompt: |
+      Task: implement data and supplementary link discovery.
+      Read first: requirements.md R9; design.md.
+      File: services/worker/src/necromancer_worker/resolver/data_links.py.
+      Build: find_data_links(meta, text, sources) returning ArtifactRecord items: kind DATA for every
+      dataset relation in DataCite and Crossref metadata; kind SUPPLEMENTARY for supplementary-material
+      links in Crossref and OpenAlex metadata; kind DATA with step DATA_AVAILABILITY_SECTION for each URL
+      and DOI (as https://doi.org/<doi>) in the text's "data availability" section; source ZENODO,
+      KAGGLE or COLAB by host, GITHUB for GitHub URLs, OTHER otherwise; at most one item per (kind,
+      normalized URL). An SourceUnavailable DataCite or Crossref lookup is skipped and reported in a returned
+      list of unavailable services.
+      Tests: services/worker/tests/test_resolver_data_links.py with fakes and synthetic metadata and
+      text: each source, host-to-source mapping, de-duplication. Docstrings cite R9.1-R9.5.
+      Requirements: R9.1, R9.2, R9.3, R9.4, R9.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency. No LLM.
+
+  t18-paper-text:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t15-metadata]
+    description: "Paper text storage (tasks.md step 18)"
+    prompt: |
+      Task: store the paper text for the verifier in its dedicated blob store.
+      Read first: requirements.md R10, R8.7; design.md "Data model" (Blob storage paragraph) and
+      Decisions 5 and 8; core/blobstore.py (use its real Protocol, filesystem implementation and
+      multi-store support with separate roots/buckets and credentials).
+      File: services/worker/src/necromancer_worker/resolver/paper_text.py.
+      Build: store_paper_text(paper_id, meta, sources, paper_text_store, store) -> "stored" |
+      "unavailable": download the arXiv source through ArxivSource for an arXiv ID (kind arxiv_source);
+      otherwise the open-access PDF through Downloader (kind pdf, max settings.max_download_bytes);
+      write it to paper_text_store (the dedicated store named "paper_texts", never the general store)
+      under "<paper_id>/<sha256>"; save StoredText (kind, store name, key, sha256) with
+      store.save_paper_text and set paper_text status; neither available -> "unavailable".
+      Also read_paper_text(paper_id, store, paper_text_store) -> str | None returning decoded text for
+      link discovery: LaTeX source files concatenated; for a PDF, text extracted with pypdf (pinned by
+      worker-foundation; import it only in this module); an unparsable PDF logs a warning and returns None.
+      Tests: services/worker/tests/test_resolver_paper_text.py with fakes and filesystem blob stores in
+      tmp_path: arXiv source stored with checksum; PDF fallback; a small synthetic PDF built in the test
+      (pypdf writer) yields text containing a "Code availability" section; corrupt PDF bytes give None;
+      unavailable; the object exists only in the paper-text store; a second store configured as the
+      repairer's (different root and credentials, as core.blobstore builds it) cannot read the stored
+      key. Docstrings cite R10.1, R10.2, R10.3, R10.5, R8.7.
+      Requirements: R8.7, R10.1, R10.2, R10.3, R10.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency (pypdf is
+      already pinned by worker-foundation; if it is not in services/worker/pyproject.toml, stop and say
+      so instead of adding it). Synthetic data only.
+
+  t19-resolve-paper:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t16-code-links, t17-data-links, t18-paper-text]
+    description: "Resolve one paper (tasks.md step 19)"
+    prompt: |
+      Task: implement resolve_paper and the dependency container.
+      Read first: design.md "Resolution functions"; resolver/deps.py, metadata.py, code_links.py,
+      data_links.py, paper_text.py, store.py.
+      Files: services/worker/src/necromancer_worker/resolver/deps.py (add frozen ResolverDeps with
+      sources, store, paper_text_store (the dedicated paper-text blob store; ResolverDeps is the only
+      worker dependency container besides the verifier's that may hold it), settings, clock;
+      target_reader is added in step 25 as an optional field defaulting to None),
+      services/worker/src/necromancer_worker/resolver/paper.py.
+      Build: PaperOutcome dataclass (paper_id or None, result, unavailable services) and
+      resolve_paper(ident, deps): metadata -> upsert_paper -> replace_authorships -> store_paper_text
+      -> read text -> find_code_links (record code_link status) -> find_data_links -> add_artifacts.
+      PAPER_NOT_FOUND creates nothing; SourceUnavailable from metadata returns SOURCE_UNAVAILABLE with the
+      service and creates nothing.
+      Tests: services/worker/tests/test_resolver_paper.py with fakes: full pipeline row counts; text is
+      stored before links are searched (data availability links found); a repeated call leaves all
+      counts unchanged; not found and outage create no rows. Docstrings cite R2.1, R3.5, R8.1, R9.3, R10.1.
+      Requirements: R2.1, R3.5, R8.1, R9.3, R10.1.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t20-person-orcid:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-resolve-paper]
+    description: "Person targets by ORCID (tasks.md step 20)"
+    prompt: |
+      Task: resolve person targets given an ORCID iD.
+      Read first: requirements.md R4.1, R4.2, R4.4, R4.5; design.md; resolver/paper.py, store.py.
+      File: services/worker/src/necromancer_worker/resolver/person.py.
+      Build: TargetOutcome dataclass (result, paper_ids, added_paper_ids, match_rule, matched_author_ids,
+      unavailable_service) and resolve_person(target_id, person, deps) for the ORCID path:
+      author_by_orcid -> works_of_author (all pages) -> resolve each work with resolve_paper using its
+      identifiers -> link_target -> save_resolution with match_rule ORCID. NotFound author ->
+      AUTHOR_NOT_MATCHED with no papers; SourceUnavailable -> SOURCE_UNAVAILABLE with no change.
+      Tests: services/worker/tests/test_resolver_person.py with fakes: a synthetic author with works
+      over two pages gets all linked; unknown ORCID gives author_not_matched and no links; outage
+      changes nothing; a person target created from a linked ORCID resolves the same way.
+      Docstrings cite R4.1, R4.2, R4.4, R4.5.
+      Requirements: R4.1, R4.2, R4.4, R4.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t21-person-github:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-person-orcid]
+    description: "Person targets by GitHub login (tasks.md step 21)"
+    prompt: |
+      Task: add the GitHub login path to person targets.
+      Read first: requirements.md R4.3, R4.4, R4.6; design.md Decision 7; resolver/person.py.
+      File: services/worker/src/necromancer_worker/resolver/person.py (extend).
+      Build: match_github_code_owner(login, sources, share) using only GitHubSource.public_repos and
+      OpenAlexSource.works_referencing_url for each repo (never the store): candidate authors are the
+      OpenAlex author IDs on those works; match only when exactly one author appears on works of more
+      than `share` of the repos that have any work; else AUTHOR_NOT_MATCHED. resolve_person for a
+      GitHub login: profile_orcid first (match_rule GITHUB_ORCID, then the ORCID path), else
+      match_github_code_owner (match_rule GITHUB_CODE_OWNER, then the author's works).
+      Tests: services/worker/tests/test_resolver_person_github.py with fakes: profile with ORCID; owner
+      rule matches one author; two tied authors -> author_not_matched; the same fake responses give the
+      same result with an empty store and with a store pre-filled with unrelated artifacts.
+      Docstrings cite R4.3, R4.4, R4.6.
+      Requirements: R4.3, R4.4, R4.6.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t22-institution:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-resolve-paper]
+    description: "Institution targets (tasks.md step 22)"
+    prompt: |
+      Task: resolve institution targets and sub-units that have their own ROR ID.
+      Read first: requirements.md R5.1, R5.2, R5.4, R5.5; design.md; resolver/person.py (TargetOutcome).
+      File: services/worker/src/necromancer_worker/resolver/institution.py.
+      Build: resolve_institution(target_id, ror_id, deps): institution_by_ror -> works_of_institution
+      (all pages) -> resolve_paper per work -> link_target -> save_resolution. NotFound ->
+      INSTITUTION_NOT_FOUND with no papers; SourceUnavailable (OpenAlex or ROR) -> SOURCE_UNAVAILABLE naming
+      the service. A sub-unit with its own ROR ID uses the same function with that ID.
+      Tests: services/worker/tests/test_resolver_institution.py with fakes: works linked; unknown ROR;
+      child ROR ID yields only the child's works; ROR outage. Docstrings cite R5.1, R5.2, R5.4, R5.5.
+      Requirements: R5.1, R5.2, R5.4, R5.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t23-institution-search:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t22-institution]
+    description: "Institution search job (tasks.md step 23)"
+    prompt: |
+      Task: implement the institution_search job logic.
+      Read first: requirements.md R5.3, R5.6, R5.7; design.md; resolver/institution.py, store.py.
+      File: services/worker/src/necromancer_worker/resolver/institution.py (extend).
+      Build: InstitutionQuery (ror_id or name) and run_institution_search(job_id, query, deps) -> "found"
+      | "no_match" | "source_unavailable": by ROR ID write the organization's children (ROR ID, name,
+      parent ROR ID) to save_institution_candidates; by name write RorSource.search results (ROR ID,
+      name, country, parent) ranked as returned, capped at settings.institution_candidate_limit.
+      Tests: services/worker/tests/test_resolver_institution_search.py with fakes: children written
+      with job ID; name search capped at the limit; empty answer no_match; outage source_unavailable
+      and nothing written. Docstrings cite R5.3, R5.6, R5.7.
+      Requirements: R5.3, R5.6, R5.7.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t24-subunit-scan:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t22-institution]
+    description: "Sub-unit affiliation scan (tasks.md step 24)"
+    prompt: |
+      Task: implement the sub-unit affiliation scan for sub-units without their own ROR ID.
+      Read first: requirements.md R6.1-R6.3; design.md; resolver/institution.py, store.py.
+      File: services/worker/src/necromancer_worker/resolver/subunit.py.
+      Build: affiliation_matches(name, affiliation) (NFKC normalization, casefold, whitespace collapsed,
+      substring match) and scan_subunit(target_id, parent_ror_id, name, deps): read the parent's works,
+      collect authors whose raw affiliation strings match, store SubunitMatch (OpenAlex author ID,
+      name, matching work count, up to settings.subunit_evidence_count affiliation strings), save the
+      resolution AWAITING_APPROVAL with awaiting flag, link no papers.
+      Tests: services/worker/tests/test_resolver_subunit.py: Hypothesis - case, Unicode compatibility
+      forms and extra whitespace never change affiliation_matches; fakes - synthetic affiliations
+      produce the expected matches and evidence count; no target_papers rows. Docstrings cite R6.1-R6.3.
+      Requirements: R6.1, R6.2, R6.3.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t25-subunit-approval:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t24-subunit-scan]
+    description: "Sub-unit approval and target reader (tasks.md step 25)"
+    prompt: |
+      Task: add the TargetReader Protocol and resolve approved sub-units.
+      Read first: requirements.md R6.4, R6.5; design.md "TargetReader" and Decision 4; resolver/subunit.py,
+      resolver/deps.py.
+      Files: services/worker/src/necromancer_worker/resolver/targets.py (TargetRef, SubunitApproval,
+      TargetReader Protocol), services/worker/src/necromancer_worker/resolver/fakes.py
+      (InMemoryTargetReader), services/worker/src/necromancer_worker/resolver/deps.py (add optional
+      target_reader), services/worker/src/necromancer_worker/resolver/subunit.py (extend).
+      Build: resolve_approved_subunit(target_id, approval, deps): union of the approved authors' works
+      (as for a person target), link papers, save resolution RESOLVED with awaiting cleared. A refresh
+      of an approved sub-unit uses only the approved list. No Postgres reader here (Decision 4).
+      Tests: services/worker/tests/test_resolver_subunit_approval.py with fakes: only approved authors'
+      works are linked; result resolved and awaiting false; a later refresh with a new matching author
+      in the source does not add that author. Docstrings cite R6.4, R6.5.
+      Requirements: R6.4, R6.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t26-refresh:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-person-orcid, t22-institution, t25-subunit-approval]
+    description: "Paper list refresh (tasks.md step 26)"
+    prompt: |
+      Task: implement the paper list refresh for person, institution and approved sub-unit targets.
+      Read first: requirements.md R7; design.md; resolver/person.py, institution.py, subunit.py.
+      File: services/worker/src/necromancer_worker/resolver/refresh.py.
+      Build: refresh_target(target, deps): list works again with the stored match (author IDs or ROR
+      ID), resolve and link papers not yet linked, never unlink, save the number and IDs of added
+      papers on the resolution; any SourceUnavailable leaves links and resolution unchanged except
+      unavailable_service.
+      Tests: services/worker/tests/test_resolver_refresh.py with fakes: second response with one extra
+      and one missing work adds one and removes none; added IDs recorded; outage changes nothing.
+      Docstrings cite R7.1-R7.4.
+      Requirements: R7.1, R7.2, R7.3, R7.4.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t27-git-commits:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config]
+    description: "git adapter: heads, commit for a date, snapshots (tasks.md step 27)"
+    prompt: |
+      Task: implement the git adapter's commit selection and snapshots.
+      Read first: requirements.md R15.1-R15.3, R15.5, R15.6, R15.9, R15.10; design.md "Adapters" and
+      Decision 1.
+      Files: services/worker/src/necromancer_worker/resolver/adapters/__init__.py,
+      services/worker/src/necromancer_worker/resolver/adapters/git.py.
+      Build: CommitRef(sha, committed_at), CommitChoice(commit, reason), GitRunner Protocol and a
+      SubprocessGitRunner (subprocess.run with an argument list, timeout settings.git_timeout_s, env
+      with GIT_TERMINAL_PROMPT=0, never shell=True); pure select_commit(history, day): newest commit with
+      committed_at before the start of day+1 UTC, reason on_or_before_publication, else the earliest
+      commit with reason no_commit_before_publication, None for empty history. GitAdapter with
+      default_branch_head (git ls-remote --symref), commit_last_before, commit_for_publication,
+      snapshot (git clone --filter=blob:none --no-checkout, git checkout <sha> into dest). Missing repo
+      -> NotFound; timeouts and network failures -> SourceUnavailable("git", reason). No push, fork, PR or remote write.
+      Tests: services/worker/tests/test_resolver_adapter_git.py: Hypothesis for select_commit over
+      generated histories and dates; integration with a temporary local repository built in the test
+      with the git executable (skip if shutil.which("git") is None) and file:// URLs: head, a commit on
+      the publication day selected, earliest commit when all are later, empty repo NotFound, snapshot
+      files at the commit; a test that GitAdapter has no method that pushes. Docstrings cite the IDs.
+      Requirements: R15.1, R15.2, R15.3, R15.5, R15.6, R15.9, R15.10.
+      Rules: edit files only; do not run shell commands or git yourself (tests may call git at test
+      time). Ruff-formatted, mypy strict. No new dependency (stdlib subprocess only). Synthetic repos.
+
+  t28-git-notebook:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t27-git-commits]
+    description: "git adapter: notebook at a path, token handling (tasks.md step 28)"
+    prompt: |
+      Task: add notebook-at-path and GitHub token handling to the git adapter.
+      Read first: requirements.md R15.7, R15.8; design.md "Adapters" and "Error handling".
+      File: services/worker/src/necromancer_worker/resolver/adapters/git.py (extend).
+      Build: NotebookFile(path, content_path, commit, committed_at) and GitAdapter.notebook_at(repo_url,
+      ref, path, dest): the file at that path in the snapshot of ref, plus the newest commit on ref that
+      touches the path (git log -1 -- <path>); missing path -> NotFound. When a GitHub token is set,
+      pass it only for github.com remotes through the subprocess env (GIT_CONFIG_COUNT /
+      GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader / GIT_CONFIG_VALUE_0), never in argv or logs.
+      Tests: services/worker/tests/test_resolver_adapter_git_notebook.py with a local repository: file
+      returned with its newest touching commit; missing path NotFound; with a recording fake runner the
+      token appears only in env for a github.com URL, never in args, and caplog never contains it.
+      Docstrings cite R15.7, R15.8.
+      Requirements: R15.7, R15.8.
+      Rules: edit files only; no shell or git yourself. Ruff-formatted, mypy strict. No new dependency.
+      Use an obviously fake token string.
+
+  t29-swh-adapter:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-sources]
+    description: "Software Heritage adapter (tasks.md step 29)"
+    prompt: |
+      Task: implement the Software Heritage snapshot adapter.
+      Read first: requirements.md R15.4, R15.5; design.md "Adapters"; resolver/sources.py
+      (SoftwareHeritageSource).
+      File: services/worker/src/necromancer_worker/resolver/adapters/swh.py.
+      Build: SwhCheckout(swhid, directory_swhid, visit_date, path) and SwhAdapter(source).snapshot(origin_url,
+      before, dest): snapshot_at -> download_directory into dest -> SwhCheckout; NotFound and
+      SourceUnavailable passed through.
+      Tests: services/worker/tests/test_resolver_adapter_swh.py with the fake source: download writes
+      into dest and returns the SWHID; unknown origin NotFound; outage SourceUnavailable.
+      Docstrings cite R15.4, R15.5.
+      Requirements: R15.4, R15.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t30-kaggle-adapter:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config]
+    description: "Kaggle adapter (tasks.md step 30)"
+    prompt: |
+      Task: implement the Kaggle adapter over the Kaggle CLI.
+      Read first: requirements.md R13; design.md "Adapters", "Error handling", Decision 2.
+      File: services/worker/src/necromancer_worker/resolver/adapters/kaggle.py.
+      Build: KaggleCli Protocol (run(args, env, cwd) -> exit code, stdout, stderr) with a subprocess
+      implementation calling settings.kaggle_executable with an argument list and timeout;
+      KaggleCredentials wrapping the single Secret setting KAGGLE_API_TOKEN (the variable the Kaggle CLI
+      pinned by worker-foundation reads; there is no KAGGLE_USERNAME or KAGGLE_KEY); KaggleAdapter.notebook(ref,
+      dest) running "kernels pull <ref> -p <dest> -m" and returning the .ipynb path and the data sources
+      listed in kernel-metadata.json (dataset_sources, competition_sources, kernel_sources);
+      data_source(ref, dest) running "datasets download <ref> -p <dest> --unzip". The token goes to the
+      CLI only as KAGGLE_API_TOKEN in the env mapping, never in args or logs. No token ->
+      KaggleError("kaggle_credentials_missing") without calling the CLI more than once and without
+      retry; 403/404 output -> KaggleError("not_accessible", item); timeout -> SourceUnavailable("kaggle", "timeout").
+      Tests: services/worker/tests/test_resolver_adapter_kaggle.py with a fake KaggleCli writing synthetic
+      files: notebook and sources returned; dataset downloaded; the recorded env carries
+      KAGGLE_API_TOKEN; token missing after at most one call; not_accessible; caplog and recorded args
+      never contain the fake token. Docstrings cite R13.1-R13.7.
+      Requirements: R13.1, R13.2, R13.3, R13.4, R13.5, R13.6, R13.7.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency (do not
+      import the kaggle package; call the executable). Do not edit .env.example or any .env file
+      (KAGGLE_API_TOKEN is already listed there).
+
+  t31-colab-adapter:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-sources]
+    description: "Colab adapter (tasks.md step 31)"
+    prompt: |
+      Task: implement the Colab adapter for Drive-hosted notebooks only.
+      Read first: requirements.md R14; design.md "Adapters"; resolver/inputs.py.
+      File: services/worker/src/necromancer_worker/resolver/adapters/colab.py.
+      Build: ColabError(code) and ColabAdapter(downloader).notebook(url, dest): for a Drive-hosted URL
+      download https://drive.google.com/uc?export=download&id=<id> through Downloader and write the
+      bytes unchanged; validate nbformat 4 with json (top-level "nbformat" == 4 and "cells" list) else
+      ColabError("invalid_notebook"); an HTML login page or 403/404 -> ColabError("not_accessible").
+      A colab.research.google.com/github/... URL returns ColabError("not_supported") with no request:
+      those are source github (R1.9) and the git adapter always serves them (R14.6). Never edit the
+      notebook (drive.mount stays).
+      Tests: services/worker/tests/test_resolver_adapter_colab.py with fakes: byte-identical download;
+      invalid notebook; login page; a Colab-GitHub URL returns not_supported and the downloader records
+      no call. Docstrings cite R14.1-R14.6.
+      Requirements: R14.1, R14.2, R14.3, R14.4, R14.5, R14.6.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t32-notebook-targets:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-resolve-paper, t28-git-notebook, t30-kaggle-adapter, t31-colab-adapter]
+    description: "Notebook targets (tasks.md step 32)"
+    prompt: |
+      Task: resolve notebook inputs into papers and artifacts.
+      Read first: requirements.md R12; design.md; resolver/inputs.py, paper.py, adapters/*.py.
+      File: services/worker/src/necromancer_worker/resolver/notebook.py.
+      Build: resolve_notebook(target_id, nb, deps, adapters): one papers row (no DOI or arXiv ID,
+      notebook_url as identity, title from notebook metadata or the file name); Kaggle: date of the
+      pulled version, publication_date_source NOTEBOOK_VERSION, notebook artifact source KAGGLE with
+      revision_source "current", one DATA artifact per listed data source; Drive Colab: date of the
+      download (clock), NOTEBOOK_VERSION, source COLAB, revision_source "current"; GitHub (including
+      Colab-GitHub and nbviewer inputs, always via the git adapter): notebook artifact (repo URL, path,
+      ref, revision_source left empty: code-pulse records the selected revision in its own engine.code_runs table, never on artifacts) plus a CODE artifact for the repo,
+      publication date = date of the newest commit touching the path, NOTEBOOK_COMMIT.
+      Link to target_id when given.
+      Tests: services/worker/tests/test_resolver_notebook.py with fakes for all three sources: rows,
+      dates, revision_source ("current" or empty) and date source as stated; never PREPRINT or JOURNAL
+      for a notebook-only paper. Docstrings cite R12.1-R12.7.
+      Requirements: R12.1, R12.2, R12.3, R12.4, R12.5, R12.6, R12.7.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t33-submission:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-resolve-paper]
+    description: "Journal submission papers (tasks.md step 33)"
+    prompt: |
+      Task: resolve confidential journal submissions from their payload.
+      Read first: requirements.md R11.1-R11.4, R11.6; design.md; resolver/paper.py, paper_text.py.
+      File: services/worker/src/necromancer_worker/resolver/submission.py.
+      Build: SubmissionPayload (submission ID, title, submission date, code and data links, attached code
+      file references, manuscript blob reference) and resolve_submission(payload, deps): papers row with
+      submission_id identity, confidential true, publication date = submission date (precision DAY,
+      source PREPRINT), no OpenAlex/Crossref/arXiv calls; artifacts with discovery step SUBMISSION; the
+      manuscript copied into the dedicated paper-text store (deps.paper_text_store) with kind
+      submission_manuscript via save_paper_text.
+      Tests: services/worker/tests/test_resolver_submission.py with fakes: paper confidential; every
+      source fake records zero calls; artifacts and stored text as expected. Docstrings cite R11.1-R11.4,
+      R11.6.
+      Requirements: R11.1, R11.2, R11.3, R11.4, R11.6.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+      Synthetic data only.
+
+  t34-submission-cleanup:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t33-submission]
+    force_approval: true
+    description: "Confidential manuscript deletion function (tasks.md step 34, deletes data)"
+    prompt: |
+      Task: implement the resolver's part of confidential cleanup (the function only; scheduler-events'
+      confidential_cleanup job calls it later). This step adds code that deletes data and needs human
+      approval.
+      Read first: requirements.md R11.5; .kiro/specs/scheduler-events/requirements.md R20.6;
+      resolver/submission.py, store.py.
+      File: services/worker/src/necromancer_worker/resolver/submission.py (extend).
+      Build: delete_confidential_text(paper_id, deps) -> bool: only for a confidential paper, delete the
+      stored manuscript blob from deps.paper_text_store and its paper_texts row (store.delete_paper_text);
+      idempotent (second call returns False and does nothing); refuse non-confidential papers (returns
+      False, deletes nothing).
+      Tests: services/worker/tests/test_resolver_submission_cleanup.py with fakes and a filesystem
+      paper-text store in tmp_path: blob and row gone after the call and present before; second call
+      no-op; a public paper's text is untouched. Docstring "Covers resolver R11.5.".
+      Requirements: R11.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t35-resolve-target:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t21-person-github, t23-institution-search, t26-refresh, t32-notebook-targets]
+    description: "Resolve-target dispatcher (tasks.md step 35)"
+    prompt: |
+      Task: implement resolve_target for resolve_target jobs.
+      Read first: requirements.md R17; design.md; resolver/targets.py, paper.py, person.py,
+      institution.py, subunit.py, notebook.py, refresh.py.
+      File: services/worker/src/necromancer_worker/resolver/targets.py (extend).
+      Build: resolve_target(target, deps): classify the stored input (inputs.classify_input) and dispatch:
+      paper -> resolve_paper + link; person -> resolve_person; institution or sub-unit with ROR ->
+      resolve_institution; sub-unit without ROR -> resolve_approved_subunit when the TargetReader has an
+      approval, else scan_subunit; notebook -> resolve_notebook. InputError -> UNSUPPORTED_INPUT (or the
+      error code) with no papers. Save the resolution and paper count.
+      Tests: services/worker/tests/test_resolver_resolve_target.py with fakes: one case per target kind
+      with the expected result and paper count; failure results link no papers; running the same job
+      twice changes no row counts. Docstrings cite R17.1, R17.2, R17.3, R17.5.
+      Requirements: R17.1, R17.2, R17.3, R17.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t36-stage:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t35-resolve-target, t34-submission-cleanup]
+    description: "Stage functions (tasks.md step 36)"
+    prompt: |
+      Task: expose the resolver as stage functions.
+      Read first: design.md "Stage functions" (input and mapping tables); core/stage.py (use the real
+      StageContext, including its job input fields target_id: str | None and payload: Mapping[str,
+      JsonValue], and the real StageResult constructor); resolver/targets.py, paper.py, institution.py,
+      submission.py.
+      File: services/worker/src/necromancer_worker/resolver/stage.py.
+      Build: make_stage_functions(deps) -> ResolverStages with run_resolving (the run's paper: refresh
+      an existing paper's metadata and links with resolve_paper, or, when ctx.payload holds a
+      submission, resolve_submission from SubmissionPayload parsed out of ctx.payload),
+      run_resolve_target (target from ctx.target_id through deps.target_reader) and
+      run_institution_search (query from ctx.payload: {"ror_id": ...} or {"name": ...}, results keyed by
+      the job ID), each returning StageResult per the design table: source_unavailable -> error_class
+      network_external with the service in details; kaggle_credentials_missing -> infrastructure; a
+      missing target_id or malformed payload -> failed, error_class code, reason invalid_job_input;
+      everything else done with the resolution result as reason_code.
+      Tests: services/worker/tests/test_resolver_stage.py with fakes and StageContext values carrying
+      target_id and payload: each mapping row incl. invalid_job_input; a submission payload goes to
+      resolve_submission; a resumed run_resolving on the same paper leaves row counts unchanged.
+      Docstrings cite R3.5, R11.1, R16.6, R17.2, R17.4.
+      Requirements: R3.5, R11.1, R16.6, R17.2, R17.4.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t37-cli:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t36-stage, t10-store-postgres]
+    description: "CLI for manual runs (tasks.md step 37)"
+    prompt: |
+      Task: add the manual-run CLI.
+      Read first: design.md "CLI"; resolver/stage.py, targets.py, pg_store.py, fakes.py; core/stage.py
+      (the run_cli helper and its --paper-id, --target-id and --payload-json options); core/settings.py.
+      File: services/worker/src/necromancer_worker/resolver/__main__.py.
+      Build: subcommands resolving, resolve-target and institution-search built on core's run_cli (it
+      parses --paper-id, --target-id and --payload-json into a StageContext and calls the given stage
+      function from make_stage_functions), plus a local classify "<input>" subcommand and a --dry-run
+      flag. --dry-run uses InMemoryResolverStore; otherwise PostgresResolverStore. Sources come from the
+      worker clients; sources not yet available use the NotConfigured fakes from fakes.py. Print
+      results as JSON on stdout; exit 0 on done, 2 on input errors, 3 on source_unavailable. A
+      main(argv, deps_factory) signature lets tests inject fakes.
+      Tests: services/worker/tests/test_resolver_cli.py calling main() with injected fake deps: classify
+      prints the normalized identifier; resolve-target --target-id with --dry-run prints a resolved
+      result; institution-search --payload-json '{"name": "..."}' prints candidates; an unsupported
+      input exits 2. Docstrings cite R1.1, R17.1.
+      Requirements: R1.1, R17.1.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t38-boundaries:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t37-cli]
+    description: "Boundary and secret tests (tasks.md step 38)"
+    prompt: |
+      Task: add package-wide boundary tests for the resolver.
+      Read first: requirements.md R13.4, R15.6, R15.7, R16.7; .kiro/steering/structure.md "Boundaries".
+      File: services/worker/tests/test_resolver_boundaries.py.
+      Build tests: (1) walk every module under necromancer_worker.resolver with ast and assert no import
+      of openai, necromancer_worker.model, necromancer_worker.repair, necromancer_worker.verifier,
+      necromancer_worker.code_pulse or necromancer_worker.link_pulse; (2) no resolver adapter class has a
+      method whose name contains push, fork, pull_request or delete_remote; (3) run the Kaggle and git
+      adapter fakes with fake secret values under caplog at DEBUG and assert the secret strings never
+      appear in log records; (4) the dependency factory used for the repairer (or, until repair-loop
+      exists, a store configuration built the way core.blobstore builds a non-paper-text store) never
+      receives the paper-text store and cannot read a key written to it. Docstrings cite R16.7, R15.6,
+      R15.7, R13.4, R10.5.
+      Requirements: R10.5, R13.4, R15.6, R15.7, R16.7.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+      If a test fails because of a real violation, fix the offending resolver module in this step.
