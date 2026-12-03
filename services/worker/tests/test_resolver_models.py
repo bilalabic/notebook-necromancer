@@ -6,6 +6,7 @@ import dataclasses
 from datetime import date
 
 import pytest
+
 from necromancer_worker.resolver.models import (
     REVISION_SOURCE_CURRENT,
     ArtifactKind,

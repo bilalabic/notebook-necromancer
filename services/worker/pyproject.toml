@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "necromancer-worker"
+version = "0.1.0"
+description = "Notebook Necromancer engine: queue consumer and pipeline stages."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "boto3==1.44.18",
+    "cryptography==51.0.0",
+    "httpx==0.29.0",
+    "kaggle==2.2.5",
+    "nbformat==5.11.1",
+    "packaging==26.4",
+    "psycopg[binary]==3.3.9",
+    "pypdf==7.2.0",
+    "pyyaml==6.0.4",
+    "uv==0.13.12",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/necromancer_worker"]
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["nbformat", "nbformat.*", "kaggle", "kaggle.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "db: needs a Postgres reachable through NECRO_TEST_DATABASE_URL",
+    "docker: needs Docker, runs only when NECRO_DOCKER_TESTS=1",
+]
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[s3]==1.44.16",
+    "hypothesis==6.170.27",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "types-pyyaml==6.0.12.20261122",
+]
