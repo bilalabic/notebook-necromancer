@@ -6,14 +6,12 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-import httpx
-
 from necromancer_mcp.arxiv import ArxivClient
 from necromancer_mcp.cache import CachedEntry, CacheTtls, ResultCache
 from necromancer_mcp.config import McpSettings
 from necromancer_mcp.openalex import OpenAlexClient
 from necromancer_mcp.swh import SoftwareHeritageClient
-from necromancer_mcp.transport import Fetcher, HttpPolicy, RateLimiter
+from necromancer_mcp.transport import Fetcher, HttpPolicy, RateLimiter, Transport
 from necromancer_mcp.wayback import WaybackClient
 from necromancer_mcp.zenodo import ZenodoClient
 
@@ -49,7 +47,7 @@ class Necromancer:
     def __init__(
         self,
         settings: McpSettings,
-        transport: httpx.BaseTransport | None = None,
+        transport: Transport | None = None,
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] = utc_now,
     ) -> None:

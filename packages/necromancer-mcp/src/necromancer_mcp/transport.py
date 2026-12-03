@@ -22,6 +22,9 @@ from necromancer_mcp.results import JsonValue, NotFound, Unavailable, Unavailabl
 
 logger = logging.getLogger(__name__)
 
+Transport = httpx.BaseTransport
+"""Injectable HTTP transport; lets other modules avoid importing httpx (R1.3)."""
+
 ResponseKind = Literal["ok", "not_found", "retry", "invalid", "unexpected"]
 
 
