@@ -17,7 +17,7 @@ Exact versions are pinned in lock files (`uv.lock`, `apps/web/package-lock.json`
 | Engine | Python 3.12 managed with uv. Workers: resolver, link pulse, code pulse, repairer, verifier, reporter. |
 | Notebook execution | papermill with a per-cell time limit, inside the Docker sandbox. |
 | Containers | Docker; `docker-compose.yml` at the repo root defines the worker and the sandbox image. Dev on Docker Desktop (Windows), server on AWS EC2 t4g.large, so images must build for `linux/amd64` and `linux/arm64`. |
-| Orchestration | Kiro Crew (separate repo `necromancer-crew`): scheduling, heartbeats, memory, Slack and Telegram notifications. |
+| Orchestration | Kiro Crew (separate repo `necromancer-crew`): scheduling, heartbeats, memory, Telegram for the team's night shift. User notifications (Slack, Telegram, Discord webhooks) are sent by the engine. |
 | External sources | `packages/necromancer-mcp`: Wayback, Software Heritage, Zenodo, arXiv, OpenAlex. |
 | Tests | pytest and Hypothesis (Python), ESLint and `next build` (web), Playwright (browser). |
 

@@ -352,7 +352,7 @@ Crew manages GitHub; the human only creates the milestones and labels once. `nec
 | M1 · Engine core | Resolver (paper, person, institution, sub-unit, Kaggle, Colab), link pulse, code pulse, sandbox, environment cache | Dec 3 13:00 |
 | M2 · Repair and verification | Error signature, recipes, repair agent, cell protection, claim extraction, numeric and figure comparison, report and PDF | Dec 3 21:00 |
 | M3 · Panel | Sign-in with GitHub, Google, email and ORCID; adding targets; pulse board; report page; run timeline | Dec 4 04:00 |
-| M4 · Crew app | `necromancer-crew` repo, bot, skills, hooks, heartbeats, event trigger, Slack and Telegram notifications, necromancer-mcp | Dec 3 23:00 |
+| M4 · Crew app | `necromancer-crew` repo, bot, skills, hooks, heartbeats, event trigger, Telegram for the team, necromancer-mcp | Dec 3 23:00 |
 | M5 · Demo data | Full runs on 30 real papers; the memory scene; a "data missing" case; cost measurement | Dec 4 11:00 |
 | M6 · Submission | Video, Kiro write-up, README, blog, social post, Devpost form | Dec 4 23:00 |
 
@@ -419,7 +419,7 @@ Instead of the Halloween cliché (pumpkins, ghosts, purple and orange), a motif 
 4. **Pulse board:** All monitored papers; each row has a mini pulse line, status, last check, number of open findings; filters.
 5. **Report:** The pulse line and overall status at the top; finding cards (before/after diff, evidence, "tried in sandbox"); claim table (replicated / partial / not replicated); environment list; links; PDF button.
 6. **Run timeline:** The state machine's steps progress live; logs, duration and cost of each step.
-7. **Badge and public page:** An embeddable README badge "Necromancer: Revived · Dec 3, 2026" and the paper's public health page.
+7. **Badge and public page:** An embeddable README badge with the paper's label and last check date (for example "Necromancer: Reproducible · Dec 3, 2026") and the paper's public health page.
 
 ### Flow
 

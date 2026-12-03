@@ -88,7 +88,7 @@ One web app, one job queue and isolated run environments. Heavy work runs in Pyt
 | Workers | Resolver, link pulse, code pulse, repairer, verifier, reporter | Python | Yes |
 | Run environment | Where the notebook runs | Docker sandbox, papermill | Yes |
 | Model | Repair suggestions, claim extraction | OpenAI API (gpt-5.4 for repair, gpt-5.4-mini for extraction) behind a provider-agnostic adapter | Yes |
-| Orchestration | Scheduling, memory, notifications | Kiro Crew | Yes |
+| Orchestration | Scheduling, memory | Kiro Crew | Yes |
 | Tools | Access to external sources | necromancer-mcp | Yes |
 
 No separate queue system (Redis, SQS) is used; a job table in PostgreSQL is enough at this scale and means one less component.
@@ -124,16 +124,17 @@ Every run is a state machine; each step writes its own record and resumes where 
 
 `queued → resolving → link check → building environment → running → (on error) repairing → verifying → reported`
 
-The final state is one of four: **working**, **repaired**, **unrepairable**, **data missing**. Two runs are never open for the same target at the same time.
+The final state is one of four: **working**, **repaired**, **unrepairable**, **data missing**, each with a reason code (for example data missing / `code_unavailable`, unrepairable / `fix_rejected`). An infrastructure failure is not a paper state: the check ends as `check_failed`, it is retried, and the paper keeps its previous state with the note "Last check failed on <date>". Two runs are never open for the same target at the same time.
 
 ### Code pulse and environment
 
-1. **Dependency extraction:** First the repo's `requirements.txt`, `environment.yml` or `pyproject.toml`; if none exists, a package list is derived from imports. Because import names and package names can differ (`sklearn` → `scikit-learn`), a mapping table is used.
-2. **Python version:** `uv --exclude-newer` only constrains packages; the Python version is chosen separately from the publication year.
-3. **Install chain:** Install pinned to the publication date → otherwise unpinned install → otherwise repair. Which path worked is written to the report.
-4. **Environment cache:** The lock file of the built environment is stored and cached by its hash. The same environment is never built twice, which keeps periodic checks fast and cheap.
-5. **Data pre-download:** Data is downloaded in a separate step with network access; the notebook runs in a sandbox with networking off.
-6. **Execution:** papermill with a per-cell time limit; each cell's output, duration and error are recorded.
+1. **Code revision and date:** The primary check runs the last commit on or before the publication date (the journal date if known, else the preprint date; which one was used is recorded). The default-branch head is checked separately and shown as the current version; it never changes the paper's state.
+2. **Dependency extraction:** First the repo's `requirements.txt`, `environment.yml` or `pyproject.toml`; if none exists, a package list is derived from imports. Because import names and package names can differ (`sklearn` → `scikit-learn`), a mapping table is used.
+3. **Python version:** `uv --exclude-newer` only constrains packages; the Python version is chosen separately from the publication year.
+4. **Install chain:** Install pinned to the publication date → otherwise unpinned install → otherwise repair. Which path worked is written to the report.
+5. **Environment cache:** The lock file of the built environment is stored and cached by its hash. The same environment is never built twice, which keeps periodic checks fast and cheap.
+6. **Data pre-download:** Data is downloaded in a separate step with network access; the notebook runs in a sandbox with networking off.
+7. **Execution:** papermill with a per-cell time limit; each cell's output, duration and error are recorded.
 
 ### Repair loop
 
@@ -142,13 +143,13 @@ The final state is one of four: **working**, **repaired**, **unrepairable**, **d
 3. **Model second:** If no recipe exists, the repair agent receives only the error output, the relevant cells and environment information. Target numbers are never sent.
 4. **Cell protection:** Cells are labeled "plumbing" or "scientific" in advance. A diff that touches a scientific cell is rejected and goes into the report as "needs the author's attention".
 5. **Limits:** At most N rounds, a token budget per round and a total time limit. When a limit is hit, a diagnosis report is written.
-6. **Learning:** Every verified fix becomes a recipe candidate; after it works on several papers it enters the library permanently.
+6. **Learning:** Every verified fix becomes a recipe candidate; after it works on several papers it is proposed under `recipes/proposed/` and enters the library only through a human commit.
 
 ### Verification pipeline
 
 - **Claim extraction:** The paper's text (arXiv source or PDF) is read, numeric claims are extracted as `{claim, value, unit, table/figure}` and written to the `claims` table.
 - **Mapping:** Each claim is mapped to the cell that produces it; critical cells for level 2 are selected through this mapping.
-- **Comparison:** Done in code with a relative tolerance. Figures are compared with a vision model and carry a "low confidence" label.
+- **Comparison:** Done in code with a relative tolerance. A value within 5 times the tolerance is "partial" by default (`VERIFIER_PARTIAL_FACTOR`, overridable per claim kind in the verifier's configuration); the factor used is shown in the report. Figures are compared with a vision model and carry a "low confidence" label.
 - **Cheat check:** The repaired code is scanned for constants that exactly match the paper's values; if one is found, the result is rejected.
 
 ### Security and isolation
@@ -175,7 +176,7 @@ The final state is one of four: **working**, **repaired**, **unrepairable**, **d
 
 - Journal submissions are processed in a separate space; the code is deleted after the run, only the report remains, and only the editor sees it.
 - Public work uses the OpenAI project with data sharing on; confidential journal submissions use a separate project with data sharing off.
-- Only public papers and results approved by the author appear on the public board.
+- Public papers appear on the public board without author pre-approval, in neutral wording; every paper page has a one-click removal request for its authors. Confidential submissions never appear there.
 
 ### Cost control
 
@@ -193,12 +194,12 @@ The final state is one of four: **working**, **repaired**, **unrepairable**, **d
 | Development checks | Hooks: static checks on save, smoke tests when a task finishes |
 | Invariant tests | Property-based tests: cell protection, date cutoff, no target numbers in prompts, "data missing" is never "replicated" |
 | External sources | necromancer-mcp: Wayback, Software Heritage, Zenodo, arXiv, OpenAlex |
-| Scheduling and memory | Kiro Crew: heartbeats, cron, recipe memory, Slack and Telegram notifications |
+| Scheduling and memory | Kiro Crew: heartbeats, cron, recipe memory, Telegram for the team's night shift; user notifications (Slack, Telegram, Discord) are sent by the engine |
 | Security gate | Crew PreToolUse hook: tool calls outside the allowlist and writes of target numbers are blocked |
 
 ### What is real in the hackathon build, and what comes later
 
-- **Real:** Every feature in this document: sign-in with GitHub, Google, email and ORCID; tracking papers, people, institutions and sub-units; Kaggle and Colab adapters; link and code pulse; event trigger; repair loop and recipes; numeric and figure comparison; report and PDF; badge; necromancer-mcp; Crew scheduling, heartbeats, Slack and Telegram notifications.
+- **Real:** Every feature in this document: sign-in with GitHub, Google, email and ORCID; tracking papers, people, institutions and sub-units; Kaggle and Colab adapters; link and code pulse; event trigger; repair loop and recipes; numeric and figure comparison; report and PDF; badge; necromancer-mcp; Crew scheduling and heartbeats; Slack, Telegram and Discord notifications from the engine.
 - **Demonstrated via a test setup:** Journal submission integration is shown with a test installation of OJS instead of a real journal; a pilot agreement with a journal is the product's next step.
 - **Later:** Repos that need GPUs; R, Stata and Julia notebooks; a pilot with a journal or university repository.
 
@@ -210,7 +211,7 @@ For numeric claims, the LLM does not decide; measurement does. The agent extract
 |---|---|---|
 | 0. Static check | Packages, data links and file paths are scanned without running code (seconds) | "Ready to run" or "missing: …" |
 | 1. Smoke test | Runs end to end on a small data sample (minutes) | "Code runs" |
-| 2. Critical cells | Only the cells producing the main figures and tables run; results are compared with the paper | "Replicated on a sample" |
+| 2. Critical cells | Only the cells producing the main figures and tables run, on the full data within a time and download budget; results are compared with the paper. Over budget, the claims are reported as "could not be checked", never run on a sample | "Replicated on critical cells" |
 | 3. Full replication | The whole notebook runs in the night queue with checkpoints | "Fully replicated" |
 
 The comparison rests on three controls:
@@ -219,7 +220,7 @@ The comparison rests on three controls:
 - **Blind repair:** The agent doing the repair never sees the target numbers; only the separately running verifier knows them. The verifier also scans the repaired code for constants that exactly match the paper's values and rejects the result if it finds one. Kiro Crew's PreToolUse gate additionally prevents the repairer from writing such a constant to a file in the first place. So the agent cannot cheat to "hit" the result.
 - **Human approval:** Qualitative claims that cannot be reduced to numbers are labeled separately as "LLM assessment, low confidence", and the author or reviewer makes the final call.
 
-The "replicated on a sample" label means "the code runs and the method is consistent", not "the number in the paper is exactly right"; the report shows this difference explicitly.
+The "replicated on critical cells" label means "the cells behind the main results ran on the full data and matched"; the rest of the notebook was not run, and the report shows this difference explicitly. Scheduled code pulses run level 1; level 2 runs on request and for journal submissions.
 
 ## Repair: fix the plumbing, not the science
 
@@ -269,7 +270,7 @@ Kiro is inside the product, not decoration: every resurrection job is itself a K
 
 **Kiro Crew (separate repo):** Works like a team member with persistent memory.
 
-- Schedules checks for each paper, person or institution added in the panel at the user's chosen interval, runs long jobs in order at night, and sends results as notifications to Slack, Telegram or Discord.
+- Schedules checks for each paper, person or institution added in the panel at the user's chosen interval and runs long jobs in order at night; the engine sends the results to the user's Slack, Telegram or Discord.
 - Polls each paper's link pulse on a schedule with heartbeats and queues the code pulse with cron; notices breakage on its own.
 - A notification from a journal submission system is forwarded to Crew through a small HTTP bridge; the new submission is tested automatically.
 - Remembers which paper broke, when and why. This is the part that "I'll just fix it once with Claude" cannot do.
@@ -334,7 +335,7 @@ The first 20 seconds of the video are the pain and the numbers; the last 20 seco
 | Misleading headline risk | "Papers are wrong" perception | Accurate wording: "most of the code does not run"; never judge the findings |
 | Slow sales to journals | Startup revenue arrives late | Enter journals with a free reviewer-report pilot; labs and university repositories bring early revenue |
 | Submission confidentiality | Code under review is confidential | The report goes only to the editor, code is not stored, it never appears on the public board |
-| The public board may feel like naming and shaming | Authors may push back | The board says "awaiting repair", not "dead"; badge criteria and who issues it are stated openly |
+| The public board may feel like naming and shaming | Authors may push back | Neutral labels only ("Reproducible", "Reproducible with a tested fix", "Code or data unavailable", "Not automatically repairable", "Not checked yet"), never "dead"; a one-click removal request on every paper page; badge criteria and who issues it are stated openly |
 
 ## Roadmap
 
@@ -345,7 +346,7 @@ Hackathon deadline: December 4, 14:00 PT (December 5, 01:00 Istanbul time). The 
 1. 30 real paper repos with full repair and verification. All CPU-only Python/Jupyter.
 2. Link pulse + code pulse core, with Kiro specs, steering and hooks.
 3. Comparison against numbers in tables and text, with per-claim reports; figure comparison with a "low confidence" label.
-4. Crew app (separate repo): scheduling, night runs, periodic checks, Slack / Telegram notifications.
+4. Crew app (separate repo): scheduling, night runs, periodic checks, Telegram for the team. User notifications to Slack, Telegram and Discord come from the engine.
 5. Web panel (sign-in with GitHub, Google, email and ORCID; adding a paper, person, institution or sub-unit; PDF report, check frequency, report history, pulse board), a 3-minute video and a product page on the Ilynt Labs website.
 
 **After the hackathon:**
