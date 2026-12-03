@@ -6,10 +6,18 @@ call in ``calls`` as ``(method, args)``. A key that is not configured answers ``
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from necromancer_worker.resolver.deps import Sources
+from necromancer_worker.resolver.models import (
+    ArtifactRecord,
+    AuthorshipRecord,
+    PaperRecord,
+    ResolutionResult,
+)
 from necromancer_worker.resolver.sources import (
     ArxivRecord,
     CrossrefWork,
@@ -23,6 +31,14 @@ from necromancer_worker.resolver.sources import (
     SourceUnavailable,
     SwhSnapshot,
     ZenodoRecord,
+)
+from necromancer_worker.resolver.store import (
+    InstitutionCandidate,
+    StoredText,
+    SubunitMatch,
+    TargetResolution,
+    identity_keys,
+    merge_identity,
 )
 
 type Call = tuple[str, tuple[object, ...]]
@@ -303,3 +319,131 @@ def not_configured_sources() -> Sources:
         github=NotConfiguredGitHub(),
         downloader=NotConfiguredDownloader(),
     )
+
+
+class InMemoryResolverStore:
+    """A ``ResolverStore`` that keeps everything in dicts and uses ``merge_identity``."""
+
+    def __init__(self) -> None:
+        self.papers: dict[UUID, PaperRecord] = {}
+        self.artifacts: dict[UUID, list[ArtifactRecord]] = {}
+        self.authorships: dict[UUID, dict[int, AuthorshipRecord]] = {}
+        self.links: dict[UUID, list[UUID]] = {}
+        self.resolutions: dict[UUID, TargetResolution] = {}
+        self.subunit_matches: dict[UUID, list[SubunitMatch]] = {}
+        self.institution_candidates: dict[UUID, list[InstitutionCandidate]] = {}
+        self.texts: dict[UUID, StoredText] = {}
+        self.code_link_status: dict[UUID, ResolutionResult] = {}
+        self.paper_text_status: dict[UUID, str] = {}
+
+    def _require(self, paper_id: UUID) -> None:
+        if paper_id not in self.papers:
+            raise KeyError(f"unknown paper {paper_id}")
+
+    def upsert_paper(self, paper: PaperRecord) -> UUID:
+        keys = identity_keys(paper.identity)
+        matches = [pid for pid, rec in self.papers.items() if identity_keys(rec.identity) & keys]
+        if not matches:
+            paper_id = uuid4()
+            self.papers[paper_id] = paper
+            self.artifacts[paper_id] = []
+            self.authorships[paper_id] = {}
+            return paper_id
+        survivor = matches[0]  # the oldest matching paper
+        merged = merge_identity(self.papers[survivor], paper)
+        for other in matches[1:]:
+            merged = merge_identity(merged, self.papers[other])
+            self._absorb(survivor, other)
+        self.papers[survivor] = merged
+        return survivor
+
+    def _absorb(self, survivor: UUID, other: UUID) -> None:
+        """Move everything held for ``other`` onto ``survivor`` and drop ``other``."""
+        seen = {(a.kind, a.normalized_url) for a in self.artifacts[survivor]}
+        for artifact in self.artifacts.pop(other):
+            if (artifact.kind, artifact.normalized_url) not in seen:
+                seen.add((artifact.kind, artifact.normalized_url))
+                self.artifacts[survivor].append(artifact)
+        for position, item in self.authorships.pop(other).items():
+            self.authorships[survivor].setdefault(position, item)
+        for paper_ids in self.links.values():
+            if other in paper_ids:
+                paper_ids.remove(other)
+                if survivor not in paper_ids:
+                    paper_ids.append(survivor)
+        if other in self.texts and survivor not in self.texts:
+            self.texts[survivor] = self.texts[other]
+        self.texts.pop(other, None)
+        if other in self.code_link_status:
+            self.code_link_status.setdefault(survivor, self.code_link_status.pop(other))
+        if other in self.paper_text_status:
+            self.paper_text_status.setdefault(survivor, self.paper_text_status.pop(other))
+        del self.papers[other]
+
+    def add_artifacts(self, paper_id: UUID, items: Sequence[ArtifactRecord]) -> int:
+        self._require(paper_id)
+        stored = self.artifacts[paper_id]
+        seen = {(a.kind, a.normalized_url) for a in stored}
+        added = 0
+        for item in items:
+            key = (item.kind, item.normalized_url)
+            if key not in seen:
+                seen.add(key)
+                stored.append(item)
+                added += 1
+        return added
+
+    def replace_authorships(self, paper_id: UUID, items: Sequence[AuthorshipRecord]) -> None:
+        self._require(paper_id)
+        # One row per position; when a position repeats, the last item wins.
+        self.authorships[paper_id] = {item.position: item for item in items}
+
+    def link_target(self, target_id: UUID, paper_ids: Sequence[UUID]) -> list[UUID]:
+        for paper_id in paper_ids:
+            self._require(paper_id)
+        linked = self.links.setdefault(target_id, [])
+        new: list[UUID] = []
+        for paper_id in paper_ids:
+            if paper_id not in linked:
+                linked.append(paper_id)
+                new.append(paper_id)
+        return new
+
+    def target_paper_ids(self, target_id: UUID) -> set[UUID]:
+        return set(self.links.get(target_id, []))
+
+    def save_resolution(self, target_id: UUID, resolution: TargetResolution) -> None:
+        self.resolutions[target_id] = resolution
+
+    def save_subunit_matches(self, target_id: UUID, matches: Sequence[SubunitMatch]) -> None:
+        by_author = {m.openalex_author_id: m for m in matches}
+        self.subunit_matches[target_id] = list(by_author.values())
+
+    def save_institution_candidates(
+        self, job_id: UUID, items: Sequence[InstitutionCandidate]
+    ) -> None:
+        by_ror = {c.ror_id: c for c in items}
+        self.institution_candidates[job_id] = list(by_ror.values())
+
+    def save_paper_text(self, paper_id: UUID, text: StoredText) -> None:
+        self._require(paper_id)
+        self.texts[paper_id] = text
+
+    def paper_text(self, paper_id: UUID) -> StoredText | None:
+        return self.texts.get(paper_id)
+
+    def delete_paper_text(self, paper_id: UUID) -> StoredText | None:
+        return self.texts.pop(paper_id, None)
+
+    def set_paper_status(
+        self,
+        paper_id: UUID,
+        *,
+        code_link: ResolutionResult | None = None,
+        paper_text: str | None = None,
+    ) -> None:
+        self._require(paper_id)
+        if code_link is not None:
+            self.code_link_status[paper_id] = code_link
+        if paper_text is not None:
+            self.paper_text_status[paper_id] = paper_text
