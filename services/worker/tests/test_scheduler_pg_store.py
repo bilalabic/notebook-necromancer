@@ -1,0 +1,444 @@
+"""Tests for the queue client and the Postgres scheduler store (db-marked)."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from typing import Any, cast
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+from test_scheduler_store import (
+    EXPECTED_SCENARIOS,
+    P_ACCOUNT,
+    P_PAPER,
+    P_TARGET,
+    SCENARIOS,
+    Rig,
+)
+
+from necromancer_worker.core.clock import FakeClock
+from necromancer_worker.core.migrate import as_role
+from necromancer_worker.core.stage import JsonValue
+from necromancer_worker.scheduler.cleanup import ALERT_KIND
+from necromancer_worker.scheduler.pg_store import PgSchedulerStore
+from necromancer_worker.scheduler.queue import PgFollowUpEnqueuer, QueueClient
+from necromancer_worker.scheduler.store import Heartbeat, LeaseError, StoreError
+from necromancer_worker.scheduler.types import (
+    CleanupResult,
+    ClosedReason,
+    EnqueueRequest,
+    JobKind,
+    JobStatus,
+    Outcome,
+    Pool,
+    RequestSource,
+    RunTotals,
+    StageRow,
+)
+
+pytestmark = pytest.mark.db
+
+Conn = psycopg.Connection[Any]
+
+
+class _AsRole:
+    """A connection view whose statements run as one database role (queue functions only).
+
+    The store's own statements run on the plain test connection: the test admin is not filtered
+    by row level security, while the pool roles are (see the xfail test below).
+    """
+
+    def __init__(self, conn: Conn, role: str) -> None:
+        self._conn = conn
+        self._role = role
+
+    def transaction(self) -> Any:
+        return self._conn.transaction()
+
+    def execute(self, query: Any, params: Any = None) -> psycopg.Cursor[Any]:
+        with as_role(self._conn, self._role):
+            cur = self._conn.execute(query, params)
+        self._conn.execute("RESET ROLE")
+        return cur
+
+
+def _queue(conn: Conn, role: str = "necro_scheduler") -> QueueClient:
+    return QueueClient(cast("Conn", _AsRole(conn, role)))
+
+
+def _standins(conn: Conn) -> None:
+    """Create web-panel's tables with its column names, when its migration is absent."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS public.journal_spaces ("
+        "id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS public.journal_space_editors ("
+        "space_id uuid NOT NULL, user_id uuid NOT NULL, PRIMARY KEY (space_id, user_id))"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS public.targets ("
+        "id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL, "
+        "type text NOT NULL CHECK (type IN ('paper', 'person', 'institution', 'sub_unit')), "
+        "identifier text NOT NULL, ror_id text, subunit_selection jsonb, "
+        "link_frequency text, code_frequency text, journal_space_id uuid, "
+        "active boolean NOT NULL DEFAULT true, UNIQUE (owner_id, type, identifier))"
+    )
+
+
+def _key_workers(conn: Conn) -> None:
+    for pool in ("verifier", "repairer"):
+        conn.execute(
+            "INSERT INTO public.worker_heartbeats (worker_id, pool, state, last_seen_at, "
+            "private_key_configured) VALUES (%s, %s, 'running', now(), true)",
+            (f"{pool}-{uuid.uuid4()}", pool),
+        )
+
+
+@pytest.fixture
+def rig(db_conn: Conn) -> Iterator[Rig]:
+    """A rig over the Postgres store; the database clock of the test transaction is "now"."""
+    db_conn.execute("SELECT 1")  # open the transaction so every store call is a savepoint
+    _standins(db_conn)
+    row = db_conn.execute("SELECT now()").fetchone()
+    assert row is not None
+    now: datetime = row[0]
+    store = PgSchedulerStore(db_conn, queue=_queue(db_conn), clock=FakeClock(now))
+    yield Rig(store=store, now=now, key_workers=lambda: _key_workers(db_conn))
+
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_scripted_scenario_matches_the_in_memory_store(rig: Rig, name: str) -> None:
+    """Covers scheduler-events R1.2, R1.3, R5.1, R6.3, R6.5, R13.1, R23.5.
+
+    The scenarios of test_scheduler_store.py end in the same observable states on both stores.
+    """
+    assert SCENARIOS[name](rig) == EXPECTED_SCENARIOS[name]
+
+
+def _store(rig: Rig) -> PgSchedulerStore:
+    assert isinstance(rig.store, PgSchedulerStore)
+    return rig.store
+
+
+def _link(paper: str = P_PAPER, **extra: Any) -> EnqueueRequest:
+    return EnqueueRequest(
+        kind=JobKind.LINK_PULSE,
+        source=RequestSource.PANEL,
+        target_id=P_TARGET,
+        paper_id=paper,
+        account_id=P_ACCOUNT,
+        **extra,
+    )
+
+
+def test_enqueue_refusals_map_to_the_in_memory_reasons(rig: Rig) -> None:
+    """Covers scheduler-events R3.5, R22.1."""
+    store = _store(rig)
+    bad = EnqueueRequest(
+        kind=JobKind.CODE_PULSE,
+        source=RequestSource.PANEL,
+        requested_level=9,
+        target_id=P_TARGET,
+    )
+    result = store.enqueue(bad, rig.now)
+    assert (result.status, result.reason, result.job_id) == (
+        "refused",
+        "validation:requested_level",
+        None,
+    )
+    no_target = EnqueueRequest(kind=JobKind.RESOLVE_TARGET, source=RequestSource.PANEL)
+    assert store.enqueue(no_target, rig.now).reason == "validation:target_id"
+    row = cast("tuple[int]", store._conn.execute("SELECT count(*) FROM public.jobs").fetchone())
+    assert row[0] == 0
+
+
+def test_event_ids_are_read_from_the_column(rig: Rig) -> None:
+    """Covers scheduler-events R3.3, R11.4."""
+    store = _store(rig)
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def request(ids: list[JsonValue]) -> EnqueueRequest:
+        return EnqueueRequest(
+            kind=JobKind.CODE_PULSE,
+            source=RequestSource.EVENT,
+            target_id=P_TARGET,
+            paper_id=P_PAPER,
+            payload={"event_ids": ids},
+        )
+
+    job_id = store.enqueue(request([first]), rig.now).job_id
+    assert job_id is not None
+    assert store.enqueue(request([first, second]), rig.now).job_id == job_id
+    assert set(cast("list[str]", store.job(job_id).payload["event_ids"])) == {first, second}
+
+
+def test_daily_limit_hold_is_returned_with_its_earliest_time(rig: Rig) -> None:
+    """Covers scheduler-events R17.4."""
+    store = _store(rig)
+    store._conn.execute("UPDATE engine.scheduler_config SET daily_limit = 1 WHERE id = 1")
+    first = store.enqueue(_link(), rig.now)
+    assert first.job_id is not None
+    assert store.claim("w1", Pool.GENERAL, rig.now) is not None
+    held = store.enqueue(_link("aaaaaaaa-0000-4000-8000-0000000000b2"), rig.now)
+    assert held.status is JobStatus.QUEUED
+    assert held.reason == "daily_limit"
+    assert held.earliest_run_at is not None and held.earliest_run_at > rig.now
+
+
+def test_claim_refuses_another_pool(rig: Rig) -> None:
+    """Covers scheduler-events R1.2."""
+    with pytest.raises(StoreError):
+        _store(rig).claim("w1", Pool.VERIFIER, rig.now)
+
+
+def test_queue_client_works_with_any_pool_role(rig: Rig, db_conn: Conn) -> None:
+    """Covers scheduler-events R1.2, R23.1.
+
+    A verifier connection claims only verifier-phase jobs, stores a non-run result and enqueues
+    ``notify`` through ``PgFollowUpEnqueuer``; the scheduler role may not enqueue ``notify``.
+    """
+    store = _store(rig)
+    verifier = _queue(db_conn, "necro_verifier")
+    digest = store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.NOTIFY_DIGEST, source=RequestSource.SCHEDULE, target_id=P_TARGET
+        ),
+        rig.now,
+    )
+    assert digest.job_id is not None
+    assert _queue(db_conn).claim("g1", rig.now) is None
+    claimed = verifier.claim("v1", rig.now)
+    assert claimed is not None and claimed.id == digest.job_id
+    row = StageRow(run_id=None, stage="queued", outcome="completed", started_at=rig.now)
+    with pytest.raises(LeaseError):
+        verifier.complete_phase(claimed.id, "other", row)
+    verifier.complete_phase(claimed.id, "v1", row)
+    assert store.result(claimed.id) is not None
+    enqueuer = PgFollowUpEnqueuer(cast("Conn", _AsRole(db_conn, "necro_verifier")))
+    enqueuer.notify(None)
+    enqueuer.notify(None)
+    count = db_conn.execute(
+        "SELECT count(*) FROM public.jobs WHERE kind = 'notify' AND status = 'queued'"
+    ).fetchone()
+    assert count is not None and count[0] == 1
+
+
+def test_stage_rows_end_in_place_and_new_rows_are_stored(rig: Rig) -> None:
+    """Covers scheduler-events R5.1."""
+    store = _store(rig)
+    store.enqueue(_link(), rig.now)
+    job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert job is not None
+    run = store.open_run(job, rig.now)
+    first = store.start_stage(run.id, "queued", rig.now)
+    store.start_stage(run.id, "resolving", rig.now + timedelta(seconds=1))
+    store.end_stage(
+        StageRow(
+            run_id=run.id,
+            stage="queued",
+            outcome="completed",
+            started_at=first.started_at,
+            ended_at=rig.now + timedelta(seconds=1),
+        )
+    )
+    store.end_stage(
+        StageRow(
+            run_id=run.id,
+            stage="link_check",
+            outcome="completed",
+            started_at=rig.now + timedelta(seconds=5),
+            ended_at=rig.now + timedelta(seconds=6),
+        )
+    )
+    rows = store.stage_rows(run.id)
+    assert [(r.stage, r.outcome) for r in rows] == [
+        ("queued", "completed"),
+        ("resolving", "started"),
+        ("link_check", "completed"),
+    ]
+    with pytest.raises(StoreError):
+        store.end_stage(StageRow(run_id=None, stage="queued", outcome="x", started_at=rig.now))
+
+
+def test_open_run_refuses_a_paper_with_another_open_run(rig: Rig) -> None:
+    """Covers scheduler-events R6.1."""
+    store = _store(rig)
+    store.enqueue(_link(), rig.now)
+    job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert job is not None
+    store.open_run(job, rig.now)
+    other = EnqueueRequest(
+        kind=JobKind.CODE_PULSE,
+        source=RequestSource.PANEL,
+        target_id=P_TARGET,
+        paper_id=P_PAPER,
+    )
+    other_job = store.enqueue(other, rig.now).job_id
+    assert other_job is not None
+    with pytest.raises(StoreError):
+        store.open_run(store.job(other_job), rig.now)
+
+
+def test_outcome_waits_for_the_close_and_never_without_it(rig: Rig) -> None:
+    """Covers scheduler-events R7.3.
+
+    Setting the outcome on an open run writes nothing; the close writes both in one statement,
+    and a run closed ``check_failed`` takes none.
+    """
+    store = _store(rig)
+    store.enqueue(_link(), rig.now)
+    job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert job is not None
+    run = store.open_run(job, rig.now)
+    store.set_outcome(run.id, Outcome.REPAIRED, "fix_tested")
+    stored = store._conn.execute(
+        "SELECT outcome FROM public.runs WHERE id = %s::uuid", (run.id,)
+    ).fetchone()
+    assert stored is not None and stored[0] is None
+    assert store.run(run.id).outcome is Outcome.REPAIRED
+    store.close_run(run.id, ClosedReason.REPORTED, None, RunTotals())
+    written = store._conn.execute(
+        "SELECT outcome, reason_code, closed_reason FROM public.runs WHERE id = %s::uuid",
+        (run.id,),
+    ).fetchone()
+    assert written == ("repaired", "fix_tested", "reported")
+
+    store.enqueue(_link("aaaaaaaa-0000-4000-8000-0000000000b3"), rig.now)
+    second = store.claim("w1", Pool.GENERAL, rig.now)
+    assert second is not None
+    failed = store.open_run(second, rig.now)
+    store.set_outcome(failed.id, Outcome.WORKING, None)
+    store.close_run(failed.id, ClosedReason.CHECK_FAILED, None, RunTotals())
+    assert store.run(failed.id).outcome is None
+    with pytest.raises(StoreError):
+        store.set_outcome(failed.id, Outcome.WORKING, None)
+
+
+def test_cleanup_port_round_trip(rig: Rig, db_conn: Conn) -> None:
+    """Covers scheduler-events R16.8, R20.4, R20.6, R20.8, R21.2."""
+    store = _store(rig)
+    rig.key_workers()
+    queued = store.enqueue(_link(confidential=True), rig.now)
+    assert queued.job_id is not None
+    job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert job is not None
+    run = store.open_run(job, rig.now)
+    log_key = f"logs/{run.id}/resolving.log"
+    store.complete_phase(
+        job.id,
+        "w1",
+        StageRow(
+            run_id=run.id,
+            stage="resolving",
+            outcome="completed",
+            started_at=rig.now,
+            log_store="main",
+            log_key=log_key,
+        ),
+    )
+    for stage in ("resolving", "link_check", "reported"):
+        store.move_run(run.id, stage)
+    store.close_run(run.id, ClosedReason.REPORTED, None, RunTotals())
+    assert [r.id for r in store.confidential_closed_runs()] == [run.id]
+
+    assert store.cleanup_jobs(run.id) == ()
+    assert store.latest_job_status(run.id, JobKind.CONFIDENTIAL_CLEANUP) is None
+    cleanup_id = store.enqueue_follow_up(JobKind.CONFIDENTIAL_CLEANUP, run.id, {})
+    assert cleanup_id is not None
+    (listed,) = store.cleanup_jobs(run.id)
+    assert (listed.job_id, listed.status, listed.phase) == (cleanup_id, JobStatus.QUEUED, "general")
+    assert listed.ended_at is None
+    assert store.cleanup_job(cleanup_id) == listed
+    store.finish(cleanup_id, JobStatus.DONE, {})
+    assert store.cleanup_job(cleanup_id).ended_at == rig.now
+    assert store.latest_job_status(run.id, JobKind.CONFIDENTIAL_CLEANUP) is JobStatus.DONE
+
+    store.record_cleanup(run.id, Pool.GENERAL, CleanupResult("p", "failed", 0, "OSError"), rig.now)
+    store.record_cleanup(run.id, Pool.GENERAL, CleanupResult("p", "done", 2), rig.now)
+    (state,) = store.cleanup_states(run.id)
+    assert (state.participant, state.pool, state.state, state.attempts, state.last_error) == (
+        "p",
+        Pool.GENERAL,
+        "done",
+        2,
+        None,
+    )
+
+    assert not store.alert_recorded(run.id, cleanup_id)
+    store.record_alert(ALERT_KIND, run.id, {"job_id": cleanup_id}, rig.now)
+    assert store.alert_recorded(run.id, cleanup_id)
+    assert not store.alert_recorded(run.id, str(uuid.uuid4()))
+
+    assert store.intake_for_run(run.id) is None
+    intake = db_conn.execute(
+        "INSERT INTO engine.submission_intakes (submission_id, version, job_id, payload_ref) "
+        "VALUES ('s', '1', %s, %s) RETURNING id::text",
+        (job.id, Jsonb({"key": "intake/x"})),
+    ).fetchone()
+    assert intake is not None
+    assert store.intake_for_run(run.id) == intake[0]
+    store.mark_intake_deleted(intake[0], rig.now)
+    after = db_conn.execute(
+        "SELECT payload_ref, payload_deleted_at FROM engine.submission_intakes WHERE id = %s::uuid",
+        (intake[0],),
+    ).fetchone()
+    assert after == (None, rig.now)
+
+    assert store.clear_stage_logs(run.id) == 1
+    assert store.clear_stage_logs(run.id) == 0
+    assert all(r.log_key is None for r in store.stage_rows(run.id))
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=StoreError,
+    reason=(
+        "public.jobs, runs and run_stages have row level security without a policy: a pool "
+        "role sees no rows through direct statements. Remove this mark when a migration gives "
+        "necro_scheduler a way to reach them."
+    ),
+)
+def test_direct_statements_need_row_access(rig: Rig, db_conn: Conn) -> None:
+    """Covers scheduler-events R1.1, R24.3: the store's direct statements as necro_scheduler."""
+    store = _store(rig)
+    store.enqueue(_link(), rig.now)
+    job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert job is not None
+    run = store.open_run(job, rig.now)
+    with as_role(db_conn, "necro_scheduler"):
+        assert store.run(run.id).id == run.id
+    db_conn.execute("RESET ROLE")
+
+
+def test_heartbeat_pool_comes_from_the_role(rig: Rig) -> None:
+    """Covers scheduler-events R14.2."""
+    store = _store(rig)
+    store.heartbeat(
+        Heartbeat(
+            worker_id="g9",
+            pool=Pool.GENERAL,
+            host="h",
+            version="v",
+            state="running",
+            seen_at=rig.now,
+        )
+    )
+    with pytest.raises(StoreError):
+        store.heartbeat(
+            Heartbeat(
+                worker_id="x",
+                pool=Pool.ALL,
+                host="h",
+                version="v",
+                state="running",
+                seen_at=rig.now,
+            )
+        )
+    row = store._conn.execute(
+        "SELECT pool FROM public.worker_heartbeats WHERE worker_id = 'g9'"
+    ).fetchone()
+    assert row == ("general",)

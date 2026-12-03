@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 import pytest
 
 from necromancer_worker.core.clock import FakeClock
+from necromancer_worker.core.stage import JsonValue
 from necromancer_worker.scheduler.config import ClaimConfig
 from necromancer_worker.scheduler.store import (
     Heartbeat,
@@ -25,6 +29,7 @@ from necromancer_worker.scheduler.types import (
     Outcome,
     Pool,
     RequestSource,
+    Run,
     RunTotals,
     StageRow,
 )
@@ -754,3 +759,392 @@ class TestRuns:
         assert rows[0].outcome == "completed" and rows[1] == second
         with pytest.raises(StoreError):
             store.end_stage(StageRow(run_id=None, stage="queued", outcome="x", started_at=DAY))
+
+
+# -- parity scenarios ------------------------------------------------------------------------
+# Scripted scenarios that run unchanged against the in-memory store (here) and the Postgres
+# store (test_scheduler_pg_store.py). Each returns plain observations that carry no store-made
+# IDs or database times, so both stores must return the same list (EXPECTED_SCENARIOS).
+
+P_TARGET = "aaaaaaaa-0000-4000-8000-000000000001"
+P_PAPER = "aaaaaaaa-0000-4000-8000-000000000002"
+P_ACCOUNT = "aaaaaaaa-0000-4000-8000-000000000003"
+P_MISSING_RUN = "aaaaaaaa-0000-4000-8000-0000000000ff"
+
+
+class ScenarioStore(SchedulerStore, Protocol):
+    """The store port plus the read accessors both stores offer."""
+
+    def job(self, job_id: str) -> Job: ...
+
+    def reason(self, job_id: str) -> str | None: ...
+
+    def result(self, job_id: str) -> Mapping[str, JsonValue] | None: ...
+
+    def closure(self, run_id: str) -> tuple[Failure | None, RunTotals] | None: ...
+
+
+@dataclass(frozen=True)
+class Rig:
+    """What a scenario needs: a store, "now", and a way to make the private key ready."""
+
+    store: ScenarioStore
+    now: datetime
+    key_workers: Callable[[], None]
+
+
+def _p_link(paper: str = P_PAPER, **extra: object) -> EnqueueRequest:
+    return EnqueueRequest(
+        kind=JobKind.LINK_PULSE,
+        source=RequestSource.PANEL,
+        target_id=P_TARGET,
+        paper_id=paper,
+        account_id=P_ACCOUNT,
+        **extra,  # type: ignore[arg-type]
+    )
+
+
+def _job_id(result: object) -> str:
+    job_id = getattr(result, "job_id", None)
+    assert isinstance(job_id, str), result
+    return job_id
+
+
+def _state(store: ScenarioStore, job_id: str) -> tuple[object, ...]:
+    job = store.job(job_id)
+    return (
+        job.kind.value,
+        job.status.value,
+        job.phase,
+        job.attempt_count,
+        job.lease_owner,
+        job.run_id is not None,
+        job.confidential,
+    )
+
+
+def _error(call: Callable[[], object]) -> str:
+    try:
+        call()
+    except (StoreError, ValueError) as exc:
+        return type(exc).__name__
+    return "none"
+
+
+def _claim_open(rig: Rig, req: EnqueueRequest, worker: str = "w1") -> tuple[Job, Run]:
+    store = rig.store
+    result = store.enqueue(req, rig.now)
+    claimed = store.claim(worker, Pool.GENERAL, rig.now)
+    assert claimed is not None and claimed.id == result.job_id
+    return claimed, store.open_run(claimed, rig.now)
+
+
+def scenario_lease_cycle(rig: Rig) -> list[object]:
+    """Enqueue, dedupe, claim, renew, release and an expired lease."""
+    store, now = rig.store, rig.now
+    first = store.enqueue(_p_link(), now)
+    job_id = _job_id(first)
+    obs: list[object] = [(first.status, first.reason, first.earliest_run_at)]
+    obs.append(store.enqueue(_p_link(), now).job_id == job_id)
+    claimed = store.claim("w1", Pool.GENERAL, now)
+    assert claimed is not None
+    obs.append(
+        (
+            claimed.id == job_id,
+            claimed.lease_owner,
+            claimed.attempt_count,
+            claimed.first_claimed_at == now,
+            claimed.lease_expires_at == now + timedelta(seconds=900),
+        )
+    )
+    obs.append(store.claim("w2", Pool.GENERAL, now + timedelta(seconds=899)) is None)
+    later = now + timedelta(seconds=60)
+    obs.append((store.renew(job_id, "w2", later), store.renew(job_id, "w1", later)))
+    obs.append(store.job(job_id).lease_expires_at == later + timedelta(seconds=900))
+    store.release(job_id, "w2")
+    obs.append(_state(store, job_id))
+    store.release(job_id, "w1")
+    obs.append(_state(store, job_id))
+    again = store.claim("w3", Pool.GENERAL, now)
+    obs.append(again is not None and again.attempt_count)
+    expired = store.claim("w4", Pool.GENERAL, now + timedelta(seconds=900))
+    obs.append((expired is not None and expired.attempt_count, _state(store, job_id)))
+    return obs
+
+
+def scenario_follow_ups(rig: Rig) -> list[object]:
+    """Run-derived jobs copy the run, exist once per run and follow the role's allow-list."""
+    store = rig.store
+    _job, run = _claim_open(rig, _p_link())
+    follow = store.enqueue_follow_up(JobKind.CLAIM_MAPPING, run.id, {"x": 1})
+    assert follow is not None
+    copy = store.job(follow)
+    obs: list[object] = [
+        (
+            copy.kind.value,
+            copy.phase,
+            copy.confidential,
+            copy.requested_level,
+            copy.paper_id == P_PAPER,
+            copy.target_id == P_TARGET,
+            copy.account_id == P_ACCOUNT,
+            copy.run_id == run.id,
+            copy.dedupe_key == f"run:{run.id}",
+            copy.payload == {"x": 1, "run_id": run.id, "paper_id": P_PAPER},
+        )
+    ]
+    obs.append(store.enqueue_follow_up(JobKind.CLAIM_MAPPING, run.id, {}) == follow)
+    store.finish(follow, JobStatus.DONE, {})
+    obs.append(store.enqueue_follow_up(JobKind.CLAIM_MAPPING, run.id, {}) == follow)
+    obs.append(
+        _error(lambda: store.enqueue_follow_up(JobKind.NOTIFY, run.id, {})),
+    )
+    obs.append(_error(lambda: store.enqueue_follow_up(JobKind.RENDER_PDF, P_MISSING_RUN, {})))
+    obs.append(_error(lambda: store.enqueue_follow_up(JobKind.RENDER_PDF, None, {})))
+    recipe = store.enqueue_follow_up(JobKind.RECIPE_LEARNING, run.id, {})
+    assert recipe is not None
+    obs.append(store.job(recipe).phase)
+    obs.append(_state(store, recipe))
+    return obs
+
+
+def scenario_outcome_before_close(rig: Rig) -> list[object]:
+    """The outcome is set when the run enters reported and kept through the close (R7.3)."""
+    store = rig.store
+    _job, run = _claim_open(rig, _p_link())
+    for stage in ("resolving", "link_check", "reported"):
+        store.move_run(run.id, stage)
+    store.set_outcome(run.id, Outcome.REPAIRED, "fix_tested")
+    obs: list[object] = [(store.run(run.id).outcome, store.run(run.id).closed_reason)]
+    obs.append(_error(lambda: store.set_outcome(run.id, Outcome.WORKING, None)))
+    store.close_run(run.id, ClosedReason.REPORTED, None, RunTotals())
+    after = store.run(run.id)
+    obs.append((after.outcome, after.reason_code, after.closed_reason))
+    return obs
+
+
+def scenario_private_key(rig: Rig) -> list[object]:
+    """The private key gates confidential jobs; the flag survives a duplicate request."""
+    store, now = rig.store, rig.now
+    obs: list[object] = [store.private_key_ready(now)]
+    refused = store.enqueue(_p_link(confidential=True), now)
+    obs.append((refused.status, refused.reason, refused.job_id))
+    store.heartbeat(
+        Heartbeat(
+            worker_id="g1",
+            pool=Pool.GENERAL,
+            host="h",
+            version="v",
+            state="running",
+            seen_at=now,
+            private_key_configured=True,
+        )
+    )
+    obs.append(store.private_key_ready(now))
+    rig.key_workers()
+    obs.append(store.private_key_ready(now))
+    queued = store.enqueue(_p_link(confidential=True), now)
+    job_id = _job_id(queued)
+    obs.append((queued.status, store.job(job_id).confidential))
+    obs.append(store.enqueue(_p_link(confidential=False), now).job_id == job_id)
+    obs.append(store.job(job_id).confidential)
+    return obs
+
+
+def scenario_job_phases(rig: Rig) -> list[object]:
+    """Stage rows, complete_phase, requeue, defer and finish on a run job."""
+    store, now = rig.store, rig.now
+    job, run = _claim_open(rig, _p_link())
+    obs: list[object] = [
+        (
+            run.stage,
+            run.confidential,
+            run.paper_id == P_PAPER,
+            run.target_id == P_TARGET,
+            run.requested_level,
+            run.closed_reason,
+            run.job_id == job.id,
+        ),
+        store.job(job.id).run_id == run.id,
+        store.open_run(store.job(job.id), now).id == run.id,
+    ]
+    row = StageRow(
+        run_id=run.id,
+        stage="resolving",
+        outcome="completed",
+        started_at=now,
+        ended_at=now + timedelta(seconds=5),
+        reason_code="r",
+        details={"k": 1},
+        cost={"tokens": {"m": 3}, "usd": 0.5, "cpu_s": 1.0},
+        log_store="main",
+        log_key=f"logs/{run.id}/resolving.log",
+    )
+    obs.append(_error(lambda: store.complete_phase(job.id, "w2", row)))
+    obs.append(store.stage_rows(run.id))
+    store.complete_phase(job.id, "w1", row)
+    obs.append(_state(store, job.id))
+    obs.append(store.stage_rows(run.id) == (row,))
+    resumed = store.claim("w1", Pool.GENERAL, now)
+    obs.append(resumed is not None and resumed.id == job.id)
+    store.start_stage(run.id, "link_check", now + timedelta(seconds=10))
+    until = now + timedelta(hours=1)
+    store.defer(job.id, until, "quota")
+    obs.append((_state(store, job.id), store.reason(job.id)))
+    obs.append(store.job(job.id).available_at == until)
+    (_done, open_row) = store.stage_rows(run.id)
+    obs.append((open_row.outcome, open_row.reason_code, open_row.ended_at is not None))
+    obs.append(store.claim("w2", Pool.GENERAL, until - timedelta(seconds=1)) is None)
+    back = store.claim("w2", Pool.GENERAL, until)
+    obs.append(back is not None and (back.id == job.id, back.attempt_count))
+    at = now + timedelta(minutes=2)
+    store.requeue(job.id, phase="link_check", available_at=at, reason="net", count_retry=True)
+    obs.append((_state(store, job.id), store.reason(job.id), store.job(job.id).available_at == at))
+    store.finish(job.id, JobStatus.DONE, {"ok": True})
+    obs.append((_state(store, job.id), store.result(job.id)))
+    obs.append(_error(lambda: store.finish(job.id, JobStatus.QUEUED, {})))
+    obs.append(store.enqueue(_p_link(), now).job_id != job.id)
+    return obs
+
+
+def scenario_run_lifecycle(rig: Rig) -> list[object]:
+    """Paper hold, move validation, outcome, close and failure facts."""
+    store, now = rig.store, rig.now
+    _job, held = _claim_open(rig, _p_link())
+    sub = EnqueueRequest(
+        kind=JobKind.CODE_PULSE, source=RequestSource.SUBMISSION, target_id=P_TARGET
+    )
+    sub_id = _job_id(store.enqueue(sub, now))
+    claimed = store.claim("w2", Pool.GENERAL, now)
+    assert claimed is not None and claimed.id == sub_id
+    run = store.open_run(claimed, now)
+    obs: list[object] = [run.paper_id, run.run_type.value]
+    store.move_run(run.id, "resolving")
+    obs.append(_error(lambda: store.move_run(run.id, "link_check")))
+    obs.append(store.set_run_paper(run.id, P_PAPER))
+    obs.append((store.run(run.id).paper_id, store.job(sub_id).paper_id))
+    obs.append(_error(lambda: store.move_run(held.id, "running")))
+    for stage in ("resolving", "link_check", "reported"):
+        store.move_run(held.id, stage)
+    obs.append(store.run(held.id).stage)
+    totals = RunTotals(elapsed_s=12.5, active_s=10.0, cost_usd=0.25, cpu_s=3.0, tokens={"m": 5})
+    store.close_run(held.id, ClosedReason.REPORTED, None, totals)
+    obs.append(store.closure(held.id) == (None, totals))
+    obs.append(_error(lambda: store.close_run(held.id, ClosedReason.REPORTED, None, totals)))
+    obs.append(_error(lambda: store.move_run(held.id, "reported")))
+    obs.append(_error(lambda: store.set_outcome(held.id, Outcome.REPAIRED, "limits_reached")))
+    store.set_outcome(held.id, Outcome.WORKING, None)
+    obs.append((store.run(held.id).outcome, store.run(held.id).closed_reason))
+    obs.append(_error(lambda: store.set_outcome(held.id, Outcome.WORKING, None)))
+    obs.append(store.set_run_paper(run.id, P_PAPER))
+    store.move_run(run.id, "link_check")
+    obs.append((store.run(run.id).paper_id == P_PAPER, store.job(sub_id).paper_id == P_PAPER))
+    failure = Failure(failed_at=now, stage="resolving", service="svc")
+    store.close_run(run.id, ClosedReason.CHECK_FAILED, failure, RunTotals(elapsed_s=1.0))
+    obs.append(store.closure(run.id) == (failure, RunTotals(elapsed_s=1.0)))
+    return obs
+
+
+SCENARIOS: dict[str, Callable[[Rig], list[object]]] = {
+    "lease_cycle": scenario_lease_cycle,
+    "follow_ups": scenario_follow_ups,
+    "private_key": scenario_private_key,
+    "job_phases": scenario_job_phases,
+    "run_lifecycle": scenario_run_lifecycle,
+    "outcome_before_close": scenario_outcome_before_close,
+}
+
+
+def in_memory_rig() -> Rig:
+    """A rig over the in-memory store as the general pool."""
+    store, _clock = make_store(pool=Pool.GENERAL)
+
+    def key_workers() -> None:
+        store.heartbeat(beat("v", Pool.VERIFIER, DAY))
+        store.heartbeat(beat("r", Pool.REPAIRER, DAY))
+
+    return Rig(store=store, now=DAY, key_workers=key_workers)
+
+
+# What every scenario must return on every store (enum members compare equal to their values).
+EXPECTED_SCENARIOS: dict[str, list[object]] = {
+    "lease_cycle": [
+        ("queued", None, None),
+        True,
+        (True, "w1", 0, True, True),
+        True,
+        (False, True),
+        True,
+        ("link_pulse", "claimed", "queued", 0, "w1", False, False),
+        ("link_pulse", "queued", "queued", 0, None, False, False),
+        0,
+        (1, ("link_pulse", "claimed", "queued", 1, "w4", False, False)),
+    ],
+    "follow_ups": [
+        ("claim_mapping", "verifier", False, 1, True, True, True, True, True, True),
+        True,
+        True,
+        "StoreError",
+        "StoreError",
+        "StoreError",
+        "repairer",
+        ("recipe_learning", "queued", "repairer", 0, None, True, False),
+    ],
+    "private_key": [
+        False,
+        ("refused", "private_key_missing", None),
+        False,
+        True,
+        ("queued", True),
+        True,
+        True,
+    ],
+    "job_phases": [
+        ("queued", False, True, True, 1, None, True),
+        True,
+        True,
+        "LeaseError",
+        (),
+        ("link_pulse", "queued", "route", 0, None, True, False),
+        True,
+        True,
+        (("link_pulse", "deferred", "route", 0, None, True, False), "quota"),
+        True,
+        ("deferred", "quota", True),
+        True,
+        (True, 0),
+        (("link_pulse", "queued", "link_check", 1, None, True, False), "net", True),
+        (("link_pulse", "done", "link_check", 1, None, True, False), {"ok": True}),
+        "StoreError",
+        True,
+    ],
+    "run_lifecycle": [
+        None,
+        "code_pulse",
+        "StoreError",
+        False,
+        (None, None),
+        "StoreError",
+        "reported",
+        True,
+        "StoreError",
+        "StoreError",
+        "OutcomeError",
+        ("working", "reported"),
+        "StoreError",
+        True,
+        (True, True),
+        True,
+    ],
+    "outcome_before_close": [
+        ("repaired", None),
+        "StoreError",
+        ("repaired", "fix_tested", "reported"),
+    ],
+}
+
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_scripted_scenario_on_the_in_memory_store(name: str) -> None:
+    """Covers scheduler-events R1.1, R6.5, R7.3, R13.1, R22.2, R23.5 (parity with Postgres)."""
+    assert SCENARIOS[name](in_memory_rig()) == EXPECTED_SCENARIOS[name]
