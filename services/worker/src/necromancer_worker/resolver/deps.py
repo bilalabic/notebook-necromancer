@@ -19,6 +19,7 @@ from necromancer_worker.resolver.sources import (
     ZenodoSource,
 )
 from necromancer_worker.resolver.store import ResolverStore
+from necromancer_worker.resolver.targets import TargetReader
 
 
 @dataclass(frozen=True)
@@ -49,3 +50,4 @@ class ResolverDeps:
     paper_text_store: BlobStore
     settings: ResolverSettings
     clock: Clock
+    target_reader: TargetReader | None = None

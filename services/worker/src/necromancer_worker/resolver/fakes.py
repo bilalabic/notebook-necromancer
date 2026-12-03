@@ -40,6 +40,7 @@ from necromancer_worker.resolver.store import (
     identity_keys,
     merge_identity,
 )
+from necromancer_worker.resolver.targets import SubunitApproval, TargetRef
 
 type Call = tuple[str, tuple[object, ...]]
 
@@ -319,6 +320,20 @@ def not_configured_sources() -> Sources:
         github=NotConfiguredGitHub(),
         downloader=NotConfiguredDownloader(),
     )
+
+
+class InMemoryTargetReader:
+    """A ``TargetReader`` over dicts."""
+
+    def __init__(self) -> None:
+        self.targets: dict[UUID, TargetRef] = {}
+        self.approvals: dict[UUID, SubunitApproval] = {}
+
+    def target(self, target_id: UUID) -> TargetRef | None:
+        return self.targets.get(target_id)
+
+    def subunit_approval(self, target_id: UUID) -> SubunitApproval | None:
+        return self.approvals.get(target_id)
 
 
 class InMemoryResolverStore:
