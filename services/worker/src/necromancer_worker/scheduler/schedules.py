@@ -46,6 +46,7 @@ _log = logging.getLogger(__name__)
 SCHEDULED_RUN_TYPES: Final[tuple[RunType, ...]] = (RunType.LINK_PULSE, RunType.CODE_PULSE)
 TICK_LOCK: Final = "scheduler-events:tick"
 DIGEST_LOCK: Final = "scheduler-events:digest"
+CATCH_UP_LOCK: Final = "scheduler-events:catch-up"
 DEFAULT_DIGEST_WINDOW: Final = timedelta(minutes=SchedulerSettings().notify_digest_window_min)
 
 
@@ -234,6 +235,63 @@ def tick(store: ScheduleStore, catalog: TargetCatalog, now: datetime) -> TickRep
         return TickReport(enqueued=tuple(enqueued), recomputed=len(changed))
 
 
+def missed_rows(
+    rows: Sequence[ScheduleRow], targets: Mapping[str, TargetFacts], now: datetime
+) -> list[ScheduleRow]:
+    """Return rows whose ``last_completed_at`` + frequency is before ``now`` (R10.1, R10.2).
+
+    Only schedulable catalog targets count, so a submission target never does (R22.4). The
+    stored ``next_due_at`` is ignored: a row with no due time is a check in flight that never
+    completed, and catch-up covers it (R10.1).
+    """
+    now = ensure_aware(now)
+    missed: list[ScheduleRow] = []
+    for row in rows:
+        facts = targets.get(row.target_id)
+        if facts is None or not facts.schedulable or row.run_type not in SCHEDULED_RUN_TYPES:
+            continue
+        if row.last_completed_at is None:
+            continue
+        if ensure_aware(row.last_completed_at) + facts.interval(row.run_type) < now:
+            missed.append(row)
+    return missed
+
+
+def catch_up(store: ScheduleStore, catalog: TargetCatalog, now: datetime) -> TickReport:
+    """Enqueue one ``target_check`` with source ``catch_up`` per missed target and run type.
+
+    Covers R10.1-R10.4, R22.4. However many intervals were missed, one job is enqueued (R10.2).
+    Enqueue deduplicates against a queued, claimed or deferred check of the same target and
+    run type, so a repeated call adds nothing while one is open (R10.3). Run at worker start and
+    on every tick; it needs no Crew (R10.4). The schedule rows are not changed.
+    """
+    now = ensure_aware(now)
+    with store.lock(CATCH_UP_LOCK) as acquired:
+        if not acquired:
+            return TickReport(locked_out=True)
+        enqueued: list[tuple[str, RunType, str]] = []
+        for row in missed_rows(list(store.schedule_rows()), catalog.targets(), now):
+            result = store.enqueue(
+                EnqueueRequest(
+                    kind=JobKind.TARGET_CHECK,
+                    source=RequestSource.CATCH_UP,
+                    target_id=row.target_id,
+                    payload={"run_type": row.run_type.value},
+                ),
+                now,
+            )
+            if result.job_id is None:
+                _log.warning(
+                    "catch-up check refused for %s %s: %s",
+                    row.target_id,
+                    row.run_type.value,
+                    result.reason,
+                )
+                continue
+            enqueued.append((row.target_id, row.run_type, result.job_id))
+        return TickReport(enqueued=tuple(enqueued))
+
+
 def digest_tick(
     store: ScheduleStore,
     catalog: TargetCatalog,
@@ -380,7 +438,11 @@ class InMemoryScheduleStore:
 
 # -- Postgres ------------------------------------------------------------------------------
 
-_LOCK_KEYS: Final[Mapping[str, int]] = {TICK_LOCK: 7_302_301, DIGEST_LOCK: 7_302_302}
+_LOCK_KEYS: Final[Mapping[str, int]] = {
+    TICK_LOCK: 7_302_301,
+    DIGEST_LOCK: 7_302_302,
+    CATCH_UP_LOCK: 7_302_303,
+}
 
 
 class PgTargetCatalog:
