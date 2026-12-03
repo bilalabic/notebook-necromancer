@@ -275,6 +275,11 @@ class FakeCodePulseStore:
 
     def delete_run_rows(self, run_id: str) -> int:
         removed = 0
+        lock = self.runs[run_id].lock_hash if run_id in self.runs else None
+        env = self.environments.get(lock) if lock is not None else None
+        if env is not None and env.confidential:
+            del self.environments[env.lock_hash]
+            removed += 1
         for table in (self.cells, self.notebooks, self.skipped_notebooks, self.runs):
             if table.pop(run_id, None) is not None:
                 removed += 1
