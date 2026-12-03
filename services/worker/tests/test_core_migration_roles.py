@@ -57,14 +57,19 @@ def _usage(conn: psycopg.Connection[tuple[object, ...]], role: str, schema: str)
 
 
 @pytest.mark.db
-def test_roles_and_usage_after_double_apply() -> None:
-    """Covers worker-foundation R7."""
+def test_roles_and_usage_after_double_apply(tmp_path: Path) -> None:
+    """Covers worker-foundation R7.
+
+    R7.4 makes only the foundation migration re-runnable, so the second run applies that file
+    alone on top of every migration.
+    """
+    (tmp_path / MIGRATION.name).write_bytes(MIGRATION.read_bytes())
     with (
         fresh_database(os.environ["NECRO_TEST_DATABASE_URL"]) as url,
         psycopg.connect(url) as conn,
     ):
         apply_migrations(conn)
-        apply_migrations(conn)
+        assert apply_migrations(conn, tmp_path) == [MIGRATION.name]
         found = {
             r[0]
             for r in conn.execute(
