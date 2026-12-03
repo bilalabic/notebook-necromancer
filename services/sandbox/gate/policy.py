@@ -31,6 +31,7 @@ ALLOWED_TOP_KEYS = frozenset(
 ALLOWED_HOST_KEYS = frozenset(
     {
         "ReadonlyRootfs",
+        "Privileged",
         "CapDrop",
         "SecurityOpt",
         "NetworkMode",
@@ -95,6 +96,8 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _USER = re.compile(r"(\d{1,9})(?::(\d{1,9}))?")
 _ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
 _TMPFS_OPTS = re.compile(r"[a-z0-9_=,]*")
+_HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+LOOPBACK = "127.0.0.1"
 
 
 def _is_int(v: object) -> TypeGuard[int]:
@@ -186,6 +189,8 @@ def _check_host(host: object, cfg: GatePolicyConfig) -> str | None:
         return f"HostConfig key not allowed: {sorted(extra)[0]}"
     if host.get("ReadonlyRootfs") is not True:
         return "ReadonlyRootfs must be true"
+    if "Privileged" in host and host["Privileged"] is not False:
+        return "Privileged must be false"
     if host.get("CapDrop") != ["ALL"]:
         return 'CapDrop must be ["ALL"]'
     if host.get("SecurityOpt") != ["no-new-privileges"]:
@@ -234,8 +239,25 @@ def _check_host(host: object, cfg: GatePolicyConfig) -> str | None:
             return err
     if "AutoRemove" in host and not isinstance(host["AutoRemove"], bool):
         return "AutoRemove must be a bool"
-    if "ExtraHosts" in host and host["ExtraHosts"] not in ([], None):
-        return "ExtraHosts not allowed"
+    if "ExtraHosts" in host:
+        err = _check_extra_hosts(host["ExtraHosts"])
+        if err:
+            return err
+    return None
+
+
+def _check_extra_hosts(hosts: object) -> str | None:
+    """Only ``<hostname>:127.0.0.1`` entries (the loopback data server) are allowed."""
+    if hosts is None:
+        return None
+    if not isinstance(hosts, list):
+        return "ExtraHosts must be a list"
+    for entry in hosts:
+        if not isinstance(entry, str):
+            return "ExtraHosts entry must be a string"
+        name, _, address = entry.rpartition(":")
+        if not _HOSTNAME.fullmatch(name) or address != LOOPBACK:
+            return "ExtraHosts entry must map a host name to 127.0.0.1"
     return None
 
 

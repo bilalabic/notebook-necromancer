@@ -7,7 +7,9 @@ reads the run's ``/out`` directory, applies the size limits and the file allow-l
 
 Failure classes (R14.6, R14.7): an unreachable engine or blob store gives
 ``infrastructure``; a failing cell gives ``code``; a runner crash or a failed install gives
-``environment``; a wall-time overrun gives ``code`` with ``stopped_by="time_limit"``.
+``environment``; a wall-time overrun gives ``code`` with ``stopped_by="time_limit"``; a notebook
+whose ``/out`` directory grows past ``SandboxSettings.out_max_mb`` is removed and gives ``code``
+with ``stopped_by="disk_limit"``.
 """
 
 from __future__ import annotations
@@ -15,8 +17,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -29,6 +33,7 @@ from necromancer_worker.code_pulse.sandbox.engine import (
     ContainerEngine,
     EngineError,
     ImageMissing,
+    WaitResult,
 )
 from necromancer_worker.code_pulse.sandbox.spec import (
     DEFAULT_NOTEBOOK_CMD,
@@ -60,6 +65,7 @@ log = logging.getLogger(__name__)
 ERROR_CLASS_CODE = "code"
 ERROR_CLASS_ENVIRONMENT = "environment"
 STOPPED_TIME_LIMIT = "time_limit"
+STOPPED_DISK_LIMIT = "disk_limit"
 STOPPED_ENGINE = "engine_unavailable"
 
 EXECUTED_NAME = "executed.ipynb"
@@ -134,6 +140,11 @@ class SandboxSettings:
     probe_wall_s: int = 60
     output_max_kb: int = 1024
     file_max_mb: int = 20
+    # Cap on the total size of a notebook container's /out directory, checked on the worker
+    # side every `out_poll_s` seconds while the container runs (the /out volume mount has no
+    # size limit of its own). Over the cap the container is removed: stopped_by "disk_limit".
+    out_max_mb: int = 512
+    out_poll_s: float = 2.0
     file_types: tuple[str, ...] = ("png", "jpg", "svg", "pdf")
     log_max_bytes: int = 4 * _MB
     proxy_url: str = "http://egress:3128"
@@ -146,6 +157,10 @@ class SandboxSettings:
             memory_bytes=self.memory_mb * _MB,
             disk_bytes=self.disk_mb * _MB,
         )
+
+    @property
+    def out_max_bytes(self) -> int:
+        return self.out_max_mb * _MB
 
     def wall_s(self, level: int) -> int:
         """Total wall time of one container for a verification level (1, 2 or 3)."""
@@ -212,6 +227,89 @@ class _Finished:
     exit_code: int | None
     timed_out: bool
     logs: str
+    stopped_by: str | None = None
+
+
+def directory_size(path: Path, stop_above: int | None = None) -> int:
+    """Total bytes of the regular files under `path`; symlinks are not followed.
+
+    Unreadable or vanishing entries count as zero. With `stop_above` the walk ends as soon as
+    the total passes that value, which bounds the cost of checking a directory that keeps growing.
+    """
+    total = 0
+    pending = [path]
+    while pending:
+        current = pending.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+                    if stop_above is not None and total > stop_above:
+                        return total
+        except OSError:
+            continue
+    return total
+
+
+class _DiskWatch:
+    """Removes a running container whose `/out` directory grows past a size cap.
+
+    A thread polls the directory on the worker side while the runner blocks in ``wait``.
+    Removing the container makes ``wait`` return; ``removed`` tells the runner why.
+    """
+
+    def __init__(
+        self,
+        engine: ContainerEngine,
+        container_id: str,
+        directory: Path,
+        max_bytes: int,
+        interval_s: float,
+        log_max_bytes: int,
+    ) -> None:
+        self._engine = engine
+        self._container_id = container_id
+        self._directory = directory
+        self._max_bytes = max_bytes
+        self._interval_s = max(interval_s, 0.001)
+        self._log_max_bytes = log_max_bytes
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="out-size-watch", daemon=True)
+        self.exceeded = False
+        self.removed = False
+        self.logs = ""
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._interval_s):
+            if directory_size(self._directory, self._max_bytes) <= self._max_bytes:
+                continue
+            self.exceeded = True
+            try:  # the logs are gone once the container is removed
+                self.logs = self._engine.logs(self._container_id, self._log_max_bytes)
+            except EngineError:
+                log.warning("reading logs before the disk-limit removal failed", exc_info=True)
+            try:
+                self._engine.remove(self._container_id)
+            except EngineError:
+                log.warning("container removal after the disk limit failed", exc_info=True)
+                continue
+            self.removed = True
+            return
 
 
 class SandboxRunner:
@@ -231,16 +329,45 @@ class SandboxRunner:
 
     # -- container lifecycle -------------------------------------------------
 
-    def _run_container(self, spec: ContainerSpec, wall_s: float) -> _Finished:
-        """Create, start, wait and read logs; the container is always removed."""
+    def _run_container(
+        self, spec: ContainerSpec, wall_s: float, out_dir: Path | None = None
+    ) -> _Finished:
+        """Create, start, wait and read logs; the container is always removed.
+
+        With `out_dir` (the worker-side path of the container's /out) its size is checked
+        while the container runs; over `out_max_mb` the container is removed.
+        """
         container_id: str | None = None
+        watch: _DiskWatch | None = None
         try:
             container_id = self._engine.create(spec)
+            if out_dir is not None:
+                watch = _DiskWatch(
+                    self._engine,
+                    container_id,
+                    out_dir,
+                    self._settings.out_max_bytes,
+                    self._settings.out_poll_s,
+                    self._settings.log_max_bytes,
+                )
+                watch.start()
             self._engine.start(container_id)
-            waited = self._engine.wait(container_id, wall_s)
+            try:
+                waited = self._engine.wait(container_id, wall_s)
+            except EngineError:
+                if watch is None or not watch.exceeded:
+                    raise
+                waited = WaitResult(exit_code=None)  # removed under the wait
+            if watch is not None:
+                watch.stop()
+            if watch is not None and watch.removed:  # the container was removed by the watch
+                stopped = None if waited.timed_out else STOPPED_DISK_LIMIT
+                return _Finished(waited.exit_code, waited.timed_out, watch.logs, stopped)
             logs = self._engine.logs(container_id, self._settings.log_max_bytes)
             return _Finished(waited.exit_code, waited.timed_out, logs)
         finally:
+            if watch is not None:
+                watch.stop()
             if container_id is not None:
                 try:
                     self._engine.remove(container_id)
@@ -332,11 +459,11 @@ class SandboxRunner:
             cmd=(*DEFAULT_NOTEBOOK_CMD, *((req.notebook,) if req.notebook else ())),
         )
         try:
-            done = self._run_container(spec, settings.wall_s(req.level))
+            done = self._run_container(spec, settings.wall_s(req.level), req.out_dir)
         except EngineError as exc:
             log.warning("notebook container failed: %s", type(exc).__name__)
             return self._result(req, (), exc.error_class, STOPPED_ENGINE)
-        stopped_by = STOPPED_TIME_LIMIT if done.timed_out else None
+        stopped_by = STOPPED_TIME_LIMIT if done.timed_out else done.stopped_by
         try:
             return self._collect(req, done, stopped_by)
         except Exception:
@@ -423,7 +550,7 @@ class SandboxRunner:
         notebook_key, truncated = self._store_notebook(out / EXECUTED_NAME, prefix)
         files, over = self._store_files(out / FILES_DIR, prefix)
         failed = any(r.status in (CellStatus.ERROR, CellStatus.TIMEOUT) for r in records)
-        if stopped_by == STOPPED_TIME_LIMIT:
+        if stopped_by in (STOPPED_TIME_LIMIT, STOPPED_DISK_LIMIT):
             error_class: str | None = ERROR_CLASS_CODE
         elif done.exit_code == 0:
             error_class = None

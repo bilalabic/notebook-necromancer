@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from necromancer_worker.code_pulse.sandbox.runner import (
     SampleRequest,
     SandboxRunner,
     SandboxSettings,
+    directory_size,
     key_path,
     key_segment,
 )
@@ -479,3 +481,89 @@ def test_fake_sandbox_runner_scripts_results(tmp_path: Path) -> None:
     assert down.run_notebook(req).error_class == "infrastructure"
     assert down.run_install(_install()).error_class == "infrastructure"
     assert down.probe_images([IMAGE]) == {IMAGE: False}
+
+
+class _GrowingEngine(FakeContainerEngine):
+    """Writes `size` bytes under /out at start and blocks in wait until the container is removed."""
+
+    def __init__(
+        self, out: Path, size: int, *, wait_fails: bool = False, logs: dict[str, str] | None = None
+    ) -> None:
+        super().__init__(logs=logs)
+        self.removed = threading.Event()
+        self.removed_during_wait = False
+        self._out = out
+        self._size = size
+        self._wait_fails = wait_fails
+        self.on_start = self._grow
+
+    def _grow(self, spec: ContainerSpec) -> None:
+        files = self._out / "files"
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "big.bin").write_bytes(b"x" * self._size)
+
+    def wait(self, container_id: str, timeout_s: float) -> WaitResult:
+        self.wait_timeouts.append(timeout_s)
+        self.operations.append(("wait", container_id))
+        assert self.removed.wait(timeout=30), "the disk watch never removed the container"
+        self.removed_during_wait = True
+        if self._wait_fails:
+            raise EngineUnavailable("container is gone")
+        return WaitResult(exit_code=137)
+
+    def remove(self, container_id: str) -> None:
+        super().remove(container_id)
+        self.removed.set()
+
+
+DISK = SandboxSettings(
+    output_max_kb=1, file_max_mb=1, log_max_bytes=4096, out_max_mb=1, out_poll_s=0.01
+)
+
+
+@pytest.mark.parametrize("wait_fails", [False, True])
+def test_out_dir_over_the_cap_removes_the_container(tmp_path: Path, wait_fails: bool) -> None:
+    """Covers code-pulse R12.3 (disk limit): /out is capped outside the container."""
+    req = _request(tmp_path)
+    engine = _GrowingEngine(
+        req.out_dir, DISK.out_max_bytes + 1, wait_fails=wait_fails, logs={"fake-1": "partial log"}
+    )
+    blob = MemoryBlob()
+    result = _runner(engine, blob, DISK).run_notebook(req)
+    assert engine.removed_during_wait
+    assert result.stopped_by == "disk_limit"
+    assert result.error_class == "code"
+    assert result.records == ()
+    ops = [op for op, _ in engine.operations]
+    assert ops.index("logs") < ops.index("remove")  # the log is read before the removal
+    assert ("remove", "fake-1") in engine.operations
+    assert "partial log" in blob.text()
+    assert not req.out_dir.exists()
+
+
+def test_disk_cap_is_a_setting_with_a_default() -> None:
+    """Covers code-pulse R12.3."""
+    defaults = SandboxSettings()
+    assert defaults.out_max_mb == 512
+    assert defaults.out_max_bytes == 512 * 1024 * 1024
+    assert defaults.out_poll_s > 0
+
+
+def test_directory_size_counts_regular_files_only(tmp_path: Path) -> None:
+    """Covers code-pulse R12.3."""
+    assert directory_size(tmp_path / "missing") == 0
+    (tmp_path / "a").write_bytes(b"x" * 10)
+    (tmp_path / "sub" / "deeper").mkdir(parents=True)
+    (tmp_path / "sub" / "b").write_bytes(b"x" * 20)
+    (tmp_path / "sub" / "deeper" / "c").write_bytes(b"x" * 30)
+    assert directory_size(tmp_path) == 60
+    assert directory_size(tmp_path, stop_above=15) > 15
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / "huge").write_bytes(b"x" * 1000)
+    try:
+        (tmp_path / "link").symlink_to(outside, target_is_directory=True)
+        (tmp_path / "filelink").symlink_to(outside / "huge")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available here")
+    assert directory_size(tmp_path) == 60  # symlinks are never followed

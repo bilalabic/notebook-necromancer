@@ -207,6 +207,7 @@ def _mutations() -> list[tuple[list[str], Any]]:
         ([h, "Tmpfs"], {"/tmp": "suid"}),
         ([h, "Tmpfs"], {"tmp": "size=1"}),
         ([h, "ExtraHosts"], ["evil:1.2.3.4"]),
+        ([h, "Privileged"], True),
         ([h, "AutoRemove"], "yes"),
         ([h, "AutoRemove"], 1),
     ]
@@ -245,7 +246,6 @@ def test_missing_required_keys_refused() -> None:
 
 
 DANGEROUS = [
-    "Privileged",
     "CapAdd",
     "Devices",
     "Binds",
@@ -291,3 +291,59 @@ def test_bad_bodies_refused() -> None:
     assert not create(None).allowed
     d = decide("POST", "/containers/create", {"platform": "x"}, valid_body(), lambda _i: None, CFG)
     assert not d.allowed
+
+
+def _with_host(key: str, value: Any) -> dict[str, Any]:
+    body = valid_body()
+    body["HostConfig"][key] = value
+    return body
+
+
+def test_privileged_allowed_only_when_exactly_false() -> None:
+    """Covers code-pulse R12.4: the spec builders send Privileged false."""
+    assert create(_with_host("Privileged", False)).allowed
+    bad_values: list[Any] = [True, 0, 1, "false", "true", None, [], {}]
+    for value in bad_values:
+        assert not create(_with_host("Privileged", value)).allowed, value
+    assert create(json.dumps(_with_host("Privileged", False)).encode()).allowed
+    assert not create(json.dumps(_with_host("Privileged", True)).encode()).allowed
+
+
+def test_extra_hosts_allow_only_loopback_entries() -> None:
+    """Covers code-pulse R12.4 and Decision 3: host names map to 127.0.0.1 only."""
+    for entries in (
+        [],
+        None,
+        ["data.example.org:127.0.0.1"],
+        ["a:127.0.0.1", "b.example.org:127.0.0.1", "x-1.y:127.0.0.1"],
+    ):
+        assert create(_with_host("ExtraHosts", entries)).allowed, entries
+
+
+def test_extra_hosts_other_entries_refused() -> None:
+    """Covers code-pulse R12.4 and Decision 3."""
+    refused: list[Any] = [
+        ["evil:127.0.0.2"],
+        ["evil:1.2.3.4"],
+        ["evil:host-gateway"],
+        ["evil:0.0.0.0"],
+        ["evil:::1"],
+        ["evil:127.0.0.1:80"],
+        ["evil:127.0.0.10"],
+        ["bad host:127.0.0.1"],
+        ["-x.org:127.0.0.1"],
+        ["x.org-:127.0.0.1"],
+        [":127.0.0.1"],
+        ["127.0.0.1"],
+        ["a:b:127.0.0.1"],
+        ["a:127.0.0.1\n"],
+        ["a\n:127.0.0.1"],
+        ["ok:127.0.0.1", "evil:10.0.0.1"],
+        ["ok:127.0.0.1", 5],
+        "ok:127.0.0.1",
+        {"ok": "127.0.0.1"},
+        [None],
+        5,
+    ]
+    for entries in refused:
+        assert not create(_with_host("ExtraHosts", entries)).allowed, entries

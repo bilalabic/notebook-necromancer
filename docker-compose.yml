@@ -41,6 +41,10 @@ services:
       context: ./services/sandbox
       dockerfile: gate.Dockerfile
     image: notebook-necromancer/gate:local
+    environment:
+      # Image allow-list: the sandbox tags code-pulse starts (DEFAULT_PYTHON_IMAGES, py3.7-py3.12).
+      NECRO_GATE_IMAGES: >-
+        notebook-necromancer/sandbox:py3.7,notebook-necromancer/sandbox:py3.8,notebook-necromancer/sandbox:py3.9,notebook-necromancer/sandbox:py3.10,notebook-necromancer/sandbox:py3.11,notebook-necromancer/sandbox:py3.12
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:

@@ -133,7 +133,7 @@ def test_deletes_owned_files_and_rows(tmp_path: Path) -> None:
     assert result.environment_deleted
     assert result.deleted_objects == 7
     extras = store.extras[RUN]
-    assert extras["deletion_state"] == "deleted"
+    assert extras["deletion_state"] == "done"
     assert extras["deleted_objects"] == 7
     assert extras["deleted_at"] == result.deleted_at
 
@@ -162,7 +162,7 @@ def test_failure_keeps_pending_and_retry_succeeds(tmp_path: Path) -> None:
     assert RUN in store.cells
     blob.fail_prefix = None
     cleanup_confidential_run(RUN, deps)
-    assert store.extras[RUN]["deletion_state"] == "deleted"
+    assert store.extras[RUN]["deletion_state"] == "done"
     assert RUN not in store.cells
 
 

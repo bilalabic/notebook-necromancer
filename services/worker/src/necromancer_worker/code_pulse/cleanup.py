@@ -21,7 +21,7 @@ from necromancer_worker.code_pulse.ports import CodePulseStore
 logger = logging.getLogger(__name__)
 
 STATE_PENDING = "pending"
-STATE_DELETED = "deleted"
+STATE_DONE = "done"
 
 
 class CleanupBlobStore(Protocol):
@@ -133,7 +133,7 @@ def cleanup_confidential_run(run_id: str, deps: CleanupDeps) -> CleanupResult:
     deleted_at = deps.now()
     deps.store.update_code_run(
         run_id,
-        deletion_state=STATE_DELETED,
+        deletion_state=STATE_DONE,
         deleted_at=deleted_at,
         deleted_objects=objects,
     )

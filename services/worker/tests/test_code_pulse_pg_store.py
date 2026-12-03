@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from necromancer_worker.code_pulse.cleanup import CleanupDeps, cleanup_confidential_run
 from necromancer_worker.code_pulse.pg_store import PgCodePulseStore
 from necromancer_worker.code_pulse.types import (
     Cell,
@@ -301,3 +302,56 @@ def test_delete_run_rows_leaves_other_runs(store: PgCodePulseStore) -> None:
     assert store.find_environment("other-h") is not None
     assert store.code_run(mine).achieved_level == 1  # the run record stays for the report
     assert store.delete_run_rows(mine) == 0
+
+
+class _KeepBlob:
+    """Minimal blob store for the cleanup: one snapshot object, nothing else."""
+
+    def __init__(self, keys: set[str]) -> None:
+        self.keys = keys
+
+    def exists(self, key: str) -> bool:
+        return key in self.keys
+
+    def delete(self, key: str) -> None:
+        self.keys.discard(key)
+
+    def delete_prefix(self, prefix: str) -> int:
+        return 0
+
+
+@db
+def test_confidential_cleanup_final_state_passes_the_check(store: PgCodePulseStore) -> None:
+    """Covers code-pulse R19: the final deletion state is one the migration allows."""
+    run = _rid()
+    store.put_cells(run, _cells(), ["nb/a.ipynb"], [])
+    store.update_code_run(run, lock_hash="conf-h")
+    env = EnvironmentRecord("conf-h", "3.9", "linux/amd64", None, (), (), None, "ready", True)
+    assert store.claim_environment_build("conf-h", run) is True
+    store.save_environment(env)
+    when = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
+    blob = _KeepBlob({f"runs/{run}/snapshot.tar"})
+    deps = CleanupDeps(blob=blob, store=store, confidential=True, now=lambda: when)
+
+    result = cleanup_confidential_run(run, deps)
+
+    conn: Any = store._conn
+    row = conn.execute(
+        "select deletion_state, deleted_at, deleted_objects from engine.code_runs "
+        "where run_id = %s::uuid",
+        [run],
+    ).fetchone()
+    conn.commit()
+    assert row == ("done", when, result.deleted_objects)
+    assert result.deleted_objects == 1
+    assert blob.keys == set()
+    assert _count(store, "cells", "run_id", run) == 0
+
+
+@db
+def test_deletion_state_check_refuses_unknown_values(store: PgCodePulseStore) -> None:
+    """Covers code-pulse R19: only none, pending and done are stored."""
+    run = _rid()
+    with pytest.raises(Exception, match="deletion_state"):
+        store.update_code_run(run, deletion_state="deleted")
+    store.update_code_run(run, deletion_state="done")  # the connection is usable afterwards

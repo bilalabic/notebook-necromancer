@@ -32,6 +32,21 @@ def test_gate_is_only_service_with_socket(compose: dict[str, Any]) -> None:
     assert compose["services"]["gate"]["restart"] == "unless-stopped"
 
 
+def test_gate_image_allow_list_matches_python_images(compose: dict[str, Any]) -> None:
+    """Covers code-pulse R12.4: the production gate allows exactly the sandbox image tags."""
+    from necromancer_worker.code_pulse.stage import (
+        DEFAULT_IMAGE_REPOSITORY,
+        DEFAULT_PYTHON_IMAGES,
+    )
+
+    raw = compose["services"]["gate"]["environment"]["NECRO_GATE_IMAGES"]
+    listed = [part.strip() for part in raw.split(",")]
+    expected = [f"{DEFAULT_IMAGE_REPOSITORY}:py{version}" for version in DEFAULT_PYTHON_IMAGES]
+    assert listed == expected
+    assert listed[0] == "notebook-necromancer/sandbox:py3.7"
+    assert listed[-1] == "notebook-necromancer/sandbox:py3.12"
+
+
 def test_egress_service(compose: dict[str, Any]) -> None:
     """Covers code-pulse R9.7."""
     egress = compose["services"]["egress"]
