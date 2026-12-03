@@ -56,6 +56,7 @@ class PaperMetadata:
     authorships: tuple[AuthorshipRecord, ...] = ()
     referenced_urls: tuple[str, ...] = ()
     open_access_pdf_url: str | None = None
+    supplementary_urls: tuple[str, ...] = ()
 
     def to_record(self, *, confidential: bool = False) -> PaperRecord:
         return PaperRecord(
@@ -184,4 +185,5 @@ def resolve_paper_metadata(
         authorships=_authorships(work) if work is not None else (),
         referenced_urls=work.referenced_urls if work is not None else (),
         open_access_pdf_url=work.open_access_pdf_url if work is not None else None,
+        supplementary_urls=work.supplementary_urls if work is not None else (),
     )

@@ -55,6 +55,7 @@ class OpenAlexWork:
     authorships: tuple[OpenAlexAuthorship, ...] = ()
     referenced_urls: tuple[str, ...] = ()
     open_access_pdf_url: str | None = None
+    supplementary_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,8 @@ class CrossrefWork:
     published_precision: DatePrecision | None
     link_urls: tuple[str, ...] = ()
     relation_urls: tuple[str, ...] = ()
+    dataset_urls: tuple[str, ...] = ()
+    supplementary_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

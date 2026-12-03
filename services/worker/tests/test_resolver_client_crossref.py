@@ -74,6 +74,7 @@ def test_fields_are_mapped(tmp_path: Path) -> None:
         published_precision=DatePrecision.MONTH,
         link_urls=("https://example.org/full.pdf",),
         relation_urls=("https://doi.org/10.5555/data.1", "https://example.org/code"),
+        supplementary_urls=("https://doi.org/10.5555/data.1", "https://example.org/code"),
     )
     assert str(env.requests[0].url) == f"https://api.crossref.org/works/{DOI}"
 

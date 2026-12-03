@@ -79,6 +79,28 @@ def _relations(message: dict[str, Any]) -> tuple[str, ...]:
     return tuple(out)
 
 
+_DATASET_RELATIONS = frozenset({"has-dataset"})
+_SUPPLEMENT_RELATIONS = frozenset({"is-supplemented-by", "has-supplement"})
+
+
+def _relations_of(message: dict[str, Any], kinds: frozenset[str]) -> tuple[str, ...]:
+    relation = message.get("relation")
+    if not isinstance(relation, dict):
+        return ()
+    out: list[str] = []
+    for name, items in relation.items():
+        if name not in kinds or not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            ident = item["id"]
+            if item.get("id-type") == "doi" and not ident.lower().startswith("http"):
+                ident = f"https://doi.org/{ident}"
+            out.append(ident)
+    return tuple(out)
+
+
 def parse_work(doi: str, message: dict[str, Any]) -> CrossrefWork:
     """Map a Crossref ``message`` object to ``CrossrefWork``."""
     titles = message.get("title")
@@ -93,6 +115,8 @@ def parse_work(doi: str, message: dict[str, Any]) -> CrossrefWork:
         published_precision=precision,
         link_urls=_links(message),
         relation_urls=_relations(message),
+        dataset_urls=_relations_of(message, _DATASET_RELATIONS),
+        supplementary_urls=_relations_of(message, _SUPPLEMENT_RELATIONS),
     )
 
 
