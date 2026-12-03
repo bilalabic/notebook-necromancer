@@ -47,6 +47,7 @@ Run from the repo root in PowerShell.
 
 ```powershell
 uv sync                                   # repo dev tools
+python scripts/verify.py                  # every Python and web check below in one command (CI, night shift)
 uv run ruff check .                       # lint
 uv run ruff format --check .              # format check (drop --check to fix)
 uv run mypy scripts                       # type check (strict)
@@ -60,7 +61,7 @@ docker compose config                     # validate compose
 docker compose up --build                 # run the engine
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same checks and skips projects that are still empty.
+CI (`.github/workflows/ci.yml`) runs the repo rules and then `python scripts/verify.py`, which skips projects that are still empty; it provides a Postgres service (`NECRO_TEST_DATABASE_URL`) for tests marked `db`. Tests marked `docker` run only where `NECRO_DOCKER_TESTS=1` is set, in a separate CI job that starts the compose test stack.
 
 ## Code style
 
