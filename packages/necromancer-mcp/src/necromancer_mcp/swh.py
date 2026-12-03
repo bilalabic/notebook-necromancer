@@ -200,15 +200,18 @@ class SoftwareHeritageClient:
     def _provenance(self, request_url: str) -> Provenance:
         return Provenance(SOURCE, request_url, self._now(), False)
 
+    def _auth(self, url: str) -> dict[str, str] | None:
+        """Bearer header for Software Heritage API URLs only; None otherwise (R12.5)."""
+        token = self._settings.swh_api_token
+        if token and _is_api_url(url):
+            return {"Authorization": f"Bearer {token.get()}"}
+        return None
+
     def _get(
         self, url: str, params: dict[str, str] | None = None
     ) -> FetchOk[tuple[JsonValue, str | None]] | NotFound | Unavailable:
         """GET one API URL. The bearer token goes only to the Software Heritage host (R12.5)."""
-        headers: dict[str, str] | None = None
-        token = self._settings.swh_api_token
-        if token and _is_api_url(url):
-            headers = {"Authorization": f"Bearer {token.get()}"}
-        outcome = self._fetcher.get_json_linked(RATE_KEY, url, params, headers)
+        outcome = self._fetcher.get_json_linked(RATE_KEY, url, params, self._auth(url))
         if isinstance(outcome, FetchOk):
             return outcome
         return _relabel(outcome)
@@ -418,7 +421,7 @@ class SoftwareHeritageClient:
         if not valid.startswith("swh:1:dir:"):
             return InvalidInput("swhid", "expected a directory SWHID (swh:1:dir:...)")
         endpoint = f"{API_BASE}/vault/flat/{valid}/"
-        cooked = self._fetcher.post_json(RATE_KEY, endpoint)
+        cooked = self._fetcher.post_json(RATE_KEY, endpoint, self._auth(endpoint))
         if not isinstance(cooked, FetchOk):
             return _relabel(cooked)
         status: JsonValue = cooked.value
@@ -437,7 +440,11 @@ class SoftwareHeritageClient:
                 if not (isinstance(fetch_url, str) and _is_api_url(fetch_url)):
                     return _bad()
                 saved = self._fetcher.download(
-                    RATE_KEY, fetch_url, dest, self._settings.max_download_bytes
+                    RATE_KEY,
+                    fetch_url,
+                    dest,
+                    self._settings.max_download_bytes,
+                    self._auth(fetch_url),
                 )
                 if not isinstance(saved, FetchOk):
                     return _relabel(saved)

@@ -305,11 +305,20 @@ class Fetcher:
         """GET and return the body as text (R9.1)."""
         return self._run(source, "GET", url, params, None, self._policy.timeout_s, _read_text)
 
-    def post_json(self, source: str, url: str) -> FetchOutcome[JsonValue]:
+    def post_json(
+        self, source: str, url: str, headers: Mapping[str, str] | None = None
+    ) -> FetchOutcome[JsonValue]:
         """POST with no body; only the Software Heritage Vault uses it (R12.2)."""
-        return self._run(source, "POST", url, None, None, self._policy.timeout_s, _read_json)
+        return self._run(source, "POST", url, None, headers, self._policy.timeout_s, _read_json)
 
-    def download(self, source: str, url: str, dest: Path, max_bytes: int) -> FetchOutcome[Path]:
+    def download(
+        self,
+        source: str,
+        url: str,
+        dest: Path,
+        max_bytes: int,
+        headers: Mapping[str, str] | None = None,
+    ) -> FetchOutcome[Path]:
         """Stream to `<dest>.part`, delete it above `max_bytes`, rename on success (R6.4, R9.3)."""
         part = dest.with_name(dest.name + ".part")
         try:
@@ -332,7 +341,9 @@ class Fetcher:
                 raise
             return dest
 
-        outcome = self._run(source, "GET", url, None, None, self._policy.download_timeout_s, handle)
+        outcome = self._run(
+            source, "GET", url, None, headers, self._policy.download_timeout_s, handle
+        )
         part.unlink(missing_ok=True)
         return outcome
 
