@@ -293,7 +293,7 @@ class ResolverStages:
     run_institution_search: Callable[[StageContext], StageResult]
 ```
 
-Each function reads its input from worker-foundation's `StageContext`: `run_resolving` uses the run's paper ID (and, for a confidential submission run, `payload` holding the `SubmissionPayload` fields); `run_resolve_target` uses `StageContext.target_id`; `run_institution_search` uses the job ID and `payload` (`{"ror_id": ...}` or `{"name": ...}`). A missing `target_id` or a malformed `payload` returns `failed` with error class `code` and reason `invalid_job_input`. Each returns `StageResult`:
+Each function reads its input from worker-foundation's `StageContext`: `run_resolving` uses the run's paper ID (and, for a confidential submission run, `payload` holding the `SubmissionPayload` fields; such a run has no paper ID yet, so its `StageResult` carries the created or matched paper's ID in `details["paper_id"]`, and attached code files become one `code` artifact with source `other` and URL `necro-intake://<intake_id>/code/`); `run_resolve_target` uses `StageContext.target_id`; `run_institution_search` uses the job ID and `payload` (`{"ror_id": ...}` or `{"name": ...}`). A missing `target_id` or a malformed `payload` returns `failed` with error class `code` and reason `invalid_job_input`. Each returns `StageResult`:
 
 | Resolver result | `StageResult.outcome` | `error_class` | `reason_code` |
 | --- | --- | --- | --- |

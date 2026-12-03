@@ -230,6 +230,7 @@ def fetch_snapshot(ctx: StageContext, ports: Ports, *, retry_after_outage: bool)
 ```
 
 - `choose_revision`: commit dates are normalised to UTC first; last commit with `committed_at.astimezone(UTC).date() <= publication_date`; else the earliest commit with reason `no_commit_before_publication`; empty history -> `CURRENT`.
+- A code artifact whose URL starts with `necro-intake://` is code uploaded through journal intake (resolver R11.3). It is not a public link: `fetch_snapshot` makes no link check for it and fetches it through `CodeSource` (scheduler-events' adapter reads the intake files), and `decide_code_address` returns its URL as-is.
 - `fetch_snapshot` calls `LinkChecker.check_and_recover(..., force_fresh=True)` when the stage is a retry after `dead` + `could_not_check` (detected from the previous stage row's `details`). Snapshots are cloned with `git -c core.hooksPath=/dev/null` and no remote kept (`git remote remove origin` equivalent in the adapter contract); R1.6 is asserted on the fake host.
 
 ### Static scan and dependencies
