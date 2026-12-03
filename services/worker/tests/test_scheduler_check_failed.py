@@ -70,6 +70,7 @@ class Rig:
         self.script: dict[str, list[Entry]] = {}
         self.forever: dict[str, StageResult] = {}
         self.on_call: Callable[[str], None] | None = None
+        self.before_execute: Callable[[str], None] | None = None
         self.calls: list[str] = []
         self.registry = Registry()
         for stage in STAGES:
@@ -139,6 +140,8 @@ class Rig:
             self.store.start_stage(job.run_id, cast("StageName", job.phase), now)
             self.clock.advance(timedelta(seconds=LEASE_S + 1))
             return
+        if self.before_execute is not None:
+            self.before_execute(job.phase)
         execute(job, self.registry, self.deps)
 
     def drain(self, limit: int = 200) -> None:
@@ -374,7 +377,9 @@ def test_unusable_stage_rows_close_check_failed_without_an_outcome() -> None:
         # A data_missing row without a reason code is a row the outcome rule refuses.
         rig.store.end_stage(replace(started, outcome="data_missing", ended_at=now))
 
-    rig.on_call = plant_bad_row
+    # The executor opens the stage's own row first, so the bad row is planted before it: the
+    # newest row stays the verifying result and the outcome rule reads the bad one at `reported`.
+    rig.before_execute = plant_bad_row
     job_id = rig.enqueue()
     rig.settle()
 

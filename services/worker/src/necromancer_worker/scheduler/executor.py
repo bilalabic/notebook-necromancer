@@ -7,6 +7,13 @@ holds for the job's phase while the stage log is captured into the pool's log st
 stores the result as one ``StageRow`` through ``SchedulerStore.complete_phase``. It never
 retries; the router decides from the row (an escaping exception becomes a failed
 ``infrastructure`` result, which the router retries with backoff).
+
+A run job gets its ``started`` row from ``SchedulerStore.start_stage`` before the handler runs,
+so a worker that dies mid-stage leaves a row ``router.begin_stage`` can mark ``interrupted``
+(R5.2); ``complete_phase`` ends that open row. A ``confidential_cleanup`` job of a run is
+different: its handler moves the job itself and deletes the run's ``logs/<run_id>/`` prefix, so
+the executor stores no row, completes no phase and captures no log (a capture would write
+``logs/<run_id>/confidential_cleanup.log`` under the prefix the cleanup just emptied).
 """
 
 from __future__ import annotations
@@ -128,6 +135,15 @@ def _log_object_key(job: Job, run_id: str, stage: StageName) -> str:
     return job_log_key(job.id, name)
 
 
+def _moves_itself(job: Job) -> bool:
+    """Return whether the job's handler moves the job and the executor must leave it alone.
+
+    Only a cleanup of a run does: it has a run prefix to empty. A cleanup without a run has no
+    ``logs/<run_id>/`` prefix and goes through the normal path.
+    """
+    return job.kind is JobKind.CONFIDENTIAL_CLEANUP and job.run_id is not None
+
+
 def _call(registry: Registry, job: Job, ctx: StageContext, deps: ExecutorDeps) -> StageResult:
     """Call the registered handler; any escaping exception becomes a failed result."""
     try:
@@ -150,7 +166,8 @@ def execute(job: Job, registry: Registry, deps: ExecutorDeps) -> StageRow:
 
     A verifier-pool handler gets the follow-up enqueuer through the registry for the length
     of the call. The log goes to the pool's store; when that write fails the row is stored
-    without ``log_store`` and ``log_key`` rather than losing the result.
+    without ``log_store`` and ``log_key`` rather than losing the result. For a cleanup job of a
+    run the row is returned but not stored and has no log (see the module docstring).
     """
     run = deps.store.run(job.run_id) if job.run_id is not None else None
     stage = _stage_for(job)
@@ -160,15 +177,20 @@ def execute(job: Job, registry: Registry, deps: ExecutorDeps) -> StageRow:
     bind = deps.pool in (Pool.VERIFIER, Pool.ALL) and deps.follow_ups is not None
 
     started_at = deps.clock.now()
+    if run is not None and job.kind in RUN_KINDS:
+        deps.store.start_stage(run.id, stage, started_at)
     location: LogLocation | None = None
     result: StageResult | None = None
     try:
         if bind and deps.follow_ups is not None:
             registry.bind_follow_ups(deps.follow_ups())
-        with capture(
-            ctx.logger, blobstore_named(deps.blobs, store_name), key, store_name=store_name
-        ) as location:
+        if _moves_itself(job):
             result = _call(registry, job, ctx, deps)
+        else:
+            with capture(
+                ctx.logger, blobstore_named(deps.blobs, store_name), key, store_name=store_name
+            ) as location:
+                result = _call(registry, job, ctx, deps)
     except Exception as exc:
         if result is None:
             raise
@@ -192,5 +214,7 @@ def execute(job: Job, registry: Registry, deps: ExecutorDeps) -> StageRow:
         log_store=None if location is None else location.store,
         log_key=None if location is None else location.key,
     )
+    if _moves_itself(job):
+        return row
     deps.store.complete_phase(job.id, deps.worker_id, row)
     return row
