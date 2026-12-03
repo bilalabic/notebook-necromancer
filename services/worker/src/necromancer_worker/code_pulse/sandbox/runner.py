@@ -12,15 +12,16 @@ Failure classes (R14.6, R14.7): an unreachable engine or blob store gives
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import re
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
-from urllib.parse import quote
 
 from necromancer_worker.code_pulse.sample import SampleResult
 from necromancer_worker.code_pulse.sandbox.engine import (
@@ -68,6 +69,43 @@ _SAMPLE_PARQUET_CMD = ("python", "-m", "necro_sandbox.sample_parquet")
 _MAX_JSON_BYTES = 32 * 1024 * 1024
 _KB = 1024
 _MB = 1024 * 1024
+_SAFE_SEGMENT = re.compile(r"[a-z0-9_-][a-z0-9._-]*")
+_UNSAFE_RUN = re.compile(r"[^a-z0-9_-]+")
+_MAX_SEGMENT = 100
+_MAX_SLUG = 60
+_MAX_SUFFIX = 16
+_DIGEST_HEX = 12
+
+
+def _slug(text: str, limit: int) -> str:
+    return _UNSAFE_RUN.sub("-", text.lower()).strip("-")[:limit].strip("-")
+
+
+def key_segment(name: str) -> str:
+    """Return ``name`` as one object-storage key segment made of ``[a-z0-9._-]`` only.
+
+    ``core.blobstore`` accepts no other characters, but cell ids and output file names are
+    the author's (``Fig1.PNG``, ``a1B2``). A name already in that form is kept. Any other name
+    becomes a lowercase slug of its stem, the first 12 hex digits of its SHA-256 and its
+    lowercased suffix, so two names that differ only in case or punctuation keep apart.
+    """
+    if len(name) <= _MAX_SEGMENT and ".." not in name and _SAFE_SEGMENT.fullmatch(name):
+        return name
+    stem, dot, suffix = name.rpartition(".")
+    if not dot or not stem:
+        stem, suffix = name, ""
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:_DIGEST_HEX]
+    slug = _slug(stem, _MAX_SLUG)
+    base = f"{slug}-{digest}" if slug else digest
+    tail = _slug(suffix, _MAX_SUFFIX)
+    return f"{base}.{tail}" if tail else base
+
+
+def key_path(rel: str) -> str:
+    """Return a ``/``-separated relative path with every segment passed through key_segment."""
+    return "/".join(key_segment(part) for part in rel.split("/"))
+
+
 _GB_NANO = 1_000_000_000
 
 
@@ -242,7 +280,7 @@ class SandboxRunner:
                 log_excerpt=None,
                 duration_s=self._since(started),
             )
-        key = f"installs/{req.run_id}/{quote(req.name, safe='')}.log"
+        key = f"installs/{req.run_id}/{key_segment(req.name)}.log"
         try:
             log_key, masked = self._store_log(key, done.logs)
         except Exception:
@@ -421,7 +459,7 @@ class SandboxRunner:
             text = texts[position] if paired else None
             if text:
                 cut = truncate(mask(text), limit)
-                output_key = f"{prefix}/outputs/{position:04d}-{quote(cell_id, safe='')}.txt"
+                output_key = f"{prefix}/outputs/{position:04d}-{key_segment(cell_id)}.txt"
                 self._blob.put(output_key, cut.text.encode("utf-8"))
                 index[cell_id] = {
                     "key": output_key,
@@ -480,7 +518,7 @@ class SandboxRunner:
             data = path.read_bytes()
             if suffix == "svg":
                 data = mask(data.decode("utf-8", errors="replace")).encode("utf-8")
-            key = f"{prefix}/files/{rel}"
+            key = f"{prefix}/files/{key_path(rel)}"
             self._blob.put(key, data)
             stored.append(StoredFile(rel, key, len(data)))
         return stored, over

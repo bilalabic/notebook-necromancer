@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+
 from necromancer_worker.code_pulse.sample import SampleResult
 from necromancer_worker.code_pulse.sandbox.engine import EngineUnavailable, WaitResult
 from necromancer_worker.code_pulse.sandbox.runner import (
@@ -18,10 +19,13 @@ from necromancer_worker.code_pulse.sandbox.runner import (
     SampleRequest,
     SandboxRunner,
     SandboxSettings,
+    key_path,
+    key_segment,
 )
 from necromancer_worker.code_pulse.sandbox.spec import ContainerSpec, RunMounts
 from necromancer_worker.code_pulse.testing import FakeContainerEngine, FakeSandboxRunner
 from necromancer_worker.code_pulse.types import CellStatus, RevisionRole
+from necromancer_worker.core.blobstore import BlobRef, MemoryBlobStore, validate_key
 
 IMAGE = "necro/sandbox:py3.12"
 MOUNTS = RunMounts(workspace_subpath="r1/ws", out_subpath="r1/out")
@@ -29,14 +33,12 @@ SECRET = 'api_token = "abcd1234efgh5678"'
 KEY = "sk-" + "a1B2c3D4" * 4
 
 
-class MemoryBlob:
-    """Dictionary blob store with the `put` the runner uses."""
+class MemoryBlob(MemoryBlobStore):
+    """The foundation's in-memory blob store, with the stored bytes readable for assertions."""
 
-    def __init__(self) -> None:
-        self.items: dict[str, bytes] = {}
-
-    def put(self, key: str, data: bytes) -> None:
-        self.items[key] = data
+    @property
+    def items(self) -> dict[str, bytes]:
+        return dict(self._blobs)
 
     def text(self) -> str:
         return "\n".join(v.decode("utf-8", errors="replace") for v in self.items.values())
@@ -244,7 +246,9 @@ def test_blob_failure_is_infrastructure(tmp_path: Path) -> None:
     """Covers code-pulse R14.7."""
 
     class BrokenBlob(MemoryBlob):
-        def put(self, key: str, data: bytes) -> None:
+        def put(
+            self, key: str, data: bytes, *, content_type: str = "application/octet-stream"
+        ) -> BlobRef:
             raise OSError("storage down")
 
     req = _request(tmp_path)
@@ -323,6 +327,37 @@ def test_only_allow_listed_files_under_limit_leave_the_sandbox(tmp_path: Path) -
     assert [(t.name, t.size) for t in result.truncated_files] == [("huge.pdf", 1024 * 1024 + 1)]
     assert not any(k.endswith(("tool.exe", "notes.txt", "huge.pdf")) for k in blob.items)
     assert KEY not in blob.text()
+
+
+def test_file_names_differing_in_case_get_separate_keys(tmp_path: Path) -> None:
+    """Covers code-pulse R13.4."""
+    req = _request(tmp_path)
+    engine = FakeContainerEngine()
+
+    def on_start(spec: ContainerSpec) -> None:
+        _write_out(req.out_dir, [_rec("a", "ok")], _notebook(["x"]))
+        files = req.out_dir / "files"
+        files.mkdir(parents=True)
+        (files / "Fig 1.PNG").write_bytes(b"upper")
+        (files / "fig-1.png").write_bytes(b"lower")
+
+    engine.on_start = on_start
+    result = _runner(engine, MemoryBlob()).run_notebook(req)
+    assert sorted(f.name for f in result.files) == ["Fig 1.PNG", "fig-1.png"]
+    assert len({f.key for f in result.files}) == 2
+    assert key_path("Sub Dir/Plot.SVG").count("/") == 1
+
+
+@given(a=st.text(max_size=300), b=st.text(max_size=300))
+def test_key_segments_are_valid_and_distinct(a: str, b: str) -> None:
+    """Covers code-pulse R13.4."""
+    for name in (a, b):
+        segment = key_segment(name)
+        assert "/" not in segment
+        assert len(segment) <= 100
+        assert validate_key(f"executions/r1/e1/files/{segment}")
+    if a != b:
+        assert key_segment(a) != key_segment(b)
 
 
 def test_symlinks_in_out_are_ignored(tmp_path: Path) -> None:
