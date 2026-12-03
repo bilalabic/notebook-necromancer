@@ -1,130 +1,475 @@
+/* hallmark v2.0.0; theme: custom; direction: B+C, "Archive after hours" with a chart-recorder pulse history; idea: "a conservation lab at night: the paper is a specimen brought back from storage and tagged, and its pulse is a pen line plotted on graph paper"; vibe: "walnut archive after hours, brass specimen tag, verdigris line"; paper: dark / serif-literata / verdigris; hero: title beside a gold die-cut specimen tag; signature: the restarted beat drawn in once on the pen line after the flat stretch */
+/* critique: warm dark with a serif sits near the generic warm-editorial look, so the identity rests on specific archive objects instead of mood: a die-cut tag with no hole, accession numbers derived from the DOI and the date, specimen fields, and a pen line on graph paper with its own strokes; gold appears only on the tag; verdigris is spent only on the beat, the tested fix and the focus ring; no drop caps, ornaments, italics, small caps or tracked capitals; nothing moves except the single draw-in and the live pulse while a check runs. */
+/* answered: the history's strokes (pen line with a tick per check, lifted-pen break, beat) are their own vocabulary and share no drawing with the five label glyphs. */
+
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.dark, .dark *));
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
-}
+/* ------------------------------------------------------------------ tokens */
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  color-scheme: dark;
+
+  /* ground: deep walnut; surface: catalogue card; raised: menus and popovers (#322a21);
+     well: recessed code, inputs and the chart paper */
+  --ground: #1e1913;
+  --surface: #28211a;
+  --raised: #322a21;
+  --well: #16120d;
+
+  /* ink: parchment. On ground 13.8:1, surface 12.6:1, well 14.8:1, raised 11.2:1.
+     ink-soft: secondary text. On ground 7.8:1, surface 7.1:1, well 8.3:1, raised 6.3:1 */
+  --ink: #eee4cf;
+  --ink-soft: #b9ac93;
+
+  /* rules: decoration (rule) and control edges at 3:1 or better
+     (rule-strong: 4.0:1 on ground, 3.6:1 on surface, 4.3:1 on well) */
+  --rule: #4a4033;
+  --rule-strong: #85775f;
+
+  /* verdigris: the beat, tested work, the focus ring. On ground 9.5:1, surface 8.6:1, well 10.1:1;
+     ground text on a verdigris fill 9.5:1 */
+  --verdigris: #86cdb4;
+
+  /* gold: the specimen tag only (#cfa85f). gold-ink 8.0:1 on gold, gold-ink-soft 6.7:1 on gold */
+  --gold: #cfa85f;
+  --gold-ink: #1d1708;
+  --gold-ink-soft: #2f2615;
+
+  /* rose: removed lines in a diff and invalid fields, always with a minus sign or a message.
+     On ground 8.2:1, surface 7.5:1, well 8.8:1 */
+  --rose: #e2a1a6;
+
+  /* shadcn variables, mapped onto the tokens above */
+  --background: var(--ground);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--raised);
+  --popover-foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--ground);
+  --secondary: var(--surface);
+  --secondary-foreground: var(--ink);
+  --muted: var(--well);
+  --muted-foreground: var(--ink-soft);
+  --accent: var(--raised);
+  --accent-foreground: var(--ink);
+  --destructive: var(--rose);
+  --border: var(--rule);
+  --input: var(--rule-strong);
+  --ring: var(--verdigris);
+  --radius: 3px;
+
+  /* scrim behind dialogs, shadow of popovers */
+  --scrim: color-mix(in oklab, var(--well) 82%, transparent);
+  --pop-shadow: 0 8px 24px color-mix(in oklab, var(--well) 85%, transparent);
+
+  /* fonts: next/font sets --font-literata and --font-spline-mono on <html> (app/layout.tsx) */
+  --font-text: var(--font-literata), "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-code: var(--font-spline-mono), ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --step-0: 1.0625rem;
+
+  /* motion: keep in step with lib/motion.ts */
+  --dur-press: 90ms;
+  --dur-hover: 150ms;
+  --dur-list: 260ms;
+  --dur-page: 320ms;
+  --dur-ticker: 900ms;
+  --dur-beat: 1200ms;
+  --dur-live: 2400ms;
+  --ease-out: cubic-bezier(0.22, 0.7, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* layout */
+  --container: 77.5rem;
+  --gutter: clamp(1rem, 4vw, 3rem);
+  --measure: 66ch;
+  --side: 22rem;
 }
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+@theme inline {
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-well: var(--well);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-verdigris: var(--verdigris);
+  --color-gold: var(--gold);
+  --color-gold-ink: var(--gold-ink);
+  --color-gold-ink-soft: var(--gold-ink-soft);
+  --color-rose: var(--rose);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --font-sans: var(--font-text);
+  --font-mono: var(--font-code);
+  --font-heading: var(--font-text);
+
+  --shadow-pop: var(--pop-shadow);
+
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 3px;
+  --radius-xl: 4px;
+  --radius-2xl: 4px;
+  --radius-3xl: 4px;
+  --radius-4xl: 4px;
 }
+
+/* type scale: 13 / 14 / 17 / 20 / 26 / title 26 to 34 */
+@theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.6;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.3;
+  --text-xl: 1.625rem;
+  --text-xl--line-height: 1.2;
+  --text-2xl: clamp(1.65rem, 1rem + 1.9vw, 2.15rem);
+  --text-2xl--line-height: 1.18;
+
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 0.7, 0.2, 1);
+}
+
+/* ------------------------------------------------------------------ base */
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    border-color: var(--border);
   }
-  body {
-    @apply bg-background text-foreground;
-  }
+
   html {
-    @apply font-sans;
+    overflow-x: clip;
+    background: var(--ground);
+    -webkit-text-size-adjust: 100%;
+    scrollbar-color: var(--rule-strong) var(--ground);
+  }
+
+  body {
+    overflow-x: clip;
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-text);
+    font-size: var(--step-0);
+    line-height: 1.6;
+    font-optical-sizing: auto;
+    font-variant-numeric: lining-nums;
+    caret-color: var(--verdigris);
+    accent-color: var(--verdigris);
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--verdigris);
+    color: var(--ground);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-text);
+    font-weight: 600;
+    color: var(--ink);
+    min-width: 0;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+  }
+
+  code,
+  pre,
+  kbd {
+    font-family: var(--font-code);
+    font-size: 0.875em;
+  }
+
+  time,
+  td,
+  th {
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--verdigris);
+    outline-offset: 3px;
+  }
+
+  button:not(:disabled),
+  [role="button"],
+  summary {
+    cursor: pointer;
+  }
+}
+
+/* ------------------------------------------------------------------ components */
+
+@layer components {
+  /* inline link: underlined in rule-strong, ink on hover */
+  .link {
+    color: var(--ink);
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.22em;
+    text-decoration-color: var(--rule-strong);
+    transition-property: color, text-decoration-color;
+    transition-duration: var(--dur-hover);
+    transition-timing-function: var(--ease-out);
+  }
+  .link:hover {
+    text-decoration-color: var(--ink);
+  }
+
+  .skip-link {
+    position: absolute;
+    left: var(--gutter);
+    top: -4rem;
+    z-index: 60;
+    padding: 0.5rem 0.9rem;
+    border-radius: var(--radius-md);
+    background: var(--ink);
+    color: var(--ground);
+    text-decoration: none;
+  }
+  .skip-link:focus-visible {
+    top: 0.5rem;
+  }
+
+  .wrap {
+    width: 100%;
+    max-width: var(--container);
+    margin-inline: auto;
+    padding-inline: var(--gutter);
+  }
+
+  /* die-cut specimen tag: chamfered top corners, no punched hole */
+  .tag-die {
+    background: var(--gold);
+    color: var(--gold-ink);
+    clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%, 0 18px);
+  }
+  .tag-die h2,
+  .tag-die dd,
+  .tag-die code {
+    color: var(--gold-ink);
+  }
+  .tag-die dt {
+    color: var(--gold-ink-soft);
+  }
+
+  /* page enter: opacity and transform only, visible without scripting */
+  .page-enter {
+    animation: page-enter var(--dur-page) var(--ease-out) backwards;
+  }
+
+  .skeleton {
+    animation: skeleton-breathe 1.8s ease-in-out infinite;
+  }
+
+  /* ---------------------------------------------------------------- traces
+     The pulse history has its own strokes: a pen line with a tick per check, a beat, a lifted-pen
+     break. The five label glyphs (lib/labels.ts) are separate drawings. */
+  .history-svg {
+    --trace-w: var(--trace-w-history);
+    --trace-tick-w: var(--trace-tick-w-history);
+  }
+  .trace-line {
+    fill: none;
+    stroke: var(--ink-soft);
+    stroke-width: var(--trace-w, 1.5);
+    stroke-linecap: butt;
+  }
+  .trace-tick {
+    fill: none;
+    stroke: var(--ink-soft);
+    stroke-width: var(--trace-tick-w, 1.2);
+    stroke-linecap: butt;
+  }
+  .trace-beat {
+    fill: none;
+    stroke: var(--verdigris);
+    stroke-width: calc(var(--trace-w, 1.5) * 1.35);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .trace-beat-new {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 0;
+    animation: trace-draw var(--dur-beat) var(--ease-out) var(--beat-delay, 300ms) backwards;
+  }
+  .trace-lift {
+    fill: none;
+    stroke: var(--ink-soft);
+    stroke-width: var(--trace-w, 1.5);
+    stroke-linecap: round;
+  }
+  .trace-hatch {
+    fill: none;
+    stroke: var(--rule-strong);
+    stroke-width: 1.5;
+  }
+  .trace-live-track {
+    fill: none;
+    stroke: var(--rule-strong);
+    stroke-width: calc(var(--trace-w, 1.5) * 0.6);
+  }
+  .trace-live-pulse {
+    fill: none;
+    stroke: var(--verdigris);
+    stroke-width: calc(var(--trace-w, 1.5) * 1.35);
+    stroke-linecap: round;
+    stroke-dasharray: 14 86;
+    stroke-dashoffset: 14;
+    animation: trace-travel var(--dur-live) linear infinite;
+  }
+  .trace-pen {
+    fill: none;
+    stroke: var(--verdigris);
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+    opacity: 0.7;
+  }
+  .trace-pen-nib {
+    fill: var(--verdigris);
+  }
+  .grid-minor {
+    fill: none;
+    stroke: color-mix(in oklab, var(--rule) 65%, transparent);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+  .grid-month {
+    fill: none;
+    stroke: var(--rule);
+    stroke-width: 1.2;
+    vector-effect: non-scaling-stroke;
+  }
+  .grid-zero {
+    fill: none;
+    stroke: var(--rule-strong);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    opacity: 0.7;
+  }
+  .grid-mark {
+    fill: none;
+    stroke: var(--rule-strong);
+    stroke-width: 1.4;
+    vector-effect: non-scaling-stroke;
+  }
+}
+
+/* ------------------------------------------------------------------ keyframes */
+
+@keyframes trace-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes trace-travel {
+  from {
+    stroke-dashoffset: 14;
+  }
+  to {
+    stroke-dashoffset: -86;
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes skeleton-breathe {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ------------------------------------------------------------------ narrow screens */
+
+@media (max-width: 47.9375rem) {
+  :root {
+    --trace-w-history: 7;
+    --trace-tick-w-history: 3;
+  }
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --trace-w-history: 2.6;
+    --trace-tick-w-history: 1.4;
+  }
+}
+
+/* ------------------------------------------------------------------ reduced motion: same information, no movement */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .page-enter {
+    animation: none;
+  }
+  .skeleton {
+    animation: none;
+    opacity: 0.75;
+  }
+  .trace-beat-new {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  .trace-live-pulse {
+    animation: none;
+    stroke-dashoffset: -40;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

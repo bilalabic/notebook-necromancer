@@ -1,10 +1,12 @@
 import { cn } from "cn"
 
+/** Placeholder block. It breathes in opacity only; reduced motion holds it still. */
 function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="skeleton"
-      className={cn("animate-pulse rounded-md bg-muted", className)}
+      aria-hidden="true"
+      className={cn("skeleton rounded-sm bg-raised", className)}
       {...props}
     />
   )
