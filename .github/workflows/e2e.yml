@@ -43,8 +43,6 @@ jobs:
       NECRO_TEST_DATABASE_URL: postgresql://postgres:necro@localhost:5432/necro_test
       # Role passwords for the worker processes the harness starts (see docs/e2e.md).
       NECRO_E2E_ROLE_PASSWORD: necro
-      # Empty when the secret is not set: the repair-dependent tests then skip with a reason.
-      OPENAI_API_KEY_PUBLIC: ${{ secrets.OPENAI_API_KEY_PUBLIC }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
@@ -54,8 +52,8 @@ jobs:
           activate-environment: true
       - name: Install repo tools (ruff) and the worker environment
         run: |
-          uv sync
-          uv sync --directory services/worker
+          uv sync --locked
+          uv sync --locked --directory services/worker
       - name: Lint tests/e2e (ruff check, ruff format, mypy strict)
         run: |
           uv run ruff check tests/e2e
@@ -65,4 +63,8 @@ jobs:
         if: hashFiles('docker-compose.test.yml') != ''
         run: docker compose -f docker-compose.yml -f docker-compose.test.yml build
       - name: Run the golden path
-        run: uv run --directory services/worker pytest ../../tests/e2e -rs -p no:cacheprovider
+        env:
+          # Only this step sees the key, not the install or lint steps. Empty when the secret is
+          # not set: the repair-dependent tests then skip with a reason.
+          OPENAI_API_KEY_PUBLIC: ${{ secrets.OPENAI_API_KEY_PUBLIC }}
+        run: uv run --locked --directory services/worker pytest ../../tests/e2e -rs -p no:cacheprovider
