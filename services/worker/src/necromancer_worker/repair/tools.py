@@ -6,9 +6,9 @@ is not exactly the declared one, a path outside the working copy, a data file or
 path, and a file that is not a notebook, a ``.py`` file or one of the three dependency files is
 refused, and the refusal is returned as text for the model and as a record for the attempt.
 
-``edit_file`` is applied to a scratch copy first. The edit reaches the working copy only when
-cell and unit protection (``check_protection``, ``check_py_protection``) and the literal guard
-(``check_literals``) accept it, both measured against the state before the round, so a series of
+``edit_file`` is checked by ``protection.check_proposal``, the single gate, on a scratch copy of
+the working copy. The edit reaches the working copy only when cell and unit protection and the
+literal guard accept it, both measured against the state before the round, so a series of
 small edits cannot add up to a scientific change. ``run_cell`` forwards to the ``TrialRunner``
 port, which is code-pulse's sandbox runner; nothing here starts a process or a container.
 """
@@ -24,15 +24,17 @@ from typing import Final
 
 from necromancer_worker.core.stage import JsonValue
 from necromancer_worker.model.types import ToolCall, ToolSpec
-from necromancer_worker.repair.guard import check_literals
 from necromancer_worker.repair.ports import CellOutcome, TrialRunner
-from necromancer_worker.repair.protection import (
-    ProtectionResult,
-    check_protection,
-    check_py_protection,
-)
+from necromancer_worker.repair.protection import check_proposal
 from necromancer_worker.repair.rules_code import DEFAULT_DATA_DIR
-from necromancer_worker.repair.types import CellLabelRow, Edit, FixStatus
+from necromancer_worker.repair.types import (
+    CellLabelRow,
+    Edit,
+    FixKind,
+    FixProposal,
+    FixSource,
+    FixStatus,
+)
 from necromancer_worker.repair.units import split
 from necromancer_worker.repair.working_copy import WorkingCopy, WorkingCopyError
 
@@ -50,6 +52,12 @@ DEPENDENCY_FILES: Final[frozenset[str]] = frozenset(
 _EDIT_REQUIRED: Final[frozenset[str]] = frozenset({"path", "old", "new"})
 _EDIT_ALLOWED: Final[frozenset[str]] = _EDIT_REQUIRED | {"cell_id"}
 _DRIVE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:")
+# The proposal kind the gate sees for one edit; the gate itself does not read it.
+_KIND: Final[Mapping[str, FixKind]] = {
+    "notebook": FixKind.CELL_ORDER,
+    "python": FixKind.AUTHOR_PATH,
+    "dependency": FixKind.PACKAGE_VERSION,
+}
 
 TOOLS: Final[tuple[ToolSpec, ToolSpec]] = (
     ToolSpec(
@@ -303,16 +311,23 @@ def _edit_file(
     ):
         return refuse("the cell is not in that notebook")
 
+    if kind == "dependency" and wc.dependency_file not in (None, path):
+        return refuse("the working copy has one dependency file")
+
     edit = Edit(path=path, old=args.old, new=args.new, cell_id=args.cell_id)
-    scratch = wc.scratch()
+    proposal = FixProposal(
+        source=FixSource.MODEL,
+        kind=_KIND[kind],
+        description=f"edit_file {path}",
+        edits=(edit,),
+    )
+    current = labels
+    if kind == "python" and label_units is not None:
+        current = _with_unit_labels(wc, path, labels, label_units)
     try:
-        scratch.apply_edit(edit)
-        if kind == "dependency":
-            scratch.set_dependencies(scratch.files[path], path)
+        verdict = check_proposal(proposal, wc, current)
     except WorkingCopyError as exc:
         return refuse(str(exc))
-
-    verdict = _check(kind, edit, wc, scratch, labels, label_units)
     if not verdict.accepted:
         return refuse(verdict.reason or "rejected", status=verdict.status)
 
@@ -322,34 +337,29 @@ def _edit_file(
     return ToolOutcome(call.call_id, call.name, ok=True, content=f"edited {path}")
 
 
-def _check(
-    kind: str,
-    edit: Edit,
+def _with_unit_labels(
     wc: WorkingCopy,
-    scratch: WorkingCopy,
+    path: str,
     labels: Mapping[str, CellLabelRow],
-    label_units: LabelUnits | None,
-) -> ProtectionResult:
-    """Run protection and the literal guard on the scratch copy against the state before."""
-    path = edit.path
-    if kind == "notebook":
-        verdict = check_protection(wc.baseline_cells, scratch.cells, labels)
-        if not verdict.accepted:
-            return verdict
-        before = {cell.cell_id: cell.source for cell in wc.baseline_cells}
-        after = {cell.cell_id: cell.source for cell in scratch.cells}
-        cell_id = edit.cell_id or ""
-        return check_literals(path, before.get(cell_id, ""), after.get(cell_id, ""))
-    before_text = wc.baseline_files.get(path, wc.files[path])
-    after_text = scratch.files[path]
-    if kind == "python":
-        current = labels
-        if label_units is not None and _needs_labels(path, before_text, current):
-            current = {**current, **label_units(path, before_text)}
-        verdict = check_py_protection(path, before_text, after_text, current)
-        if not verdict.accepted:
-            return verdict
-    return check_literals(path, before_text, after_text)
+    label_units: LabelUnits,
+) -> Mapping[str, CellLabelRow]:
+    """Label the units of ``path`` and of every ``.py`` file already edited this round.
+
+    The single gate checks every edited ``.py`` file against the state before the round, so each
+    of them needs its labels, not only the file of this edit. A file whose units are all labeled
+    for their current source is not sent to ``label_units``.
+    """
+    edited = {
+        name
+        for name, text in wc.files.items()
+        if name.endswith(".py") and text != wc.baseline_files.get(name)
+    }
+    current = labels
+    for name in sorted(edited | {path}):
+        before = wc.baseline_files.get(name, wc.files.get(name, ""))
+        if _needs_labels(name, before, current):
+            current = {**current, **label_units(name, before)}
+    return current
 
 
 # -- run_cell ---------------------------------------------------------------------------------
