@@ -43,10 +43,12 @@ Tables owned: `claims` (extracted claims and tolerances), `claim_mappings` (clai
 
 1. WHEN a numeric claim is stored THEN the verifier SHALL set its relative tolerance to the larger of the configurable default relative tolerance `VERIFIER_DEFAULT_REL_TOL` (default 0.01, proposal) and half a unit of the last printed digit of `value_text` divided by the absolute value.
 2. IF a numeric claim's value is 0 THEN the verifier SHALL store an absolute tolerance of half a unit of the last printed digit of `value_text` and no relative tolerance.
-3. WHEN a numeric claim is stored THEN the verifier SHALL also store a partial tolerance equal to the relative tolerance multiplied by `VERIFIER_PARTIAL_FACTOR` (default 5, proposal).
+3. WHEN a numeric claim is stored THEN the verifier SHALL also store a partial tolerance equal to the relative tolerance multiplied by the partial factor that applies to the claim's kind (R2.5).
 4. IF any write tries to change the tolerance of a claim that already has a claim result THEN the verifier SHALL reject the write and leave the stored tolerance unchanged.
+5. THE partial factor SHALL be `VERIFIER_PARTIAL_FACTOR` (default 5) unless the verifier configuration sets an override for the claim's kind (`VERIFIER_PARTIAL_FACTOR_NUMERIC`, `VERIFIER_PARTIAL_FACTOR_FIGURE`), in which case the override applies.
+6. THE verifier SHALL read the partial factor and the tolerances only from its own configuration and the claim; no repair recipe, fix record or other repair data SHALL change them.
 
-**Test:** property-based (Hypothesis) - for generated value texts the stored tolerance equals the formula, is never below the default, and is immutable once a result exists.
+**Test:** property-based (Hypothesis) - for generated value texts the stored tolerance equals the formula, is never below the default, and is immutable once a result exists; unit - a per-kind override replaces the default factor for that kind only, and a synthetic recipe carrying a factor field leaves the factor unchanged.
 
 ### R3: Qualitative claims
 
@@ -115,23 +117,26 @@ Tables owned: `claims` (extracted claims and tolerances), `claim_mappings` (clai
 4. IF the difference exceeds the partial tolerance, or the produced value is NaN or infinite THEN the verifier SHALL store the verdict `not_replicated`.
 5. WHEN a numeric claim result is stored THEN it SHALL record the produced value, the paper value, the tolerance used and the absolute and relative difference.
 6. THE verifier SHALL compute numeric verdicts without any model call, and no model response SHALL change a numeric verdict.
+7. WHEN a numeric claim result is stored THEN it SHALL record the partial factor used, so that reports show it.
 
-**Test:** property-based (Hypothesis) - produced == value gives `replicated`; the verdict is unchanged when produced and value are scaled by the same non-zero factor; verdicts are monotonic in the difference; the boundary is inclusive; a faked adapter returning arbitrary text never changes a numeric verdict.
+**Test:** property-based (Hypothesis) - produced == value gives `replicated`; every numeric result records the factor that produced its partial band; the verdict is unchanged when produced and value are scaled by the same non-zero factor; verdicts are monotonic in the difference; the boundary is inclusive; a faked adapter returning arbitrary text never changes a numeric verdict.
 
 ### R8: Verdicts by achieved level
 
-**User Story:** As a researcher, I want verdicts tied to the level that was actually reached, so that a sample run is not presented as a full replication.
+**User Story:** As a researcher, I want verdicts tied to the level that was actually reached, so that a critical-cell run is not presented as a full replication and a smoke test is never presented as a replication.
 
 #### Acceptance Criteria
 
-1. IF a run's `achieved_level` is below 2 THEN the verifier SHALL store `not_checked` with reason `level_below_2` for every claim of the paper.
+1. IF a run's `achieved_level` is below 2 and code-pulse recorded no budget overrun for level 2 THEN the verifier SHALL store `not_checked` with reason `level_below_2` for every claim of the paper.
 2. IF a claim is `unmapped` or its producing cell did not run THEN the verifier SHALL store `not_checked`.
 3. WHEN a claim result is stored THEN it SHALL record the run's `achieved_level`.
-4. WHEN a `replicated` verdict is stored at achieved level 2 THEN the verifier SHALL set its level label to "Replicated on a sample".
+4. WHEN a `replicated` verdict is stored at achieved level 2 THEN the verifier SHALL set its level label to "Replicated on critical cells".
 5. WHEN a `replicated` verdict is stored at achieved level 3 THEN the verifier SHALL set its level label to "Fully replicated".
-6. WHEN a level-2 claim result is stored THEN it SHALL carry the caveat flag `sample_level` that reports render as "the code runs and the method is consistent, not that the paper's number is exactly right".
+6. THE verifier SHALL compare level-2 claims only against outputs that code-pulse recorded from a full-data execution of the critical cells, and SHALL store no verdict other than `not_checked` for outputs recorded from the level-1 data sample.
+7. IF code-pulse recorded that level 2 exceeded its time budget or its download budget THEN level 2 is not achieved and the verifier SHALL store `not_checked` with reason `budget_exceeded` for EVERY claim of that run that level 2 would check, including claims whose producing cell completed before the budget ran out, which reports show as "could not be checked".
+8. WHEN a run's `achieved_level` is below 2 THEN the verifier SHALL issue no comparison verdict (`replicated`, `partial`, `not_replicated`) for any claim of that run.
 
-**Test:** unit - synthetic runs at levels 0 to 3 produce the expected verdicts, level labels and the `sample_level` flag.
+**Test:** unit - synthetic runs at levels 0 to 3 produce the expected verdicts and level labels; level-1 sample outputs never produce `replicated`, `partial` or `not_replicated`; a run with a recorded level-2 budget overrun yields `budget_exceeded` for every level-2 claim, including those whose cells finished; property-based (Hypothesis) - for generated runs with `achieved_level` below 2 and arbitrary recorded outputs, no claim result holds a comparison verdict.
 
 ### R9: Figure comparison
 
@@ -143,8 +148,9 @@ Tables owned: `claims` (extracted claims and tolerances), `claim_mappings` (clai
 2. WHEN a figure verdict is stored THEN the verifier SHALL set its confidence to `low` and `final_call` to `human`.
 3. IF the paper's figure image or the produced figure file is missing THEN the verifier SHALL store `not_checked` and make no model call.
 4. IF the vision model's response does not validate against the verdict schema THEN the verifier SHALL store `not_checked` with reason `invalid_model_response`.
+5. WHEN the verifier compares a figure THEN it SHALL request the large model (`OPENAI_MODEL_REPAIR`) through the model adapter.
 
-**Test:** integration - with a faked adapter and synthetic images, verdicts carry confidence `low`; missing images and malformed responses yield `not_checked`.
+**Test:** integration - with a faked adapter and synthetic images, verdicts carry confidence `low` and every figure call names the `OPENAI_MODEL_REPAIR` model; missing images and malformed responses yield `not_checked`.
 
 ### R10: Cheat check
 
@@ -159,8 +165,10 @@ Tables owned: `claims` (extracted claims and tolerances), `claim_mappings` (clai
 5. THE verifier SHALL NOT flag numbers on lines of the author's code that no fix added or changed.
 6. IF an added or changed line is a package version specifier in a dependency manifest (`requirements.txt`, `environment.yml`, `pyproject.toml`) THEN the verifier SHALL NOT flag it (a claim value 2.0 does not reject `pandas==2.0`).
 7. WHEN a fix is rejected by the cheat check THEN the verifier SHALL write no run outcome; the outcome is decided by scheduler-events.
+8. IF a claim's unit is `%` THEN the verifier SHALL also treat a scanned number equal to the claim value divided by 100 or multiplied by 100 as a match.
+9. THE cheat check SHALL apply exact matching after decimal normalization with no exemption other than R10.6, including for small integers.
 
-**Test:** property-based (Hypothesis) - for generated diffs, a fix is rejected exactly when an added or changed line in a notebook cell or code file contains a number equal to a claim value; unchanged lines and manifest version specifiers never trigger a rejection; a rejection writes one finding and no `runs` outcome.
+**Test:** property-based (Hypothesis) - for generated diffs, a fix is rejected exactly when an added or changed line in a notebook cell or code file contains a number equal to a claim value (or its x100 / /100 form for `%` claims); unchanged lines and manifest version specifiers never trigger a rejection; a rejection writes one finding and no `runs` outcome.
 
 ### R11: Data missing never becomes replicated or partial
 
@@ -173,7 +181,7 @@ Tables owned: `claims` (extracted claims and tolerances), `claim_mappings` (clai
 3. IF a claim result has the verdict `data_missing` THEN no retry, recipe or manual update SHALL change it.
 4. WHEN a later run of the same paper has recovered data THEN the verifier SHALL write new claim results for the new run and leave the earlier run's results unchanged.
 5. IF a run has no `data_missing` stage outcome THEN the verifier SHALL store no `data_missing` verdict for it, even when link-pulse recorded a `dead` link for the paper (for example a dead supplementary link on a `working` run).
-6. WHEN several conditions apply to one claim THEN the verifier SHALL store exactly one `claim_results` row for it with the verdict and reason of the highest condition in the order `data_missing` > `rejected_target_constant` (R10.3) > `level_below_2` (R8.1) > per-claim reasons (unmapped, cell did not run, no value at locator, model quota, comparison result).
+6. WHEN several conditions apply to one claim THEN the verifier SHALL store exactly one `claim_results` row for it with the verdict and reason of the highest condition in the order `data_missing` > `rejected_target_constant` (R10.3) > `level_below_2` (R8.1) or `budget_exceeded` (R8.7) > per-claim reasons (unmapped, cell did not run, no value at locator, model quota, comparison result).
 
 **Test:** property-based (Hypothesis) - for generated sequences of comparisons, retries and update attempts on runs with a `data_missing` stage outcome, no stored result is ever `replicated` or `partial`; for generated combinations of the conditions in R11.6, each claim has exactly one result row carrying the highest-precedence verdict and reason; unit - a `working` run with a `dead` supplementary link gets no `data_missing` verdict.
 
@@ -270,9 +278,6 @@ Tables owned: `claims` (extracted claims and tolerances), `claim_mappings` (clai
 
 ## Open questions
 
-1. The cheat check reads "constants in the repaired code" as constants the repair added or changed (the diff), not the author's original code. - Recommendation: confirm the diff-only reading; scanning the author's code would reject every paper that prints its own result constant, and the author's code is not the repairer's output.
-2. Definition of `partial` for numeric claims. - Recommendation: a band between the tolerance and `VERIFIER_PARTIAL_FACTOR` x tolerance (default 5, proposal); it is deterministic and testable.
-3. Which model ID the figure comparison uses; tech.md names only `OPENAI_MODEL_REPAIR` and `OPENAI_MODEL_EXTRACT`, and roadmap.md sends figure comparison to the large model. - Recommendation: use the model from `OPENAI_MODEL_REPAIR` for figures, so no new variable is needed; decide in design.md.
-4. The cheat check may reject a fix that legitimately adds a small integer equal to a claim value (for example 1 or 10). - Recommendation: keep the exact-match rule without exemptions beyond manifest version specifiers (R10.6); a false rejection is reported with its reason and is the safe direction.
-5. Whether scaled forms (a claim of 83 % against a literal 0.83) count as an exact match. - Recommendation: also reject value x 100 and value / 100 when the claim's unit is `%`; it closes an obvious bypass at no cost.
-6. Whether verdicts for qualitative and figure claims can be confirmed by a human in the panel. product.md says a human makes the final call but names no screen. - Recommendation: the verifier stores `final_call = human`; the report shows it; a confirmation screen is not added without a product decision.
+1. The owner wrote that the `partial` factor is overridable "per recipe"; this spec reads it as per claim kind in verifier configuration (R2.5, R2.6), because repair data must not influence verdicts. Default applied: per claim kind, never per recipe. - Recommendation: confirm the per-claim-kind reading.
+2. The cheat check scans only the lines a repair added or changed (R10.1, R10.5), not the author's original code. necro-rules rule 2 says the verifier "scans repaired code for constants"; this narrows it to the repair's own changes. Default applied: diff-only. - Recommendation: confirm; scanning the author's code would reject papers whose own code prints or hardcodes a reported value, which the repair did not introduce.
+3. Whether a human confirms figure and qualitative verdicts in a panel screen. product.md says a human makes the final call but names no screen. Default applied: the verifier stores `final_call = human` (R3.3, R9.2) and the report shows it; no confirmation screen. - Recommendation: keep the default for the hackathon; add a confirmation screen only by product decision.
