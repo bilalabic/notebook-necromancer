@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping
+import threading
+from collections import OrderedDict
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import openai
@@ -57,6 +59,39 @@ def _input_item(message: Message) -> dict[str, Any]:
     }
 
 
+def _function_call_item(item: Any) -> dict[str, Any]:
+    """The input form of a ``function_call`` output item (``ResponseFunctionToolCallParam``)."""
+    return {
+        "type": "function_call",
+        "call_id": str(item.call_id),
+        "name": str(item.name),
+        "arguments": item.arguments or "",
+    }
+
+
+def _input_items(
+    messages: Sequence[Message], remembered: Mapping[str, tuple[dict[str, Any], ...]]
+) -> list[dict[str, Any]]:
+    """Map messages to input items, putting the model's own tool calls before their outputs.
+
+    The Responses API expects every ``function_call_output`` to follow the ``function_call``
+    item with the same ``call_id``. ``remembered`` maps a call id to the whole batch of calls
+    of the response that issued it; the batch is emitted once, in the model's order, just
+    before the first output that belongs to it.
+    """
+    items: list[dict[str, Any]] = []
+    sent: set[str] = set()
+    for message in messages:
+        call_id = message.tool_call_id
+        if message.role == "tool" and call_id is not None and call_id in remembered:
+            for call in remembered[call_id]:
+                if call["call_id"] not in sent:
+                    sent.add(call["call_id"])
+                    items.append(dict(call))
+        items.append(_input_item(message))
+    return items
+
+
 def _tool_param(tool: ToolSpec) -> dict[str, Any]:
     return {
         "type": "function",
@@ -95,9 +130,32 @@ class OpenAIProvider:
 
     name = "openai"
 
+    # How many call ids are remembered; the oldest are dropped first.
+    _REMEMBERED_CALLS = 512
+
     def __init__(self, http_client: httpx2.Client | None = None) -> None:
         """Keep the optional HTTP client that every call passes to the SDK."""
         self._http_client = http_client
+        self._lock = threading.Lock()
+        # call id -> the batch of function_call items of the response that issued it. The
+        # ``Message`` type has no field for an assistant turn's calls, so the provider keeps
+        # what the model sent and sends it back ahead of the matching outputs. No key is kept.
+        self._batches: OrderedDict[str, tuple[dict[str, Any], ...]] = OrderedDict()
+
+    def _remember(self, items: Sequence[Any]) -> None:
+        batch = tuple(_function_call_item(item) for item in items)
+        if not batch:
+            return
+        with self._lock:
+            for call in batch:
+                self._batches[call["call_id"]] = batch
+                self._batches.move_to_end(call["call_id"])
+            while len(self._batches) > self._REMEMBERED_CALLS:
+                self._batches.popitem(last=False)
+
+    def _snapshot(self) -> dict[str, tuple[dict[str, Any], ...]]:
+        with self._lock:
+            return dict(self._batches)
 
     def __repr__(self) -> str:
         return "OpenAIProvider()"
@@ -118,7 +176,7 @@ class OpenAIProvider:
         """
         kwargs: dict[str, Any] = {
             "model": model_id,
-            "input": [_input_item(message) for message in request.messages],
+            "input": _input_items(request.messages, self._snapshot()),
             "max_output_tokens": request.max_output_tokens,
         }
         if request.tools:
@@ -145,7 +203,11 @@ class OpenAIProvider:
         finally:
             if self._http_client is None:
                 client.close()
-        return self._map(cast(Any, response))
+        result = self._map(cast(Any, response))
+        self._remember(
+            [item for item in response.output if getattr(item, "type", "") == "function_call"]
+        )
+        return result
 
     @staticmethod
     def _map(response: Any) -> ProviderResult:
