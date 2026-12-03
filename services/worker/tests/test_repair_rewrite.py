@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import keyword
+
 import libcst as cst
 from hypothesis import given
 from hypothesis import strategies as st
@@ -11,11 +13,10 @@ from necromancer_worker.repair.rewrite import apply_line, apply_pattern
 APPEND = "$a.append($b)"
 CONCAT = "pd.concat([$a, $b])"
 
+# Names are used as bare expressions in generated sources, so they must be valid identifiers
+# (never a Python keyword such as ``try``): source that does not parse is "not matching" (R4.7).
 _names = st.from_regex(r"[a-z][a-z0-9_]{0,8}", fullmatch=True).filter(
-    lambda s: (
-        s not in {"pd", "df", "in", "is", "as", "if", "or", "and", "not", "for", "def"}
-        and not s.startswith("_")
-    )
+    lambda s: s not in {"pd", "df"} and not keyword.iskeyword(s) and not s.startswith("_")
 )
 
 
