@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from necromancer_mcp.cache import CacheTtls, ResultCache, cached_call
 from necromancer_mcp.results import (
@@ -14,6 +14,7 @@ from necromancer_mcp.results import (
     JsonValue,
     NotFound,
     Ok,
+    Page,
     Provenance,
     Result,
     Source,
@@ -25,6 +26,7 @@ from necromancer_mcp.validate import (
     validate_doi,
     validate_orcid,
     validate_ror,
+    validate_url,
 )
 
 SOURCE: Source = "openalex"
@@ -394,3 +396,158 @@ class OpenAlexClient:
             _encode_institution,
             "no OpenAlex institution for this ROR ID",
         )
+
+    def _page(
+        self,
+        key_kind: str,
+        filter_expr: str,
+        cursor: str | None,
+        per_page: int,
+        keep: Callable[[OpenAlexWork], bool] | None = None,
+    ) -> Result[Page[OpenAlexWork]]:
+        """One cursor page of `works` for a filter; `keep` drops works after parsing."""
+        if not 1 <= per_page <= 200:
+            return InvalidInput("per_page", "must be between 1 and 200")
+        start = cursor if cursor else "*"
+        params = {"filter": filter_expr, "per-page": str(per_page), "cursor": start}
+
+        def parse(data: JsonValue) -> Page[OpenAlexWork] | None:
+            if not isinstance(data, dict):
+                return None
+            results = data.get("results")
+            meta = data.get("meta")
+            if not isinstance(results, list) or not isinstance(meta, dict):
+                return None
+            works: list[OpenAlexWork] = []
+            for raw in results:
+                work = parse_work(raw)
+                if work is None:
+                    return None
+                if keep is None or keep(work):
+                    works.append(work)
+            return Page(tuple(works), _opt_str(meta.get("next_cursor")))
+
+        key = f"{key_kind}|{filter_expr}|{per_page}|{start}"
+        return self._get_one("works", params, key, parse, _decode_page, _encode_page, "no works")
+
+    def works_of_author(
+        self, author_id: str, cursor: str | None = None, per_page: int = 50
+    ) -> Result[Page[OpenAlexWork]]:
+        """One page of works by an OpenAlex author ID, filter `author.id` (R7.4)."""
+        norm = _normalize_entity_id(author_id, "A", "author_id")
+        if isinstance(norm, InvalidInput):
+            return norm
+        return self._page("works_author", f"author.id:{norm}", cursor, per_page)
+
+    def works_of_institution(
+        self, institution_id: str, cursor: str | None = None, per_page: int = 50
+    ) -> Result[Page[OpenAlexWork]]:
+        """One page of works of an OpenAlex institution, filter `institutions.id` (R7.4)."""
+        norm = _normalize_entity_id(institution_id, "I", "institution_id")
+        if isinstance(norm, InvalidInput):
+            return norm
+        return self._page("works_institution", f"institutions.id:{norm}", cursor, per_page)
+
+    def works_by_raw_affiliation(
+        self,
+        institution_id: str,
+        affiliation: str,
+        cursor: str | None = None,
+        per_page: int = 50,
+    ) -> Result[Page[OpenAlexWork]]:
+        """Works of an institution whose raw affiliation text matches (R7.5)."""
+        norm = _normalize_entity_id(institution_id, "I", "institution_id")
+        if isinstance(norm, InvalidInput):
+            return norm
+        text = " ".join(affiliation.replace(",", " ").replace("|", " ").split())
+        if not text:
+            return InvalidInput("affiliation", "must not be empty")
+        expr = f"institutions.id:{norm},raw_affiliation_strings.search:{text}"
+        return self._page("works_affiliation", expr, cursor, per_page)
+
+    def works_referencing_url(
+        self, url: str, cursor: str | None = None, per_page: int = 50
+    ) -> Result[Page[OpenAlexWork]]:
+        """Works whose full text matches a URL, kept only if the URL is in a DOI link,
+        a location URL or the abstract (R7.7). Host is case-insensitive; a trailing
+        slash and `.git` are ignored."""
+        valid = validate_url(url)
+        if isinstance(valid, InvalidInput):
+            return valid
+        target = _host_and_path(valid)
+        if target is None:
+            return InvalidInput("url", "expected an http(s) URL with a host")
+        host, path = target
+
+        def keep(work: OpenAlexWork) -> bool:
+            texts = list(work.location_urls)
+            if work.doi:
+                texts.append(f"{_DOI_URL_PREFIX}{work.doi}")
+            if work.abstract:
+                texts.append(work.abstract)
+            return any(_contains_url(t, host, path) for t in texts)
+
+        query = " ".join(valid.replace(",", " ").split())
+        return self._page("works_url", f"fulltext.search:{query}", cursor, per_page, keep)
+
+
+def _normalize_entity_id(value: str, letter: str, field: str) -> str | InvalidInput:
+    text = value.strip()
+    if text.lower().startswith(_OPENALEX_URL_PREFIX):
+        text = text[len(_OPENALEX_URL_PREFIX) :]
+    if not re.fullmatch(rf"{letter}\d{{1,20}}", text, re.IGNORECASE):
+        return InvalidInput(field, f"expected {letter}<digits> or an openalex.org URL")
+    return text.upper()
+
+
+def _encode_page(page: Page[OpenAlexWork]) -> JsonValue:
+    return {"items": [_encode_work(w) for w in page.items], "next_cursor": page.next_cursor}
+
+
+def _decode_page(data: JsonValue) -> Page[OpenAlexWork]:
+    if not isinstance(data, dict) or not isinstance(data["items"], list):
+        raise TypeError("page payload")
+    return Page(tuple(_decode_work(w) for w in data["items"]), _opt_str(data["next_cursor"]))
+
+
+def _host_and_path(url: str) -> tuple[str, str] | None:
+    """Lowercase host and path without trailing slash and `.git`."""
+    parts = urlsplit(url)
+    if not parts.hostname:
+        return None
+    path = parts.path.rstrip("/")
+    if path.lower().endswith(".git"):
+        path = path[:-4]
+    return parts.hostname.lower(), path.rstrip("/")
+
+
+def _contains_url(text: str, host: str, path: str) -> bool:
+    """True if `text` holds `host` (any case) directly followed by `path` (exact case)."""
+    lowered = text.lower()
+    start = 0
+    while (at := lowered.find(host, start)) != -1:
+        end = at + len(host)
+        if text.startswith(path, end):
+            return True
+        start = at + 1
+    return False
+
+
+def iter_pages[T](
+    first: Callable[[str | None], Result[Page[T]]],
+) -> Iterator[T | NotFound | Unavailable | InvalidInput]:
+    """Yield every item of every page in order, following `next_cursor` (R7.4).
+
+    `first` fetches the page for a cursor (None for the first page). The first
+    page that is not `Ok` is yielded as it is, and iteration stops.
+    """
+    cursor: str | None = None
+    while True:
+        result = first(cursor)
+        if not isinstance(result, Ok):
+            yield result
+            return
+        yield from result.value.items
+        if not result.value.next_cursor:
+            return
+        cursor = result.value.next_cursor
