@@ -6,6 +6,7 @@ import dataclasses
 from datetime import UTC, datetime
 
 import pytest
+
 from necromancer_worker.code_pulse import types as t
 
 

@@ -15,6 +15,7 @@ from cryptography import x509  # type: ignore[import-not-found, unused-ignore]
 from cryptography.hazmat.primitives.asymmetric import (  # type: ignore[import-not-found, unused-ignore]
     ec,
 )
+
 from necromancer_worker.code_pulse.datacert import make_run_certificates
 
 NOW = datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC)

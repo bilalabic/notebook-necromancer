@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+
 from necromancer_worker.code_pulse.snapshot import (
     MISSING_CODE_LABEL,
     AddressKind,

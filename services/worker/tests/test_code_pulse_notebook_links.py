@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from necromancer_worker.code_pulse.notebook_links import GitHubNotebookRef, map_notebook_url
 
 EXPECTED = GitHubNotebookRef("Acme-Lab", "demo-repo", "main", "notebooks/analysis.ipynb")

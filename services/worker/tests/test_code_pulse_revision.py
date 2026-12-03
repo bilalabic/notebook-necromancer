@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+
 from necromancer_worker.code_pulse.revision import choose_revision
 from necromancer_worker.code_pulse.types import Commit, RevisionSource
 

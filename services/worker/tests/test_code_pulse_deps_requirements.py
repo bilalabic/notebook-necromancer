@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from hypothesis import given
 from hypothesis import strategies as st
+from packaging.requirements import Requirement
+
 from necromancer_worker.code_pulse.deps_requirements import (
     ParsedDeps,
     format_requirements,
     parse_requirements,
 )
-from packaging.requirements import Requirement
 
 _names = st.from_regex(r"[a-z][a-z0-9]{0,8}(-[a-z0-9]{1,5}){0,2}", fullmatch=True)
 _versions = st.from_regex(r"[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]{1,2})?", fullmatch=True)

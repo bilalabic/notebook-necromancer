@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hypothesis import given
 from hypothesis import strategies as st
+
 from necromancer_worker.code_pulse.celldeps import closure, defs_uses
 from necromancer_worker.code_pulse.types import Cell
 

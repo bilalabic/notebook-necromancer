@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 import pytest
+
 from necromancer_worker.code_pulse.sandbox.engine import GateEngine, WaitResult
 from necromancer_worker.code_pulse.sandbox.spec import (
     NETWORK_INDEX,

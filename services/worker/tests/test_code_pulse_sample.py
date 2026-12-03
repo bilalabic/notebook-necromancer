@@ -7,6 +7,7 @@ from pathlib import Path
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+
 from necromancer_worker.code_pulse.sample import SampleResult, build_sample
 
 _CELL = st.text(alphabet=st.sampled_from('ab Z9,;"\n\té'), max_size=8)

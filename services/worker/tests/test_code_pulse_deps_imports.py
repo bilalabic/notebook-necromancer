@@ -8,6 +8,8 @@ from datetime import date, timedelta
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from packaging.utils import canonicalize_name
+
 from necromancer_worker.code_pulse.deps_imports import (
     cutoff_for_imports,
     derive_from_imports,
@@ -16,7 +18,6 @@ from necromancer_worker.code_pulse.deps_imports import (
 )
 from necromancer_worker.code_pulse.deps_requirements import ParsedDeps
 from necromancer_worker.code_pulse.static_scan import ScanResult
-from packaging.utils import canonicalize_name
 
 _MODULE = st.from_regex(r"[a-z][a-z0-9_]{0,5}[a-z0-9]", fullmatch=True)
 _PACKAGE = st.from_regex(r"[a-z][a-z0-9\-]{0,5}[a-z0-9]", fullmatch=True)

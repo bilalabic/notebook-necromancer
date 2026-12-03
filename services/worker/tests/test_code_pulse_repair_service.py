@@ -7,10 +7,10 @@ import io
 import json
 import shutil
 import tarfile
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+
 from necromancer_worker.code_pulse import repair_service
 from necromancer_worker.code_pulse.pg_store import PgCodePulseStore
 from necromancer_worker.code_pulse.repair_service import (
@@ -45,6 +45,7 @@ from necromancer_worker.code_pulse.types import (
     LinkResult,
     RevisionRole,
 )
+from necromancer_worker.core.blobstore import MemoryBlobStore
 
 RUN = "run-1"
 PRIMARY_LOCK = "primary-lock"
@@ -56,18 +57,7 @@ ORIGINAL_FILES = {
 }
 
 
-@dataclass
-class _Blob:
-    items: dict[str, bytes] = field(default_factory=dict)
-
-    def put(self, key: str, data: bytes, **_: object) -> None:
-        self.items[key] = data
-
-    def get(self, key: str) -> bytes:
-        return self.items[key]
-
-    def list_prefix(self, prefix: str) -> list[str]:
-        return sorted(k for k in self.items if k.startswith(prefix))
+_Blob = MemoryBlobStore
 
 
 class _ReadingRunner(FakeSandboxRunner):

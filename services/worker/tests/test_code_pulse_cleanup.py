@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
 from necromancer_worker.code_pulse.cleanup import (
     CleanupDeps,
     NotConfidentialError,

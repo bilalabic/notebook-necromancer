@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+
 from necromancer_worker.code_pulse.levels import (
     DataFile,
     LevelsConfig,

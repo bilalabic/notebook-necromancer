@@ -8,6 +8,7 @@ import logging
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+
 from necromancer_worker.code_pulse import secrets_mask
 from necromancer_worker.code_pulse.secrets_mask import (
     MASK_TEXT,
@@ -71,11 +72,16 @@ def test_log_record_masked_through_hook() -> None:
 
     secret = "ghp_" + "a" * 36
     stream = io.StringIO()
-    logger = core_logging.get_logger("necromancer_worker.test_secrets_mask")
-    handler = logging.StreamHandler(stream)
-    logger.addHandler(handler)
+    root = logging.getLogger()
+    before = list(root.handlers)
+    core_logging.configure_logging("INFO", stream=stream)
     try:
-        logger.error("token %s leaked", secret)
+        core_logging.get_logger("necromancer_worker.test_secrets_mask").error(
+            "token %s leaked", secret
+        )
     finally:
-        logger.removeHandler(handler)
+        for handler in list(root.handlers):
+            if handler not in before:
+                root.removeHandler(handler)
     assert secret not in stream.getvalue()
+    assert core_logging.MASK in stream.getvalue()

@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from hypothesis import given
 from hypothesis import strategies as st
+
 from necromancer_worker.code_pulse.testing import FakePackageIndex
 from necromancer_worker.code_pulse.timemachine import (
     Pin,

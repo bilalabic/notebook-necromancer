@@ -18,6 +18,7 @@ pytest.importorskip("necromancer_worker.core.http")
 
 from hypothesis import given
 from hypothesis import strategies as st
+
 from necromancer_worker.code_pulse.datafetch import (
     BUDGET_DOWNLOAD,
     DataStatus,
