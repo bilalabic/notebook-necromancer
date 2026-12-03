@@ -214,6 +214,7 @@ class FakeCodePulseStore:
         self.notebooks: dict[str, tuple[str, ...]] = {}
         self.skipped_notebooks: dict[str, tuple[str, ...]] = {}
         self.runs: dict[str, CodeRun] = {}
+        self.extras: dict[str, dict[str, object]] = {}
         self.environments: dict[str, EnvironmentRecord] = {}
         self.executions: dict[str, list[ExecutionResult]] = {}
         self._claims: dict[str, str] = {}
@@ -243,7 +244,15 @@ class FakeCodePulseStore:
         return self.runs[run_id]
 
     def update_code_run(self, run_id: str, **fields: object) -> None:
-        self.runs[run_id] = dataclasses.replace(self.code_run(run_id), **fields)  # type: ignore[arg-type]
+        """Fields that CodeRun does not carry (sample_applied, ...) go to `extras[run_id]`."""
+        known = {f.name for f in dataclasses.fields(CodeRun)}
+        own = {k: v for k, v in fields.items() if k in known}
+        extra = {k: v for k, v in fields.items() if k not in known}
+        self.extras.setdefault(run_id, {}).update(extra)
+        levels = own.get("levels_completed")
+        if isinstance(levels, list | tuple):
+            own["levels_completed"] = tuple(levels)
+        self.runs[run_id] = dataclasses.replace(self.code_run(run_id), **own)  # type: ignore[arg-type]
 
     def set_achieved_level(self, run_id: str, level: int | None) -> None:
         self.update_code_run(run_id, achieved_level=level)

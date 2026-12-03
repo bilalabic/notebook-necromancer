@@ -160,7 +160,7 @@ class PgCodePulseStore:
         with self._tx() as conn:
             row = conn.execute(
                 "select achieved_level, lock_hash, level2_reason, revision_sha, revision_date, "
-                "revision_source, revision_reason, "
+                "revision_source, revision_reason, coalesce(levels_completed, '{}'::int[]), "
                 "(select snapshot_id from engine.cells c where c.run_id = r.run_id "
                 " order by c.notebook_path, c.cell_index limit 1) "
                 "from engine.code_runs r where r.run_id = %s::uuid",
@@ -168,7 +168,7 @@ class PgCodePulseStore:
             ).fetchone()
         if row is None:
             return CodeRun(run_id, None, None, None, None, None, None)
-        level, lock_hash, level2_reason, sha, date, source, reason, snapshot_id = row
+        level, lock_hash, level2_reason, sha, date, source, reason, completed, snapshot_id = row
         revision = (
             RevisionChoice(sha, date, RevisionSource(source), reason)
             if source is not None
@@ -182,6 +182,7 @@ class PgCodePulseStore:
             lock_hash=lock_hash,
             level2_reason=level2_reason,
             reason_code=None,
+            levels_completed=tuple(completed or ()),
         )
 
     def update_code_run(self, run_id: str, **fields: object) -> None:

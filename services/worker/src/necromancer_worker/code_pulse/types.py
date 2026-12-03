@@ -184,3 +184,4 @@ class CodeRun:
     lock_hash: str | None
     level2_reason: str | None
     reason_code: ReasonCode | None
+    levels_completed: tuple[int, ...] = ()
