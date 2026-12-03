@@ -9,6 +9,8 @@ services:
   worker:
     build:
       context: ./services/worker
+      additional_contexts:
+        necromancer_mcp: ./packages/necromancer-mcp
     image: notebook-necromancer/worker:local
     env_file:
       - path: .env

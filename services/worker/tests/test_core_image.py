@@ -39,6 +39,8 @@ def test_dockerfile_sets_no_secret_variables() -> None:
 def test_base_images_pinned_by_digest() -> None:
     """Covers worker-foundation R13."""
     for line in _instructions():
+        if "--from=necromancer_mcp" in line:
+            continue
         if line.upper().startswith("FROM") or "--from=" in line:
             assert "@sha256:" in line, line
 
@@ -49,7 +51,19 @@ def test_docker_build_runs_as_non_root() -> None:
     docker = shutil.which("docker")
     assert docker is not None
     tag = "necromancer-worker-test:latest"
-    subprocess.run([docker, "build", "-t", tag, str(WORKER_DIR)], check=True, timeout=1500)
+    subprocess.run(
+        [
+            docker,
+            "build",
+            "-t",
+            tag,
+            "--build-context",
+            f"necromancer_mcp={WORKER_DIR.parents[1] / 'packages' / 'necromancer-mcp'}",
+            str(WORKER_DIR),
+        ],
+        check=True,
+        timeout=1500,
+    )
     out = subprocess.run(
         [docker, "image", "inspect", tag, "--format", "{{json .Config.User}}"],
         check=True,

@@ -13,12 +13,16 @@ dependencies = [
     "httpx==0.29.0",
     "kaggle==2.2.5",
     "nbformat==5.11.1",
+    "necromancer-mcp==0.1.0",
     "packaging==26.4",
     "psycopg[binary]==3.3.9",
     "pypdf==7.2.0",
     "pyyaml==6.0.4",
     "uv==0.13.12",
 ]
+
+[tool.uv.sources]
+necromancer-mcp = { path = "../../packages/necromancer-mcp" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/necromancer_worker"]
