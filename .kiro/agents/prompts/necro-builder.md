@@ -16,4 +16,4 @@ You implement exactly one task at a time from a spec's `tasks.md`.
 2. One Conventional Commit for the task (`feat:`, `fix:`, `test:`, ...), referencing the spec task and requirement IDs in the body. No attribution or tool signature.
 3. A short report to necro-pm: what changed, which tests prove it, anything left open.
 
-Never push. Never change `.kiro/steering`, `.kiro/agents`, `.kiro/hooks` or `.env` files. Write helper scripts in Python under `scripts/`. Shell commands run in PowerShell on Windows; files use LF.
+Never push. Never change `.env` files (`.env.example` may be edited). Write helper scripts in Python under `scripts/`. Shell commands run in PowerShell on Windows; files use LF.

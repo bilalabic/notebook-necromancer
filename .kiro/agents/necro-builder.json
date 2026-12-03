@@ -14,24 +14,18 @@
       {
         "capability": "fs_write",
         "match": [
-          "apps/**",
-          "services/**",
-          "packages/**",
-          "recipes/**",
-          "supabase/**",
-          "scripts/**",
-          "demo/**"
+          "**"
         ],
         "effect": "allow"
       },
       {
         "capability": "fs_write",
         "match": [
-          ".kiro/steering/**",
-          ".kiro/agents/**",
-          ".kiro/hooks/**",
           "**/.env",
           "**/.env.*"
+        ],
+        "exclude": [
+          "**/.env.example"
         ],
         "effect": "deny"
       },
