@@ -8,11 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from necromancer_worker.core.stage import ErrorClass, StageName
 
-__all__ = ["RunType", "RUN_STAGES", "Step", "next_step", "is_allowed"]
+__all__ = ["RUN_STAGES", "RunType", "Step", "is_allowed", "next_step"]
 
 
 class RunType(StrEnum):
@@ -116,8 +116,12 @@ def next_step(run: Run, event: StageEvent, budget: RetryBudget, now: datetime) -
     if event.kind == "deferred":
         not_before = event.details.get("not_before")
         if not_before and isinstance(not_before, datetime):
-            return Step(kind="defer", available_at=not_before, reason=event.details.get("reason"))
-        return Step(kind="defer", reason=event.details.get("reason"))
+            return Step(
+                kind="defer",
+                available_at=not_before,
+                reason=cast("str | None", event.details.get("reason")),
+            )
+        return Step(kind="defer", reason=cast("str | None", event.details.get("reason")))
 
     # Failed with retryable error class (R8.1, R12.1, R12.4)
     if event.kind == "failed":
@@ -139,7 +143,9 @@ def next_step(run: Run, event: StageEvent, budget: RetryBudget, now: datetime) -
         # Network_external or infrastructure
         if event.error_class in (ErrorClass.NETWORK_EXTERNAL, ErrorClass.INFRASTRUCTURE):
             if budget.used < budget.limit:
-                return Step(kind="retry", to_stage=run.current_stage, reason=event.error_class.value)
+                return Step(
+                    kind="retry", to_stage=run.current_stage, reason=event.error_class.value
+                )
             return Step(kind="check_failed", reason="retry_exhausted")
 
         # Unknown error class: fail closed as infrastructure
@@ -167,17 +173,17 @@ def next_step(run: Run, event: StageEvent, budget: RetryBudget, now: datetime) -
         # Last stage closes
         if current_index == len(stages) - 1:
             return Step(kind="close_reported", to_stage="reported")
-        
+
         # Advance to next stage
         next_stage = stages[current_index + 1]
-        
+
         # Skip repairing if not needed (it's only entered on error)
         if next_stage == "repairing":
             if current_index + 2 < len(stages):
                 next_stage = stages[current_index + 2]
             else:
                 return Step(kind="close_reported", to_stage="reported")
-        
+
         return Step(kind="advance", to_stage=next_stage)
 
     # Should not reach here
@@ -195,41 +201,43 @@ def is_allowed(run_type: RunType, frm: StageName, to: StageName) -> bool:
     - retrying the same stage
     """
     stages = RUN_STAGES[run_type]
-    
+
     if frm not in stages or to not in stages:
         return False
-    
+
     # Same stage (retry)
     if frm == to:
         return True
-    
+
     # Closing to reported is always allowed from any stage
     if to == "reported":
         return True
-    
+
     # Normal forward progression
     try:
         frm_idx = stages.index(frm)
         to_idx = stages.index(to)
-        
+
         # Forward by one (skipping repairing if it's next)
         if to_idx == frm_idx + 1:
             return True
         if to_idx == frm_idx + 2 and stages[frm_idx + 1] == "repairing":
             return True
-        
+
         # Jump to repairing from building_environment or running (R4.9)
-        if to == "repairing":
-            if run_type in (RunType.CODE_PULSE, RunType.FULL_REPLICATION):
-                if frm in ("building_environment", "running", "link_check"):
-                    return True
-        
+        if (
+            to == "repairing"
+            and run_type in (RunType.CODE_PULSE, RunType.FULL_REPLICATION)
+            and frm in ("building_environment", "running", "link_check")
+        ):
+            return True
+
         # Jump to verifying from any stage after link_check (R4.7), but not from reported
-        if to == "verifying":
-            if run_type in (RunType.CODE_PULSE, RunType.FULL_REPLICATION):
-                if frm != "reported" and frm_idx >= stages.index("link_check"):
-                    return True
-        
-        return False
+        return (
+            to == "verifying"
+            and run_type in (RunType.CODE_PULSE, RunType.FULL_REPLICATION)
+            and frm != "reported"
+            and frm_idx >= stages.index("link_check")
+        )
     except (ValueError, IndexError):
         return False

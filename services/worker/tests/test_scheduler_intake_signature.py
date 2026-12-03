@@ -58,9 +58,7 @@ class TestSignatureVerification:
         offset=st.integers(min_value=301, max_value=10000)
         | st.integers(min_value=-10000, max_value=-301),
     )
-    def test_signature_outside_skew_is_stale(
-        self, body: bytes, secret: str, offset: int
-    ) -> None:
+    def test_signature_outside_skew_is_stale(self, body: bytes, secret: str, offset: int) -> None:
         """Signatures outside the skew window are stale. Covers scheduler-events R16.2."""
         now = int(time.time())
         timestamp = str(now + offset)
@@ -81,9 +79,7 @@ class TestSignatureVerification:
         secret=st.text(min_size=1, max_size=100),
         wrong_secret=st.text(min_size=1, max_size=100),
     )
-    def test_wrong_secret_is_invalid(
-        self, body: bytes, secret: str, wrong_secret: str
-    ) -> None:
+    def test_wrong_secret_is_invalid(self, body: bytes, secret: str, wrong_secret: str) -> None:
         """Wrong secret produces invalid signature. Covers scheduler-events R16.2."""
         if secret == wrong_secret:
             # Skip when secrets match by chance
@@ -108,9 +104,7 @@ class TestSignatureVerification:
         secret=st.text(min_size=1, max_size=100),
         tampered_body=st.binary(min_size=0, max_size=1000),
     )
-    def test_tampered_body_is_invalid(
-        self, body: bytes, secret: str, tampered_body: bytes
-    ) -> None:
+    def test_tampered_body_is_invalid(self, body: bytes, secret: str, tampered_body: bytes) -> None:
         """Tampered body fails verification. Covers scheduler-events R16.2."""
         if body == tampered_body:
             # Skip when bodies match by chance

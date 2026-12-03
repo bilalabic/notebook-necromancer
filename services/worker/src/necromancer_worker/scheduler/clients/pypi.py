@@ -7,12 +7,9 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Literal
+from datetime import UTC, datetime, timedelta
 
-import httpx
-
-from necromancer_worker.core.http import HttpClient, HttpPolicy, Unavailable
+from necromancer_worker.core.http import HttpClient, Unavailable
 
 _PYPI_JSON_URL = "https://pypi.org/pypi/{package}/json"
 
@@ -95,10 +92,10 @@ class PyPIClient:
         # Find upload time and yanked status from releases
         releases = data.get("releases", {})
         version_releases = releases.get(latest_version, [])
-        
+
         if not version_releases:
             # No release files, use info.created if available, else now
-            upload_time = datetime.now(timezone.utc)
+            upload_time = datetime.now(UTC)
             yanked = False
         else:
             # Get upload time from first release file
@@ -106,8 +103,8 @@ class PyPIClient:
             if upload_time_str:
                 upload_time = datetime.fromisoformat(upload_time_str.replace("Z", "+00:00"))
             else:
-                upload_time = datetime.now(timezone.utc)
-            
+                upload_time = datetime.now(UTC)
+
             # Version is yanked if any release file is yanked
             yanked = any(r.get("yanked", False) for r in version_releases)
 

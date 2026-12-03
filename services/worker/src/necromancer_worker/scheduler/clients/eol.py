@@ -7,11 +7,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
+from typing import Any
 
-import httpx
-
-from necromancer_worker.core.http import HttpClient, HttpPolicy, Unavailable
+from necromancer_worker.core.http import HttpClient, Unavailable
 
 _EOL_API_URL = "https://endoflife.date/api/python/{cycle}.json"
 _EOL_ALL_URL = "https://endoflife.date/api/python.json"
@@ -128,21 +127,18 @@ class EolClient:
 
         return [self._parse_eol_info(item) for item in data]
 
-    def _parse_eol_info(self, data: dict) -> PythonEOLInfo:
+    def _parse_eol_info(self, data: dict[str, Any]) -> PythonEOLInfo:
         """Parse EOL API response into PythonEOLInfo."""
         cycle = data["cycle"]
         latest = data["latest"]
-        
+
         # Parse EOL date (can be a date string or false)
         eol_raw = data["eol"]
-        if isinstance(eol_raw, bool):
-            eol = eol_raw
-        else:
-            eol = date.fromisoformat(eol_raw)
-        
+        eol = eol_raw if isinstance(eol_raw, bool) else date.fromisoformat(eol_raw)
+
         # Parse release date
         release_date = date.fromisoformat(data["releaseDate"])
-        
+
         return PythonEOLInfo(
             cycle=cycle,
             eol=eol,
