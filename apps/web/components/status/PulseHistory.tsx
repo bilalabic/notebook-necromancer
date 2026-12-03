@@ -138,6 +138,31 @@ export function TraceSample({
   );
 }
 
+/**
+ * Month labels are spaced by rendered width. A label at index i shows when the rail's width
+ * leaves at least MIN_PITCH px between shown labels: with `count` months and stride s, the pitch
+ * is width * s / count. The rail is a size container, so the rule is a container query and holds
+ * at any width from 320 px up, with no script.
+ */
+const STRIDES = [1, 2, 3, 4, 6, 12];
+const MIN_PITCH = 56;
+
+function shownAtStrides(i: number): string {
+  return STRIDES.filter((s) => i % s === 0).join(" ");
+}
+
+function monthRailCss(cls: string, count: number): string {
+  const px = (n: number): string => `${n.toFixed(2)}px`;
+  return STRIDES.map((s, k) => {
+    const lo = (MIN_PITCH * count) / s;
+    const hi = k === 0 ? null : (MIN_PITCH * count) / STRIDES[k - 1] - 0.02;
+    const parts: string[] = [];
+    if (k < STRIDES.length - 1) parts.push(`(min-width: ${px(lo)})`);
+    if (hi !== null) parts.push(`(max-width: ${px(hi)})`);
+    return `@container ${parts.join(" and ")} { .${cls} li[data-s~="${s}"] { display: block; } }`;
+  }).join("\n");
+}
+
 function describeHistory(checks: PulseCheck[], from: string, to: string): string {
   const lines = checks.map(
     (c) => `Check ${c.n}, ${c.date}: ${outcomeText(c.outcome)}.`,
@@ -203,18 +228,16 @@ export function PulseHistory({
   const newestIsBeat = lastPoint?.outcome === "beat";
 
   // Month rail.
+  // Every label is a short month name; the year is said once in the caption under the chart.
   const months: { ms: number; pct: number; label: string }[] = [];
   for (let m = t0; m < t1; ) {
-    const d = new Date(m);
-    const isFirst = m === t0;
-    months.push({
-      ms: m,
-      pct: (xOf(m) / W) * 100,
-      label: monthLabel(m, isFirst || d.getUTCMonth() === 0),
-    });
+    months.push({ ms: m, pct: (xOf(m) / W) * 100, label: monthLabel(m, false) });
     m = monthStart(m, 1);
   }
-  const stride = months.length > 8 ? Math.ceil(months.length / 7) : 1;
+  const firstYear = new Date(t0).getUTCFullYear();
+  const lastYear = new Date(t1 - 1).getUTCFullYear();
+  const yearText = firstYear === lastYear ? `${firstYear}` : `${firstYear} and ${lastYear}`;
+  const railCss = monthRailCss(`${uid}rail`, months.length);
   const weekW = (7 * 86_400_000 * W) / span;
   const hatchId = `${uid}hatch`;
 
@@ -271,7 +294,7 @@ export function PulseHistory({
     <section aria-labelledby={headingId} className={className}>
       {heading}
 
-      <div className="rounded-md border border-rule bg-surface px-4 sm:px-5">
+      <div className="min-w-0 rounded-md border border-rule bg-surface px-4 [--scroll-cover:var(--surface)] sm:px-5">
         {running ? (
           <p
             role="status"
@@ -285,19 +308,21 @@ export function PulseHistory({
           </p>
         ) : null}
 
-        <ol className="relative mt-2 h-7 text-sm text-ink-soft" aria-hidden="true">
-          {months.map((m, i) =>
-            i % stride === 0 ? (
+        <style dangerouslySetInnerHTML={{ __html: railCss }} />
+        <div className="mt-2" style={{ containerType: "inline-size" }}>
+          <ol className={cn(`${uid}rail`, "relative h-7 overflow-x-clip text-sm text-ink-soft")} aria-hidden="true">
+            {months.map((m, i) => (
               <li
                 key={m.ms}
-                className="absolute top-0 pt-1 pl-1.5 whitespace-nowrap"
+                data-s={shownAtStrides(i)}
+                className="absolute top-0 hidden pt-1 pl-1.5 whitespace-nowrap"
                 style={{ left: `${m.pct}%` }}
               >
                 {m.label}
               </li>
-            ) : null,
-          )}
-        </ol>
+            ))}
+          </ol>
+        </div>
 
         <EcgTrace
           points={points}
@@ -331,6 +356,9 @@ export function PulseHistory({
               ))
             : null}
         </ol>
+        <p className="pb-3 text-sm text-ink-soft">
+          Months of {yearText}.{showNumerals ? " Numbers under the line are check numbers." : ""}
+        </p>
 
         {runs.length > 0 ? (
           <ul

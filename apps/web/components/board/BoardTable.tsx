@@ -3,7 +3,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import type { BoardRow } from "@/lib/types";
-import { plural } from "@/lib/format";
+import { accessionNumber, plural } from "@/lib/format";
 import { levelText } from "@/lib/labels";
 import { duration, easeOut, rowDelay, rowVariants } from "@/lib/motion";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -80,24 +80,28 @@ export function BoardTable({
       ) : (
         <table role="table" className="block w-full text-left text-sm lg:table">
           <caption className="sr-only">
-            Papers with their label, the pen line of their last 12 checks and the latest check
+            Papers by accession number, with their label, the pen line of their last 12 checks, the
+            publication date and the condition (level reached and last finished check)
           </caption>
           <thead
             role="rowgroup"
             className="sr-only border-b border-rule-strong lg:not-sr-only lg:table-header-group"
           >
             <tr role="row">
-              <th role="columnheader" scope="col" className={`${headCell} lg:w-[38%]`}>
-                Paper
+              <th role="columnheader" scope="col" className={`${headCell} lg:w-[32%]`}>
+                Accession and paper
               </th>
-              <th role="columnheader" scope="col" className={`${headCell} lg:w-[26%]`}>
+              <th role="columnheader" scope="col" className={`${headCell} lg:w-[21%]`}>
                 Label
               </th>
-              <th role="columnheader" scope="col" className={`${headCell} lg:w-36`}>
+              <th role="columnheader" scope="col" className={`${headCell} lg:w-40`}>
                 Last 12 checks
               </th>
+              <th role="columnheader" scope="col" className={`${headCell} lg:w-28`}>
+                Published
+              </th>
               <th role="columnheader" scope="col" className={headCell}>
-                Latest check
+                Condition
               </th>
             </tr>
           </thead>
@@ -122,13 +126,14 @@ export function BoardTable({
                   className="grid gap-3 border-b border-rule py-5 transition-colors duration-150 hover:bg-ink/5 sm:grid-cols-2 lg:table-row lg:py-0"
                 >
                   <td role="cell" className={`${bodyCell} min-w-0 sm:col-span-2`}>
+                    <p className="mb-1 font-mono text-xs text-ink-soft wrap-anywhere">
+                      <span className="sr-only">Accession </span>
+                      {accessionNumber(row.publishedOn, row.doi)}
+                    </p>
                     <Link href={`/p/${row.paperId}`} className="link text-base font-medium">
                       {row.title}
                     </Link>
-                    <p className="mt-1 text-sm text-ink-soft">
-                      {row.venue}, published <time dateTime={row.publishedOn}>{row.publishedOn}</time>
-                    </p>
-                    <p className="mt-0.5 font-mono text-xs text-ink-soft wrap-anywhere">{row.doi}</p>
+                    <p className="mt-1 text-sm text-ink-soft">{row.venue}</p>
                   </td>
 
                   <td role="cell" className={`${bodyCell} min-w-0`}>
@@ -149,15 +154,23 @@ export function BoardTable({
                     ) : null}
                   </td>
 
-                  <td role="cell" className={`${bodyCell} min-w-0 sm:col-span-2 lg:col-span-1`}>
+                  <td role="cell" className={`${bodyCell} min-w-0`}>
+                    <p className="text-xs text-ink-soft lg:hidden">Published</p>
+                    <p>
+                      <time dateTime={row.publishedOn}>{row.publishedOn}</time>
+                    </p>
+                  </td>
+
+                  <td role="cell" className={`${bodyCell} min-w-0`}>
+                    <p className="text-xs text-ink-soft lg:hidden">Condition</p>
                     {row.checkedAt ? (
                       <>
-                        <p>
-                          Checked <time dateTime={row.checkedAt}>{row.checkedAt}</time>
-                        </p>
                         {row.levelReached !== null ? (
-                          <p className="mt-0.5 text-ink-soft">Level {levelText(row.levelReached)}</p>
+                          <p>Level {levelText(row.levelReached)}</p>
                         ) : null}
+                        <p className="text-ink-soft">
+                          Last finished check <time dateTime={row.checkedAt}>{row.checkedAt}</time>
+                        </p>
                       </>
                     ) : (
                       <p className="text-ink-soft">No finished check yet</p>

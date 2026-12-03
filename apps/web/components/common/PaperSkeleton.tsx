@@ -12,7 +12,7 @@ export function PaperSkeleton() {
       <p role="status" className="sr-only">
         Loading the paper page
       </p>
-      <div className="grid gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1fr)_var(--side)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1fr)_var(--side)]">
         <div className="grid content-start gap-3">
           <Skeleton className="h-9 w-full max-w-xl" />
           <Skeleton className="h-9 w-4/5 max-w-lg" />
@@ -28,7 +28,7 @@ export function PaperSkeleton() {
       </div>
       <div className="mt-14">
         <Skeleton className="mb-4 h-7 w-44" />
-        <div className="grid gap-12 lg:grid-cols-[minmax(0,46rem)_var(--side)] lg:justify-between">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-12 lg:grid-cols-[minmax(0,46rem)_var(--side)] lg:justify-between">
           <div className="grid gap-3">
             <Skeleton className="h-6 w-2/3" />
             <Skeleton className="h-5 w-full" />

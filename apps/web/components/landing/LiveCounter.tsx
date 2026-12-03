@@ -6,12 +6,13 @@ import { duration, easeOut } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 /**
- * A counter that counts up to its value (ticker token, 900 ms, ease-out). It renders one
- * `dt` and one `dd`, so place it inside a `<dl>`. The number sits above the label on screen
- * while the label comes first in the reading order.
+ * A counter. It renders one `dt` and one `dd`, so place it inside a `<dl>`. The number sits
+ * above the label on screen while the label comes first in the reading order.
  *
- * The server renders the final number, so the page reads correctly without scripting. Under
- * `prefers-reduced-motion: reduce` the final number is shown and nothing counts.
+ * The server renders the final number and the first paint shows it: nothing counts on load.
+ * When `value` changes after mount (for example when a filter changes the count), the number
+ * counts from the old value to the new one (ticker token, 900 ms, ease-out). Under
+ * `prefers-reduced-motion: reduce` the number is swapped and nothing counts.
  */
 
 const EASE: [number, number, number, number] = [easeOut[0], easeOut[1], easeOut[2], easeOut[3]];
@@ -26,18 +27,22 @@ export interface LiveCounterProps {
 export function LiveCounter({ value, label, className }: LiveCounterProps) {
   const reduce = useReducedMotion();
   const [display, setDisplay] = useState(value);
-  /** The last number drawn by the ticker; null until it has run once. */
-  const last = useRef<number | null>(null);
+  /** The number currently drawn by the ticker. */
+  const drawn = useRef(value);
 
   useEffect(() => {
-    if (reduce) return;
-    const controls = animate(last.current ?? 0, value, {
+    if (reduce || drawn.current === value) return;
+    const controls = animate(drawn.current, value, {
       duration: duration.ticker,
       ease: EASE,
       onUpdate: (latest) => {
         const rounded = Math.round(latest);
-        last.current = rounded;
+        drawn.current = rounded;
         setDisplay(rounded);
+      },
+      onComplete: () => {
+        drawn.current = value;
+        setDisplay(value);
       },
     });
     return () => controls.stop();

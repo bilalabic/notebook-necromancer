@@ -1,4 +1,4 @@
-/* hallmark v2.0.0; theme: custom; direction: B+C, "Archive after hours" with a chart-recorder pulse history; idea: "a conservation lab at night: the paper is a specimen brought back from storage and tagged, and its pulse is a pen line plotted on graph paper"; vibe: "walnut archive after hours, brass specimen tag, verdigris line"; paper: dark / serif-literata / verdigris; hero: title beside a gold die-cut specimen tag; signature: the restarted beat drawn in once on the pen line after the flat stretch */
+/* Hallmark v2.0.0; theme: custom; direction: B+C, "Archive after hours" with a chart-recorder pulse history; idea: "a conservation lab at night: the paper is a specimen brought back from storage and tagged, and its pulse is a pen line plotted on graph paper"; vibe: "walnut archive after hours, brass specimen tag, verdigris line"; paper: dark / serif-literata / verdigris; hero: title beside a gold die-cut specimen tag; signature: the restarted beat drawn in once on the pen line after the flat stretch */
 /* critique: warm dark with a serif sits near the generic warm-editorial look, so the identity rests on specific archive objects instead of mood: a die-cut tag with no hole, accession numbers derived from the DOI and the date, specimen fields, and a pen line on graph paper with its own strokes; gold appears only on the tag; verdigris is spent only on the beat, the tested fix and the focus ring; no drop caps, ornaments, italics, small caps or tracked capitals; nothing moves except the single draw-in and the live pulse while a check runs. */
 /* answered: the history's strokes (pen line with a tick per check, lifted-pen break, beat) are their own vocabulary and share no drawing with the five label glyphs. */
 
@@ -182,6 +182,7 @@
     font-family: var(--font-text);
     font-size: var(--step-0);
     line-height: 1.6;
+    overflow-wrap: break-word;
     font-optical-sizing: auto;
     font-variant-numeric: lining-nums;
     caret-color: var(--verdigris);
@@ -251,6 +252,21 @@
   }
   .link:hover {
     text-decoration-color: var(--ink);
+  }
+
+  /* a block that scrolls sideways inside itself, with a visible edge where more is hidden:
+     a thin scrollbar plus a rule-strong fade on each side that has more to show. Set
+     --scroll-cover to the colour behind the block (default: ground). */
+  .scroll-x {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule-strong) transparent;
+    background:
+      linear-gradient(to right, var(--scroll-cover, var(--ground)) 30%, transparent) left center / 28px 100% no-repeat local,
+      linear-gradient(to left, var(--scroll-cover, var(--ground)) 30%, transparent) right center / 28px 100% no-repeat local,
+      linear-gradient(to right, var(--rule-strong), transparent) left center / 10px 100% no-repeat scroll,
+      linear-gradient(to left, var(--rule-strong), transparent) right center / 10px 100% no-repeat scroll;
   }
 
   .skip-link {

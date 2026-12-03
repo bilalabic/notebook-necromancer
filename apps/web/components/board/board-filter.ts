@@ -12,9 +12,9 @@ export type SearchParamsInput = Record<string, string | string[] | undefined>;
 export const DEFAULT_FILTERS: BoardFilterState = { label: "all", query: "", sort: "recent" };
 
 export const SORT_OPTIONS: { value: BoardSort; text: string }[] = [
-  { value: "recent", text: "Latest check" },
+  { value: "recent", text: "Condition, last finished check" },
   { value: "title", text: "Title" },
-  { value: "published", text: "Publication date" },
+  { value: "published", text: "Published" },
 ];
 
 const QUERY_MAX = 200;

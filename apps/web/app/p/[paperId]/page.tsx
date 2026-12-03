@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DEMO_TODAY, getPaper, getPaperIds } from "@/lib/demo";
-import { levelText } from "@/lib/labels";
+import { conditionText, levelText, SPECIMEN_TERMS } from "@/lib/labels";
 import { accessionNumber, plural } from "@/lib/format";
 import type { FinalState, PaperRecord, TagField } from "@/lib/types";
 import { AccessionTag } from "@/components/common/AccessionTag";
+import { BreakableText } from "@/components/common/BreakableText";
+import { SpecimenFields } from "@/components/common/SpecimenFields";
 import { EmptyState } from "@/components/common/EmptyState";
 import { IllustrativeNote } from "@/components/common/IllustrativeNote";
 import { BadgePreview } from "@/components/report/BadgePreview";
@@ -56,16 +58,17 @@ function tagFields(paper: PaperRecord): TagField[] {
   const collected = paper.publishedNote
     ? `${paper.publishedOn} (${paper.publishedNote})`
     : paper.publishedOn;
-  const condition =
-    paper.levelReached === null || paper.checkedAt === null
-      ? "Not checked yet."
-      : `Level ${levelText(paper.levelReached)}. Checked ${paper.checkedAt}.`;
   return [
-    { term: "Collected", value: collected },
-    { term: "Venue", value: paper.venue },
-    { term: "Repository", value: paper.repository.url.replace(/^https?:\/\//, ""), mono: true, path: true },
-    { term: "Notebook", value: paper.notebook, mono: true, path: true },
-    { term: "Condition", value: condition },
+    { term: SPECIMEN_TERMS.published, value: collected },
+    { term: SPECIMEN_TERMS.venue, value: paper.venue },
+    {
+      term: SPECIMEN_TERMS.repository,
+      value: paper.repository.url.replace(/^https?:\/\//, ""),
+      mono: true,
+      path: true,
+    },
+    { term: SPECIMEN_TERMS.notebook, value: paper.notebook, mono: true, path: true },
+    { term: SPECIMEN_TERMS.condition, value: conditionText(paper.levelReached, paper.checkedAt) },
   ];
 }
 
@@ -89,13 +92,13 @@ export default async function PaperPage({ params }: PageParams) {
     <div className="wrap pt-8 pb-4 lg:pt-10">
       <section
         aria-labelledby="paper-title"
-        className="grid gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1fr)_var(--side)]"
+        className="grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1fr)_var(--side)]"
       >
-        <h1 id="paper-title" className="text-2xl max-w-[25em] font-semibold lg:col-start-1">
+        <h1 id="paper-title" className="max-w-[25em] min-w-0 text-2xl font-semibold lg:col-start-1">
           {paper.title}
         </h1>
 
-        <div className="grid gap-3 self-start lg:col-start-2 lg:row-span-3 lg:row-start-1">
+        <div className="grid min-w-0 gap-3 self-start lg:col-start-2 lg:row-span-3 lg:row-start-1">
           <AccessionTag
             accession={accessionNumber(paper.publishedOn, paper.doi)}
             label={paper.label}
@@ -104,37 +107,43 @@ export default async function PaperPage({ params }: PageParams) {
           {paper.lastCheckFailedAt ? <FailedCheckNote date={paper.lastCheckFailedAt} /> : null}
         </div>
 
-        <dl className="grid max-w-[46rem] gap-y-2 lg:col-start-1">
-          <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-x-3">
-            <dt className="pt-0.5 text-sm text-ink-soft">DOI</dt>
-            <dd className="m-0 wrap-anywhere">
-              <a className="link font-mono text-[0.9375rem]" href={paper.doiUrl}>
-                {paper.doi}
-              </a>
-            </dd>
-          </div>
-          <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-x-3">
-            <dt className="pt-0.5 text-sm text-ink-soft">Paper</dt>
-            <dd className="m-0 wrap-anywhere">
-              <a className="link" href={paper.paperUrl}>
-                {paperLinkText(paper)}
-              </a>
-            </dd>
-          </div>
-          <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-x-3">
-            <dt className="pt-0.5 text-sm text-ink-soft">Repository</dt>
-            <dd className="m-0 wrap-anywhere">
-              <a className="link font-mono text-[0.9375rem]" href={repo.url}>
-                {repo.url.replace(/^https?:\/\//, "")}
-              </a>
-              <span className="text-ink-soft">
-                {" "}
-                {repo.license ?? "no license file"}, last push {repo.lastPush},{" "}
-                {plural(repo.notebookCount, "notebook")}
-              </span>
-            </dd>
-          </div>
-        </dl>
+        <SpecimenFields
+          className="max-w-[46rem] min-w-0 lg:col-start-1"
+          fields={[
+            {
+              label: "DOI",
+              mono: true,
+              value: (
+                <a className="link" href={paper.doiUrl}>
+                  <BreakableText text={paper.doi} />
+                </a>
+              ),
+            },
+            {
+              label: "Paper",
+              value: (
+                <a className="link" href={paper.paperUrl}>
+                  {paperLinkText(paper)}
+                </a>
+              ),
+            },
+            {
+              label: "Repository",
+              value: (
+                <>
+                  <a className="link font-mono text-[0.875rem]" href={repo.url}>
+                    <BreakableText text={repo.url.replace(/^https?:\/\//, "")} />
+                  </a>
+                  <span className="text-ink-soft">
+                    {" "}
+                    {repo.license ?? "no license file"}, last push {repo.lastPush},{" "}
+                    {plural(repo.notebookCount, "notebook")}
+                  </span>
+                </>
+              ),
+            },
+          ]}
+        />
 
         <IllustrativeNote
           kind={paper.dataKind === "synthetic" ? "synthetic" : "illustrative"}
@@ -177,10 +186,10 @@ export default async function PaperPage({ params }: PageParams) {
               </div>
             </div>
 
-            <div className="grid gap-12 lg:grid-cols-[minmax(0,46rem)_var(--side)] lg:justify-between lg:items-start">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-12 lg:grid-cols-[minmax(0,46rem)_var(--side)] lg:items-start lg:justify-between">
               <div className="min-w-0">
                 {report.findings.length > 0 ? (
-                  <div className="grid gap-12">
+                  <div className="grid grid-cols-[minmax(0,1fr)] gap-12">
                     {report.findings.map((f) => (
                       <FindingCard key={f.id} finding={f} />
                     ))}
@@ -203,7 +212,7 @@ export default async function PaperPage({ params }: PageParams) {
 
               <aside
                 aria-label="Record of this check"
-                className="rounded-md border border-rule bg-surface px-5 [&>*]:border-t [&>*]:border-rule [&>*]:py-5 [&>*:first-child]:border-t-0"
+                className="min-w-0 rounded-md border border-rule bg-surface px-5 [&>*]:border-t [&>*]:border-rule [&>*]:py-5 [&>*:first-child]:border-t-0"
               >
                 <EnvironmentList entries={report.environment} />
                 <CurrentVersion info={report.currentVersion} />
@@ -231,7 +240,7 @@ export default async function PaperPage({ params }: PageParams) {
                 </p>
               )}
             </EmptyState>
-            <div className="mt-10 grid max-w-[48rem] gap-10 sm:grid-cols-2">
+            <div className="mt-10 grid max-w-[48rem] grid-cols-[minmax(0,1fr)] gap-10 sm:grid-cols-2">
               <BadgePreview label={paper.label} date={paper.checkedAt} />
               <RemovalRequest />
             </div>

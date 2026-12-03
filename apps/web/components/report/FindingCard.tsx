@@ -25,7 +25,7 @@ export function FindingCard({ finding, className }: { finding: Finding; classNam
   const titleId = `finding-${finding.id}`;
   const fix = finding.fix;
   return (
-    <article aria-labelledby={titleId} className={cn("max-w-[var(--measure)]", className)}>
+    <article aria-labelledby={titleId} className={cn("max-w-[var(--measure)] min-w-0", className)}>
       <h3 id={titleId} className="text-lg">
         {finding.title}
       </h3>

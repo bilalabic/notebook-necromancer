@@ -28,7 +28,7 @@ export function DiffView({
       <pre
         tabIndex={0}
         aria-label={`Fix as a diff: ${target}`}
-        className="overflow-x-auto rounded-md border border-rule bg-well py-3 text-[0.8125rem] leading-[1.75]"
+        className="scroll-x max-w-full min-w-0 rounded-md border border-rule bg-well py-3 text-[0.8125rem] leading-[1.75] [--scroll-cover:var(--well)]"
       >
         <code className="block min-w-max">
           {lines.map((l, i) => (

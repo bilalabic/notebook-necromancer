@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { IntakeSlip } from "@/components/targets/IntakeSlip";
 
 /**
  * The add-target form: four tabs (Paper, Person, Institution, Sub-unit), the two check
@@ -65,6 +66,8 @@ export interface AddTargetTabsProps {
   initialCodeFrequency?: Frequency;
   initialChannel?: ChannelType;
   initialDestination?: string;
+  /** Heading level of the slip's label, so a page can keep its outline in order. */
+  tagHeading?: "h2" | "h3";
   className?: string;
 }
 
@@ -249,6 +252,7 @@ export function AddTargetTabs({
   initialCodeFrequency = "monthly",
   initialChannel = "none",
   initialDestination = "",
+  tagHeading = "h2",
   className,
 }: AddTargetTabsProps) {
   const uid = useId();
@@ -291,16 +295,25 @@ export function AddTargetTabs({
   const channelField = channel === "none" ? null : CHANNEL_FIELD[channel];
 
   return (
-    <form action={formAction} className={cn("grid gap-8", className)}>
+    <div
+      className={cn(
+        "grid gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,40rem)_minmax(0,21rem)] lg:items-start",
+        className,
+      )}
+    >
+    <form action={formAction} className="grid min-w-0 gap-8">
       <input type="hidden" name="type" value={type} />
 
       <Tabs
+        className="min-w-0"
         value={type}
         onValueChange={(next) => {
           if (isTargetType(next)) setType(next);
         }}
       >
-        <TabsList aria-label="What to monitor">
+        {/* Wraps at 320 px so all four tabs stay visible (WCAG 1.4.10); never a scrolling strip. */}
+        <TabsList aria-label="What to monitor" className="h-auto flex-wrap">
+
           {TARGET_TYPES.map((t) => (
             <TabsTrigger key={t} value={t}>
               {TYPE_LABEL[t]}
@@ -456,5 +469,16 @@ export function AddTargetTabs({
         </div>
       </div>
     </form>
+
+    <aside aria-label="Intake slip" className="min-w-0 lg:sticky lg:top-6">
+      <p className="text-lg font-semibold text-ink">Intake slip</p>
+      <p className="mt-1 mb-4 max-w-[44ch] text-sm text-ink-soft">
+        The tag this target will get. The accession number is built from the publication date and
+        the DOI suffix, so it is assigned once the engine resolves the identifier. Every field stays
+        empty until the engine has written it.
+      </p>
+      <IntakeSlip type={type} entered={queries[type]} as={tagHeading} />
+    </aside>
+    </div>
   );
 }

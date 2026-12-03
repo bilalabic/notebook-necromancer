@@ -103,6 +103,27 @@ export function levelText(level: VerificationLevel): string {
   return `${level}, ${LEVELS[level]}`;
 }
 
+/**
+ * One word per specimen field across the product (tag, paper page, board, intake slip).
+ * Published: the publication date. Condition: the level reached and the latest finished check.
+ */
+export const SPECIMEN_TERMS = {
+  published: "Published",
+  venue: "Venue",
+  repository: "Repository",
+  notebook: "Notebook",
+  condition: "Condition",
+} as const;
+
+/** Text of the Condition field, for example "Level 1, Code runs. Checked 2026-12-01." */
+export function conditionText(
+  level: VerificationLevel | null,
+  checkedAt: string | null,
+): string {
+  if (level === null || checkedAt === null) return "Not checked yet.";
+  return `Level ${levelText(level)}. Checked ${checkedAt}.`;
+}
+
 /** Claim verdicts are lowercase and shown as the report wrote them. */
 export const VERDICTS: ClaimVerdict[] = [
   "replicated",

@@ -14,6 +14,7 @@ import {
   tagContrast,
   tagFieldsFor,
 } from "@/app/design/_parts/fixtures";
+import { RegisterSection } from "@/app/design/_parts/RegisterSection";
 import { RetryDemo } from "@/app/design/_parts/RetryDemo";
 import { Section, Specimen } from "@/app/design/_parts/Section";
 import { StrokeVocabulary, TraceModes } from "@/app/design/_parts/TraceDemos";
@@ -78,6 +79,7 @@ const NAV: { id: string; label: string }[] = [
   { id: "traces", label: "Pen line and motion" },
   { id: "pulse", label: "Pulse line and history" },
   { id: "tag", label: "Specimen tag" },
+  { id: "register", label: "Accession register" },
   { id: "report", label: "Report parts" },
   { id: "timeline", label: "Run timeline" },
   { id: "ticker", label: "Ticker" },
@@ -168,7 +170,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
             <TableBody>
               {TOKENS.map((t) => (
                 <TableRow key={t.name}>
-                  <TableHead scope="row" className="h-auto py-2.5 font-normal whitespace-nowrap text-ink">
+                  <TableHead scope="row" className="h-auto py-2.5 font-normal break-all text-ink">
                     <span className="flex items-center gap-3">
                       <span
                         aria-hidden="true"
@@ -326,7 +328,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
         <Section
           id="tag"
           title="Specimen tag"
-          intro="A die-cut tag with no punched hole. The accession number comes from the publication date and the DOI suffix. Fields are collected, venue, repository, notebook and condition."
+          intro="A die-cut tag with no punched hole. The accession number comes from the publication date and the DOI suffix. Fields are published, venue, repository, notebook and condition."
         >
           <div className="grid items-start gap-8 md:grid-cols-2 lg:grid-cols-[22rem_22rem_minmax(0,1fr)]">
             {emogi ? (
@@ -372,6 +374,14 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
             </Table>
             </div>
           </div>
+        </Section>
+
+        <Section
+          id="register"
+          title="Accession register"
+          intro="A new target is taken in as a specimen. The form shows the tag it will get, with the number pending and every slot empty, and the engine fills them. The rules below say how the number is built and what it is not."
+        >
+          <RegisterSection paper={emogi} />
         </Section>
 
         <Section
@@ -556,8 +566,9 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
               })}
             </ul>
           </nav>
-          <div className="max-w-[40rem]">
+          <div>
             <AddTargetTabs
+              tagHeading="h3"
               key={formDemo.key}
               action={addTarget}
               initialState={formDemo.state}

@@ -51,7 +51,7 @@ export const sparkSamples: { id: string; name: string; points: PulsePoint[]; run
 /* ------------------------------------------------------------------ specimen tag */
 
 export function tagFieldsFor(paper: PaperRecord): TagField[] {
-  const collected = paper.publishedNote
+  const published = paper.publishedNote
     ? `${paper.publishedOn} (${paper.publishedNote})`
     : paper.publishedOn;
   const condition =
@@ -59,7 +59,7 @@ export function tagFieldsFor(paper: PaperRecord): TagField[] {
       ? "Not checked yet."
       : `Level ${levelText(paper.levelReached)}. Checked ${paper.checkedAt}.`;
   return [
-    { term: "Collected", value: collected },
+    { term: "Published", value: published },
     { term: "Venue", value: paper.venue },
     {
       term: "Repository",
@@ -95,7 +95,7 @@ export const tagContrast: {
     fg: "#33290c",
     bg: "#d9b45f",
     ratio: "7.3 to 1",
-    used: "Field names (Collected, Venue, Repository, Notebook, Condition) and the line above the number",
+    used: "Field names (Published, Venue, Repository, Notebook, Condition) and the line above the number",
   },
 ];
 

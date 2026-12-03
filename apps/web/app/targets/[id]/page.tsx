@@ -46,28 +46,29 @@ const channelText: Record<ChannelType, string> = {
   none: "None",
 };
 
+/** The register number: the ORCID iD or ROR ID when there is one, else the synthetic sample id. */
+function registerNumber(target: TargetPageData): string {
+  const id = target.identifier;
+  if (id === null || id.kind === "none") return `${target.id} (synthetic)`;
+  return id.value;
+}
+
 function identifierLine(target: TargetPageData): React.ReactNode {
   const id = target.identifier;
   if (id === null || id.kind === "none") {
-    return <p className="text-ink-soft">No ROR ID given.</p>;
+    return <span className="text-ink-soft">No ROR ID given.</span>;
   }
   if (id.kind === "orcid") {
     return (
-      <p>
-        <span className="text-ink-soft">ORCID iD </span>
-        <a className="link font-mono text-[0.9375rem]" href={`https://orcid.org/${id.value}`}>
-          {id.value}
-        </a>
-      </p>
+      <a className="link" href={`https://orcid.org/${id.value}`}>
+        ORCID iD record
+      </a>
     );
   }
   return (
-    <p>
-      <span className="text-ink-soft">ROR ID </span>
-      <a className="link font-mono text-[0.9375rem]" href={`https://ror.org/${id.value}`}>
-        {id.value}
-      </a>
-    </p>
+    <a className="link" href={`https://ror.org/${id.value}`}>
+      ROR record
+    </a>
   );
 }
 
@@ -89,15 +90,29 @@ export default async function TargetPage({ params, searchParams }: PageProps) {
       >
         <div className="grid content-start gap-3">
           <p className="text-sm text-ink-soft">
-            {target.kind === "person" ? "Person" : "Institution"}
+            {target.kind === "person"
+              ? "Register of a person's papers"
+              : "Register of an institution's papers"}
           </p>
           <h1 id="target-title" className="text-2xl max-w-[22em] font-semibold">
             {target.name}
           </h1>
-          {identifierLine(target)}
-          <p className="text-ink-soft">
-            {plural(target.papers.length, "paper")} watched.
-          </p>
+          <dl className="grid max-w-[34rem] gap-y-1.5">
+            <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3">
+              <dt className="pt-0.5 text-sm text-ink-soft">Register number</dt>
+              <dd className="m-0 font-mono text-[0.9375rem] wrap-anywhere">
+                {registerNumber(target)}
+              </dd>
+            </div>
+            <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3">
+              <dt className="pt-0.5 text-sm text-ink-soft">Entries</dt>
+              <dd className="m-0">{plural(target.papers.length, "paper")} watched</dd>
+            </div>
+            <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3">
+              <dt className="pt-0.5 text-sm text-ink-soft">Identifier</dt>
+              <dd className="m-0">{identifierLine(target)}</dd>
+            </div>
+          </dl>
           <IllustrativeNote>{target.sampleNote}</IllustrativeNote>
         </div>
 
@@ -141,7 +156,7 @@ export default async function TargetPage({ params, searchParams }: PageProps) {
 
       <section aria-labelledby="papers-title" className="mt-12">
         <h2 id="papers-title" className="text-xl">
-          Papers
+          Papers in this register
         </h2>
         <BoardFilters value={filters} counts={counts} basePath={basePath} className="mt-5" />
         <BoardTable
