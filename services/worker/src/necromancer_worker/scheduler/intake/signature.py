@@ -1,75 +1,73 @@
-"""HMAC-SHA256 signature verification for submission intake.
+"""HMAC-SHA256 signature check of the submission webhook.
 
-Covers scheduler-events R16.2, R16.10.
+Covers scheduler-events R16.2, R16.6, R16.10.
+
+The header is ``X-Necro-Signature: t=<unix seconds>,v1=<hex>`` and ``v1`` is the HMAC-SHA256 of
+``f"{t}." + body`` under the shared secret. A request passes only when the signature matches
+exactly and ``|now - t| <= skew_s`` (R16.2). Neither the secret, the header nor the signature is
+ever logged or put in an exception message (R16.6, R16.10).
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
-import time
-from dataclasses import dataclass
-from typing import Literal
+from datetime import datetime
+from typing import Final
 
+from necromancer_worker.core.clock import ensure_aware
 from necromancer_worker.core.settings import Secret
 
-__all__ = ["SignatureResult", "verify_signature"]
+__all__ = ["SIGNATURE_HEADER", "sign", "verify_signature"]
+
+SIGNATURE_HEADER: Final = "X-Necro-Signature"
+
+_MAX_TIMESTAMP_DIGITS: Final = 12
+_SHA256_HEX_LENGTH: Final = 64
 
 
-@dataclass(frozen=True)
-class SignatureResult:
-    """Result of signature verification."""
-
-    status: Literal["valid", "missing", "invalid", "stale"]
-    """Verification status: valid, missing, invalid, or stale timestamp."""
+def sign(secret: Secret, timestamp: int, body: bytes) -> str:
+    """Return the header value a sender produces for ``body`` at ``timestamp``."""
+    return f"t={timestamp},v1={_digest(secret, str(timestamp), body)}"
 
 
-def verify_signature(
-    *,
-    body: bytes,
-    signature: str | None,
-    timestamp: str | None,
-    secret: Secret,
-    skew_s: int,
-) -> SignatureResult:
-    """Verify HMAC-SHA256 signature over body with timestamp-based skew.
+def _digest(secret: Secret, timestamp: str, body: bytes) -> str:
+    message = timestamp.encode("ascii") + b"." + body
+    return hmac.new(secret.reveal().encode("utf-8"), message, hashlib.sha256).hexdigest()
 
-    Args:
-        body: The request body bytes.
-        signature: The provided signature (hex string), or None.
-        timestamp: The Unix timestamp as a string, or None.
-        secret: The shared secret.
-        skew_s: Maximum allowed age in seconds (R16.2: default 300s).
 
-    Returns:
-        SignatureResult with status 'valid', 'missing', 'invalid', or 'stale'.
+def _parse_header(header: str) -> tuple[str, str] | None:
+    """Return ``(t, v1)`` from a well-formed header, else ``None``."""
+    values: dict[str, str] = {}
+    for part in header.split(","):
+        key, separator, value = part.strip().partition("=")
+        if not separator or key not in {"t", "v1"}:
+            continue
+        if key in values:
+            return None
+        values[key] = value
+    timestamp = values.get("t", "")
+    signature = values.get("v1", "")
+    if not (timestamp.isascii() and timestamp.isdigit()):
+        return None
+    if len(timestamp) > _MAX_TIMESTAMP_DIGITS:
+        return None
+    if len(signature) != _SHA256_HEX_LENGTH or not signature.isascii():
+        return None
+    return timestamp, signature.lower()
 
-    Covers scheduler-events R16.2, R16.10.
+
+def verify_signature(secret: Secret, header: str, body: bytes, now: datetime, skew_s: int) -> bool:
+    """Return ``True`` only for an exact signature whose timestamp is within ``skew_s`` of ``now``.
+
+    A malformed, missing, stale or future header and a wrong secret or body all return
+    ``False``; the reason is deliberately not distinguished (R16.2).
     """
-    if signature is None or timestamp is None:
-        return SignatureResult(status="missing")
-
-    # Parse timestamp
-    try:
-        ts = int(timestamp)
-    except ValueError:
-        return SignatureResult(status="invalid")
-
-    # Check skew (R16.2: timestamp within 5 minutes)
-    now = int(time.time())
-    if abs(now - ts) > skew_s:
-        return SignatureResult(status="stale")
-
-    # Compute expected signature: HMAC-SHA256(secret, timestamp + body)
-    message = timestamp.encode("utf-8") + body
-    expected = hmac.new(
-        secret.reveal().encode("utf-8"),
-        message,
-        hashlib.sha256,
-    ).hexdigest()
-
-    # Constant-time comparison
-    if hmac.compare_digest(signature, expected):
-        return SignatureResult(status="valid")
-
-    return SignatureResult(status="invalid")
+    parsed = _parse_header(header)
+    if parsed is None:
+        return False
+    timestamp, signature = parsed
+    expected = _digest(secret, timestamp, body)
+    matches = hmac.compare_digest(signature.encode("ascii"), expected.encode("ascii"))
+    fresh = abs(ensure_aware(now).timestamp() - int(timestamp)) <= skew_s
+    return matches and fresh
