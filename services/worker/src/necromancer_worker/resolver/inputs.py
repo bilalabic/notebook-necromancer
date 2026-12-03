@@ -150,8 +150,58 @@ def normalize_github_login(raw: str) -> str | None:
     return candidate
 
 
+_KAGGLE_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?kaggle\.com/code/([^/?#\s]+)/([^/?#\s]+)/?(?:[?#]\S*)?$", _FLAGS
+)
+_NB_TAIL = r"([^/?#\s]+)/(.+?\.ipynb)(?:[?#]\S*)?$"
+_GH_BLOB_RE = re.compile(
+    rf"^(?:https?://)?(?:www\.)?github\.com/([^/?#\s]+)/([^/?#\s]+)/blob/{_NB_TAIL}", _FLAGS
+)
+_GH_RAW_RE = re.compile(
+    rf"^(?:https?://)?raw\.githubusercontent\.com/([^/?#\s]+)/([^/?#\s]+)/{_NB_TAIL}", _FLAGS
+)
+_NBVIEWER_RE = re.compile(
+    rf"^(?:https?://)?(?:www\.)?nbviewer\.(?:org|jupyter\.org)/github/([^/?#\s]+)/([^/?#\s]+)"
+    rf"/blob/{_NB_TAIL}",
+    _FLAGS,
+)
+_COLAB_GH_RE = re.compile(
+    rf"^(?:https?://)?colab\.research\.google\.com/github/([^/?#\s]+)/([^/?#\s]+)/blob/{_NB_TAIL}",
+    _FLAGS,
+)
+_COLAB_RE = re.compile(r"^(?:https?://)?colab\.research\.google\.com/(?!github/)[^?#\s]+", _FLAGS)
+
+
+def _github_notebook(m: re.Match[str]) -> NotebookInput | None:
+    owner, repo, ref, path = m.groups()
+    repo = repo.removesuffix(".git") if repo.lower().endswith(".git") else repo
+    if not owner or not repo:
+        return None
+    owner, repo = owner.lower(), repo.lower()
+    return NotebookInput(
+        source=ArtifactSource.GITHUB,
+        url=f"https://github.com/{owner}/{repo}/blob/{ref}/{path}",
+        repo_url=f"https://github.com/{owner}/{repo}",
+        ref=ref,
+        path=path,
+    )
+
+
 def classify_notebook_url(raw: str) -> NotebookInput | None:
-    """Hook for notebook URLs. Step 4 implements it; until then nothing matches."""
+    """Classify a notebook URL (Kaggle, GitHub in four spellings, Drive-hosted Colab).
+
+    Covers resolver R1.7, R1.9 and R1.10. GitHub results carry the canonical blob URL,
+    so every spelling of one notebook gives an identical result.
+    """
+    text = raw.strip()
+    if _KAGGLE_RE.match(text):
+        return NotebookInput(ArtifactSource.KAGGLE, text, None, None, None)
+    for pattern in (_GH_BLOB_RE, _GH_RAW_RE, _NBVIEWER_RE, _COLAB_GH_RE):
+        m = pattern.match(text)
+        if m:
+            return _github_notebook(m)
+    if _COLAB_RE.match(text):
+        return NotebookInput(ArtifactSource.COLAB, text, None, None, None)
     return None
 
 

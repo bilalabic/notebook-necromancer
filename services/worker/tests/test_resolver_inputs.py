@@ -188,10 +188,10 @@ def test_github_repo_url_is_not_a_profile() -> None:
     assert exc.value.code == "unsupported_input"
 
 
-def test_notebook_urls_unsupported_until_step_4() -> None:
+def test_non_notebook_blob_url_is_unsupported() -> None:
     """Covers resolver R1.8."""
     with pytest.raises(InputError) as exc:
-        classify_input("https://www.kaggle.com/code/someone/some-notebook")
+        classify_input("https://github.com/someone/repo/blob/main/README.md")
     assert exc.value.code == "unsupported_input"
 
 
