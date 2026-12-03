@@ -92,10 +92,13 @@ class WorkerSettings:
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WorkerSettings": ...
 ```
 
-Blob stores are named. `from_env` loads one `BlobStoreSettings` for each name listed in `NECRO_BLOB_STORES` (comma-separated, default `main`). Two names are defined by this spec:
+Blob stores are named. `from_env` loads one `BlobStoreSettings` for each name listed in `NECRO_BLOB_STORES` (comma-separated, default `main`). Three names are defined by this spec:
 
-- `main`: logs, figures, lock files, PDFs, report files. Every engine process gets it.
-- `paper_texts`: stored paper texts and manuscripts, which carry target numbers (necro-rules 2 and 4, resolver R10.5). Its root or bucket and its credentials differ from `main`; only the resolver and verifier processes list it in `NECRO_BLOB_STORES` and receive its variables. The repairer's environment lists `main` only.
+- `main`: code snapshots, executions, figures, lock files, downloaded data, and logs of stages outside the verifier pool. Every engine process gets it.
+- `paper_texts`: stored paper texts and manuscripts, which carry target numbers (necro-rules 2 and 4, resolver R10.5). Its root or bucket and its credentials differ from `main`; only the resolver and verifier processes list it in `NECRO_BLOB_STORES` and receive its variables.
+- `reports`: report PDFs, resurrection specs and the logs of verifier-pool stages (`verifying`, `claim_mapping`, `reported`), which can carry claim values. Its root or bucket and its credentials differ from the other two; only the verifier-pool process (which runs the verifier and reports stages) lists it, and the repairer never does.
+
+The repairer's environment lists `main` only. In production `main` and `reports` are private Supabase Storage buckets reached through the S3-compatible endpoint; the panel signs short-lived links to them and never to `paper_texts`. Store names are generic, so a new store needs no code change here.
 
 `from_env` raises `SettingsError` when two configured stores share an fs root, or an S3 endpoint + bucket, or an S3 access key id, so a store cannot be aliased under another name.
 
@@ -109,10 +112,10 @@ Variables (all added to `.env.example` with empty values in step 1):
 | `NECRO_HTTP_TIMEOUT_S` | `10` | |
 | `NECRO_DB_STATEMENT_TIMEOUT_MS` | `30000` | |
 | `NECRO_BLOB_STORES` | `main` | comma-separated store names this process may use |
-| `NECRO_BLOB_MAIN_BACKEND`, `NECRO_BLOB_PAPER_TEXTS_BACKEND` | `fs` | `fs` or `s3` |
-| `NECRO_BLOB_MAIN_ROOT`, `NECRO_BLOB_PAPER_TEXTS_ROOT` | `.data/blobs/main`, `.data/blobs/paper_texts` | fs backend |
-| `NECRO_BLOB_<NAME>_S3_ENDPOINT`, `_S3_BUCKET`, `_S3_REGION` (for `MAIN` and `PAPER_TEXTS`) | none | required when that store's backend is `s3` |
-| `NECRO_BLOB_<NAME>_S3_ACCESS_KEY_ID`, `_S3_SECRET_ACCESS_KEY` (for `MAIN` and `PAPER_TEXTS`) | none | secrets; distinct per store |
+| `NECRO_BLOB_MAIN_BACKEND`, `NECRO_BLOB_PAPER_TEXTS_BACKEND`, `NECRO_BLOB_REPORTS_BACKEND` | `fs` | `fs` or `s3` |
+| `NECRO_BLOB_MAIN_ROOT`, `NECRO_BLOB_PAPER_TEXTS_ROOT`, `NECRO_BLOB_REPORTS_ROOT` | `.data/blobs/main`, `.data/blobs/paper_texts`, `.data/blobs/reports` | fs backend |
+| `NECRO_BLOB_<NAME>_S3_ENDPOINT`, `_S3_BUCKET`, `_S3_REGION` (for `MAIN`, `PAPER_TEXTS` and `REPORTS`) | none | required when that store's backend is `s3` |
+| `NECRO_BLOB_<NAME>_S3_ACCESS_KEY_ID`, `_S3_SECRET_ACCESS_KEY` (for `MAIN`, `PAPER_TEXTS` and `REPORTS`) | none | secrets; distinct per store |
 | `NECRO_DB_URL_RESOLVER`, `_LINK_PULSE`, `_CODE_PULSE`, `_REPAIRER`, `_VERIFIER`, `_REPORTER`, `_SCHEDULER` | none | secrets, read by `core.db` |
 | `NECRO_TEST_DATABASE_URL` | none | tests only |
 | `NECRO_DOCKER_TESTS` | unset | tests only, `1` enables |
@@ -319,7 +322,7 @@ def make_blobstores(settings: WorkerSettings) -> Mapping[str, BlobStore]: ...
 def blobstore_named(stores: Mapping[str, BlobStore], name: str) -> BlobStore: ...  # raises UnknownBlobStore
 ```
 
-Keys are POSIX-style paths (`runs/<run_id>/logs/<stage>.log`); owner specs choose their prefixes. The filesystem store writes `<root>/<key>.tmp-<id>` then `os.replace`. The S3 store uses `put_object`, `get_object`, `head_object`, `delete_object`, and `list_objects_v2` + `delete_objects` in pages of 1000; the boto3 client is built in `make_blobstore` with `endpoint_url`, region and that store's two secrets, so it works with AWS S3, MinIO and Supabase Storage's S3 endpoint. Each store gets its own client and credentials. `make_blobstores` builds only the stores in `settings.blob_stores`; a process without `paper_texts` in `NECRO_BLOB_STORES` has no object, no root and no credentials for it, and `blobstore_named(..., "paper_texts")` raises `UnknownBlobStore`. The filesystem store resolves every key under its own root and refuses a path that escapes it, so `main` cannot read files of `paper_texts` even on one disk.
+Keys are POSIX-style paths (`logs/<run_id>/<stage>.log`); owner specs choose their prefixes. The filesystem store writes `<root>/<key>.tmp-<id>` then `os.replace`. The S3 store uses `put_object`, `get_object`, `head_object`, `delete_object`, and `list_objects_v2` + `delete_objects` in pages of 1000; the boto3 client is built in `make_blobstore` with `endpoint_url`, region and that store's two secrets, so it works with AWS S3, MinIO and Supabase Storage's S3 endpoint. Each store gets its own client and credentials. `make_blobstores` builds only the stores in `settings.blob_stores`; a process without `paper_texts` in `NECRO_BLOB_STORES` has no object, no root and no credentials for it, and `blobstore_named(..., "paper_texts")` raises `UnknownBlobStore`. The filesystem store resolves every key under its own root and refuses a path that escapes it, so `main` cannot read files of `paper_texts` even on one disk.
 
 ### core.stage
 
@@ -400,7 +403,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA engine, verifier_private
   REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, service_role;
 ```
 
-Roles get USAGE on `public` through Postgres' default `PUBLIC` grant; each owner spec grants table privileges explicitly. The two private schemas are never listed in `supabase/config.toml` `[api] schemas` (web-panel owns that file; R7.6 tests it).
+Roles get USAGE on `public` through Postgres' default `PUBLIC` grant; each owner spec grants table privileges explicitly. On Supabase, new objects in `public` are granted to `anon` and `authenticated` by default, so every spec that creates a `public` table, view or function revokes those grants in its own migration and grants back only what clients need (`revoke execute ... from public, anon, authenticated` for functions clients must not call), with a `db` test. The two private schemas are never listed in `supabase/config.toml` `[api] schemas` (web-panel owns that file; R7.6 tests it).
 
 ## Error handling
 

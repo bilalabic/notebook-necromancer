@@ -755,7 +755,9 @@ agents:
       Build: SubmissionPayload (submission ID, title, submission date, code and data links, attached code
       file references, manuscript blob reference) and resolve_submission(payload, deps): papers row with
       submission_id identity, confidential true, publication date = submission date (precision DAY,
-      source PREPRINT), no OpenAlex/Crossref/arXiv calls; artifacts with discovery step SUBMISSION; the
+      source PREPRINT), no OpenAlex/Crossref/arXiv calls; artifacts with discovery step SUBMISSION
+      (attached code files become one artifact of kind code, source other, URL
+      necro-intake://<intake_id>/code/ with the payload's intake ID); the
       manuscript copied into the dedicated paper-text store (deps.paper_text_store) with kind
       submission_manuscript via save_paper_text.
       Tests: services/worker/tests/test_resolver_submission.py with fakes: paper confidential; every
@@ -823,7 +825,9 @@ agents:
       File: services/worker/src/necromancer_worker/resolver/stage.py.
       Build: make_stage_functions(deps) -> ResolverStages with run_resolving (the run's paper: refresh
       an existing paper's metadata and links with resolve_paper, or, when ctx.payload holds a
-      submission, resolve_submission from SubmissionPayload parsed out of ctx.payload),
+      submission, resolve_submission from SubmissionPayload parsed out of ctx.payload; a submission
+      run has no paper ID yet, so its StageResult carries the created or matched paper's ID in
+      details["paper_id"]),
       run_resolve_target (target from ctx.target_id through deps.target_reader) and
       run_institution_search (query from ctx.payload: {"ror_id": ...} or {"name": ...}, results keyed by
       the job ID), each returning StageResult per the design table: source_unavailable -> error_class
@@ -832,7 +836,7 @@ agents:
       everything else done with the resolution result as reason_code.
       Tests: services/worker/tests/test_resolver_stage.py with fakes and StageContext values carrying
       target_id and payload: each mapping row incl. invalid_job_input; a submission payload goes to
-      resolve_submission; a resumed run_resolving on the same paper leaves row counts unchanged.
+      resolve_submission and its result carries details["paper_id"]; a resumed run_resolving on the same paper leaves row counts unchanged.
       Docstrings cite R3.5, R11.1, R16.6, R17.2, R17.4.
       Requirements: R3.5, R11.1, R16.6, R17.2, R17.4.
       Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.

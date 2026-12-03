@@ -179,7 +179,7 @@ class Downloader(Protocol):
     def get_bytes(self, url: str, max_bytes: int) -> Lookup[bytes]: ...    # PDFs, Drive files
 ```
 
-`OpenAlexWork` and the other source records are frozen dataclasses holding only the fields the resolver reads. The first five Protocols take their implementation from the necromancer-mcp library later. The Crossref, DataCite, ROR, GitHub and `Downloader` implementations live in `clients/` on `core.http`.
+`OpenAlexWork` and the other source records are frozen dataclasses holding only the fields the resolver reads. The first four Protocols (`OpenAlexSource`, `ArxivSource`, `ZenodoSource`, `SoftwareHeritageSource`) take their implementation from the necromancer-mcp library later. The Crossref, DataCite, ROR, GitHub and `Downloader` implementations live in `clients/` on `core.http`.
 
 ### Store (`store.py`)
 
@@ -293,7 +293,7 @@ class ResolverStages:
     run_institution_search: Callable[[StageContext], StageResult]
 ```
 
-Each function reads its input from worker-foundation's `StageContext`: `run_resolving` uses the run's paper ID (and, for a confidential submission run, `payload` holding the `SubmissionPayload` fields); `run_resolve_target` uses `StageContext.target_id`; `run_institution_search` uses the job ID and `payload` (`{"ror_id": ...}` or `{"name": ...}`). A missing `target_id` or a malformed `payload` returns `failed` with error class `code` and reason `invalid_job_input`. Each returns `StageResult`:
+Each function reads its input from worker-foundation's `StageContext`: `run_resolving` uses the run's paper ID (and, for a confidential submission run, `payload` holding the `SubmissionPayload` fields; such a run has no paper ID yet, so its `StageResult` carries the created or matched paper's ID in `details["paper_id"]`, and attached code files become one `code` artifact with source `other` and URL `necro-intake://<intake_id>/code/`); `run_resolve_target` uses `StageContext.target_id`; `run_institution_search` uses the job ID and `payload` (`{"ror_id": ...}` or `{"name": ...}`). A missing `target_id` or a malformed `payload` returns `failed` with error class `code` and reason `invalid_job_input`. Each returns `StageResult`:
 
 | Resolver result | `StageResult.outcome` | `error_class` | `reason_code` |
 | --- | --- | --- | --- |
@@ -315,7 +315,7 @@ python -m necromancer_worker.resolver institution-search --payload-json '{"name"
 python -m necromancer_worker.resolver resolving --paper-id UUID [--payload-json '{...submission...}']
 ```
 
-With `--dry-run` the CLI uses `InMemoryResolverStore` and prints the result as JSON. Otherwise it uses `PostgresResolverStore`. The source implementations come from `core.settings` (necromancer-mcp once available; until then the worker clients plus a `NotConfigured` source that returns `SourceUnavailable("not_configured")`).
+With `--dry-run` the CLI uses `InMemoryResolverStore` and prints the result as JSON. Otherwise it uses `PostgresResolverStore`. The four external-source implementations come from `mcp_sources.resolver_sources` once necromancer-mcp is merged; until then the CLI uses a `NotConfigured` source that returns `SourceUnavailable("not_configured")`. The `clients/` implementations are built from settings read through `core.settings`.
 
 ## Data model
 

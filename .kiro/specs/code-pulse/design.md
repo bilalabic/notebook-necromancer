@@ -17,7 +17,7 @@ Builds on worker-foundation (`necromancer_worker.core`: `settings`, `http`, `cac
 | Module | Responsibility | Requirements |
 | --- | --- | --- |
 | `types.py` | Frozen dataclasses and `StrEnum`s shared by the package (artifacts, revisions, cells, cell records, executions, environments, levels, install paths, reason codes) | all |
-| `ports.py` | Protocols for everything outside code-pulse: `PaperStore`, `CodeSource`, `LinkChecker`, `CriticalCellSource`, `JobControl`, `PackageIndex`, plus code-pulse's own `CodePulseStore` | R1, R4, R10, R16 |
+| `ports.py` | Protocols for everything outside code-pulse: `PaperStore`, `CodeSource`, `LinkChecker`, `CriticalCellSource`, `PackageIndex`, plus code-pulse's own `CodePulseStore` | R1, R4, R10, R16 |
 | `testing.py` | In-memory fakes of every Protocol in `ports.py` and of `sandbox.engine.ContainerEngine` / `sandbox.runner.SandboxRunner` (importable by other specs' tests) | test support |
 | `pg_store.py` | Postgres implementation of `CodePulseStore` (own tables only) on `core.db` with role `necro_code_pulse` | R2.5, R10, R14.3, R21.2 |
 | `revision.py` | Choose the primary revision from commit history and the publication date | R1.10-R1.12 |
@@ -140,8 +140,9 @@ class LinkResult:                    # mirror of link-pulse R10.1, filled by the
     state: str                       # alive | dead | recovered | could_not_check
     overall_recovery: str | None     # found | not_found | could_not_check | no_archive_source
     lost: bool
-    address: str                     # new address when recovered, else the original
+    address: str                     # new address when recovered (downloadable URL), else the original
     recovery_source: str | None
+    recovery_ref: str | None         # SWHID or archive record id of the recovered copy; never fetched
 
 @dataclass(frozen=True, slots=True)
 class Cell:
@@ -172,6 +173,8 @@ class ExecutionResult:
     stopped_by: str | None           # "time_limit" | "budget_exceeded:<budget>" | None
 ```
 
+`stopped_by` is the one place a budget overrun is recorded, including a level-2 download-budget overrun (`budget_exceeded:download`); `code_runs.level2_reason` only repeats it for display. The verifier's `level2_budget_exceeded` (verifier R8.7) reads `executions.stopped_by`.
+
 ### `ports.py`
 
 ```python
@@ -198,7 +201,8 @@ class PackageIndex(Protocol):          # PyPI JSON API through core.http; faked 
     def upload_time(self, name: str, version: str) -> datetime | Unavailable: ...
 
 class CodePulseStore(Protocol):        # own tables (Data model)
-    def put_cells(self, run_id: str, cells: Sequence[Cell]) -> None: ...
+    def put_cells(self, run_id: str, cells: Sequence[Cell], notebooks: Sequence[str],
+                  skipped_notebooks: Sequence[str]) -> None: ...  # one transaction
     def code_run(self, run_id: str) -> CodeRun: ...
     def update_code_run(self, run_id: str, **fields: object) -> None: ...
     def set_achieved_level(self, run_id: str, level: int | None) -> None: ...  # engine.code_runs only
@@ -214,7 +218,7 @@ class RunLevelWriter(Protocol):        # mirrors achieved_level into scheduler-e
 
 `levels.record_achieved` is the single writer: it sets `engine.code_runs.achieved_level` (the code-pulse record of truth) and then calls `RunLevelWriter.write_achieved_level`. Until scheduler-events wires a Postgres implementation over `runs.achieved_level`, `testing.FakeRunLevelWriter` (records calls) and a no-op writer are used; code-pulse never references `runs` in its migration.
 
-Deferral needs no port: a stage returns `StageResult(outcome="deferred", details={"not_before": <iso time>, "reason": ...})` and scheduler-events turns it into its defer operation (scheduler-events R5.5-R5.6). Code-pulse never blocks a worker (R16.3, R10.3).
+Deferral needs no port: a stage returns `StageResult(outcome="deferred", details={"not_before": <iso time>, "reason": ...})` and scheduler-events turns it into its defer operation (scheduler-events R13 and R19.4). There is no `JobControl` port. Code-pulse never blocks a worker (R16.3, R10.3).
 
 ### Revision and snapshot
 
@@ -226,6 +230,7 @@ def fetch_snapshot(ctx: StageContext, ports: Ports, *, retry_after_outage: bool)
 ```
 
 - `choose_revision`: commit dates are normalised to UTC first; last commit with `committed_at.astimezone(UTC).date() <= publication_date`; else the earliest commit with reason `no_commit_before_publication`; empty history -> `CURRENT`.
+- A code artifact whose URL starts with `necro-intake://` is code uploaded through journal intake (resolver R11.3). It is not a public link: `fetch_snapshot` makes no link check for it and fetches it through `CodeSource` (scheduler-events' adapter reads the intake files), and `decide_code_address` returns its URL as-is.
 - `fetch_snapshot` calls `LinkChecker.check_and_recover(..., force_fresh=True)` when the stage is a retry after `dead` + `could_not_check` (detected from the previous stage row's `details`). Snapshots are cloned with `git -c core.hooksPath=/dev/null` and no remote kept (`git remote remove origin` equivalent in the adapter contract); R1.6 is asserted on the fake host.
 
 ### Static scan and dependencies
@@ -312,10 +317,28 @@ The in-container runner (`necro_sandbox/run.py`, on the image's tool Python 3.12
 ```python
 def try_fix(run_id: str, fix: FixBundle, deps: TrialDeps) -> TrialResult
     # FixBundle: changed files {path: text} and/or a new dependency list; applied to a copy of the workspace
-def run_cell(run_id: str, cell_id: str, deps: TrialDeps) -> CellRecord
+def run_cell(run_id: str, fix: FixBundle, cell_id: str, deps: TrialDeps) -> CellRecord
+    # runs the notebook up to and including cell_id on a copy with the current fix applied (repair-loop R11.4)
 def request_predownload(run_id: str, artifact_id: str, deps: TrialDeps) -> DataOutcome
 def environment_info(run_id: str, deps: TrialDeps) -> EnvironmentInfo
+
+@dataclass(frozen=True, slots=True)
+class TrialDeps:                       # everything a trial needs; no other spec's credentials
+    store: CodePulseStore              # Postgres store connected as necro_code_pulse
+    blobs: BlobStore                   # store `main` only
+    runner: SandboxRunner
+    index: PackageIndex
+    link_checker: LinkChecker
+    sandbox: SandboxSettings           # limits from the CODE_PULSE_* settings
+
+def trial_deps_from_env(env: Mapping[str, str], *, link_checker: LinkChecker) -> TrialDeps
+    # database: NECRO_DB_URL_CODE_PULSE only; blob store: `main` only; sandbox limits and gate URL
+    # from the CODE_PULSE_* and NECRO_GATE_URL settings. Every other database URL and store is ignored.
 ```
+
+The repair process calls the trial service in-process with `trial_deps_from_env`, so trial rows are written as `necro_code_pulse` (repair-loop Decision 3). `trial_deps_from_env` never builds a link checker: the caller passes the `LinkChecker` it built from link-pulse's registered factory with its own link-pulse credentials, and code-pulse uses it only through the port. The import-to-package table is read with `deps_imports.load_import_map()`.
+
+A trial runs at most level 1 (or up to one cell with `run_cell`). Levels 2 and 3 need the verifier's critical-cell record, which the repair process never reads, so they never run inside a trial; `achieved_level` from a trial is therefore at most 1.
 
 `try_fix` returns `TrialResult(execution_id, records, failing_cell, achieved_level)`; when the trial completes the requested level, it calls `levels.record_achieved(...)` so code-pulse stays the only writer of `achieved_level` (R18.5).
 
@@ -330,7 +353,7 @@ Both read their inputs from stores (the job input comes from `StageContext.targe
 
 ## Data model
 
-Migration `supabase/migrations/20261204010000_code-pulse_tables.sql` (owner: code-pulse). Schema `engine`, not exposed through the Supabase API; reports and verifier read through grants. Grants: `necro_code_pulse` all DML; `SELECT` on `cells` to `necro_verifier`, `necro_repairer`, `necro_reporter`; `SELECT` on `environments`, `code_runs` to `necro_scheduler`, `necro_reporter`, `necro_repairer`; `SELECT` on `cell_runs`, `executions` to `necro_repairer`, `necro_reporter`.
+Migration `supabase/migrations/20261204010000_code-pulse_tables.sql` (owner: code-pulse). Schema `engine`, not exposed through the Supabase API; reports and verifier read through grants. Grants: `necro_code_pulse` all DML; `SELECT` on `cells` to `necro_verifier`, `necro_repairer`, `necro_reporter`; `SELECT` on `environments`, `code_runs` to `necro_scheduler`, `necro_reporter`, `necro_repairer`; `SELECT` on `cell_runs`, `executions` to `necro_repairer`, `necro_reporter`; `SELECT` on `code_runs`, `executions`, `cell_runs` to `necro_verifier` (run outputs, `stopped_by`, level, sample use); `SELECT` on `downloads` to `necro_link_pulse` (checksum matching).
 
 | Table | Columns (type) |
 | --- | --- |
@@ -343,7 +366,9 @@ Migration `supabase/migrations/20261204010000_code-pulse_tables.sql` (owner: cod
 
 `runs.achieved_level` belongs to scheduler-events' `runs` table. Code-pulse writes its own copy in `engine.code_runs.achieved_level` and mirrors it through `RunLevelWriter`; scheduler-events provides the implementation and its grant (interface assumption). No code-pulse migration references a table of another spec. Everything else code-pulse records about a run lives in `engine.code_runs`, so no other spec's table is altered. Writes to resolver-owned `artifacts` (R4.1) go through `PaperStore.add_code_data_url`, whose Postgres adapter needs an `INSERT` grant from the resolver's migration (interface assumption).
 
-Object storage keys (`core.blobstore`): `runs/<run_id>/snapshot.tar`, `runs/<run_id>/exec/<execution_id>/{executed.ipynb,cells.json,cells/<cell_id>.json,files/...}`, `envs/<lock_hash>/lock.txt`, `envs/<lock_hash>/install-<step>.log`, `data/<run_id>/<sha256>`. Confidential deletion removes the `runs/<run_id>/`, `data/<run_id>/` prefixes and the confidential environment's `envs/<lock_hash>/` prefix.
+Object storage keys (`core.blobstore`): `runs/<run_id>/snapshot.tar`, `runs/<run_id>/exec/<execution_id>/{executed.ipynb,cells.json,cells/<cell_id>.json,files/...}`, `envs/<lock_hash>/lock.txt`, `envs/<lock_hash>/install-<step>.log`, `data/<run_id>/<sha256>`. Confidential deletion removes exactly `runs/<run_id>/snapshot.tar`, the `runs/<run_id>/exec/` and `data/<run_id>/` prefixes and the confidential environment's `envs/<lock_hash>/` prefix. It never deletes other keys under `runs/<run_id>/` (repair bundles) or `logs/<run_id>/` (stage logs): their owners delete them.
+
+`put_cells` writes the `cells` rows and `code_runs.notebooks` / `skipped_notebooks` in one transaction, so a reader that sees `notebooks` filled also sees every cell (scheduler-events triggers claim mapping on it).
 
 ## Error handling
 

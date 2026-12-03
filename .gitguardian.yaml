@@ -1,0 +1,11 @@
+# GitGuardian / ggshield configuration.
+# Only test-only values are ignored, by exact match, so a real secret added to the same files is
+# still reported. These values belong to the throwaway Postgres service container that the CI
+# verify job in .github/workflows/ci.yml starts for `db` tests; it exists only on the runner.
+version: 2
+secret:
+  ignored-matches:
+    - name: CI test database password (.github/workflows/ci.yml, postgres service)
+      match: necro
+    - name: CI test database URL (.github/workflows/ci.yml, NECRO_TEST_DATABASE_URL)
+      match: postgresql://necro:necro@localhost:5432/necro_test

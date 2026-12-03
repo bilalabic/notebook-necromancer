@@ -16,12 +16,12 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
 
 - [ ] 3. Migration for code-pulse tables (approval)
   - Files: `supabase/migrations/20261204010000_code-pulse_tables.sql`, `T/test_code_pulse_migration.py` (`db`)
-  - Test: the migration applies with `core.migrate`; tables and checks exist in schema `engine`; no foreign key to a table of another spec (no `runs`, `papers` or `artifacts`); `necro_code_pulse` can write, `necro_verifier` can only read `cells`; no column holds claim values
+  - Test: the migration applies with `core.migrate`; tables and checks exist in schema `engine`; no foreign key to a table of another spec (no `runs`, `papers` or `artifacts`); `necro_code_pulse` can write; `necro_verifier` can only read `cells`, `code_runs`, `executions` and `cell_runs`; `necro_link_pulse` can only read `downloads`; no column holds claim values
   - _Requirements: R2.5, R9.6, R10.4, R10.7, R14.3, R16.4, R19.2, R21.2_
 
 - [ ] 4. Postgres store for own tables
   - Files: `W/pg_store.py`, `T/test_code_pulse_pg_store.py` (`db`)
-  - Test: round trips for cells, environments, executions, cell runs, code runs; two connections racing `claim_environment_build` give exactly one winner; `delete_run_rows` removes only the given run's rows
+  - Test: round trips for cells, environments, executions, cell runs, code runs; a failed `put_cells` writes neither cells nor `notebooks`; two connections racing `claim_environment_build` give exactly one winner; `delete_run_rows` removes only the given run's rows
   - _Requirements: R2.5, R10.3, R10.4, R10.7, R14.3, R19.5_
 
 - [ ] 5. Shared secret patterns, masking and truncation
@@ -46,7 +46,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
 
 - [ ] 9. Notebook selection and cells
   - Files: `W/notebooks.py`, `T/test_code_pulse_notebooks.py`
-  - Test: artifacts win; fallback selects all notebooks in lexical order and honours a cap; checkpoints folders skipped; no notebook gives "missing: notebook"; non-Python kernels labelled; stable cell ids across two recordings
+  - Test: artifacts win; fallback selects all notebooks in lexical order and honours a cap; checkpoints folders skipped; no notebook gives "missing: notebook"; non-Python kernels labelled; stable cell ids across two recordings; one `put_cells` call records the cells and the selected and skipped notebooks
   - _Requirements: R2.1-R2.5_
 
 - [ ] 10. Static scan
@@ -166,7 +166,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
 
 - [ ] 33. Level orchestration
   - Files: `W/levels.py`, `T/test_code_pulse_levels.py`
-  - Test: with fakes, levels run in order and stop at the first failure; `achieved_level` never exceeds requested or completed and is written only by `record_achieved` (own table, then `RunLevelWriter`); resume starts at the first incomplete level; level 2 defers while mapping is pending, skips on `no_mapped_claims` or timeout, runs full data only, records `budget_exceeded`; only identifiers reach the runner; verified package list stored
+  - Test: with fakes, levels run in order and stop at the first failure; `achieved_level` never exceeds requested or completed and is written only by `record_achieved` (own table, then `RunLevelWriter`); resume starts at the first incomplete level; level 2 defers while mapping is pending, skips on `no_mapped_claims` or timeout, runs full data only, records `budget_exceeded:<budget>` in `stopped_by` (`budget_exceeded:download` for the download budget); only identifiers reach the runner; verified package list stored
   - _Requirements: R10.5, R15.1, R15.4-R15.7, R16.1, R16.3-R16.7, R17.1, R17.5_
 
 - [ ] 34. Current-version check
@@ -176,7 +176,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
 
 - [ ] 35. Repair trial service
   - Files: `W/repair_service.py`, `T/test_code_pulse_repair_service.py`
-  - Test: a fix is applied to a copy (original snapshot byte-identical), rebuilds the environment when dependencies change, returns execution id and records; `run_cell` returns that cell's record; a trial completing the level updates `achieved_level` through `levels`
+  - Test: a fix is applied to a copy (original snapshot byte-identical), rebuilds the environment when dependencies change, returns execution id and records; `run_cell(run_id, fix, cell_id, deps)` runs with the fix applied and returns that cell's record; `trial_deps_from_env` ignores every database URL other than `NECRO_DB_URL_CODE_PULSE` and every blob store other than `main`, and uses the link checker it is given; a level-2 trial request is refused; a trial completing the level updates `achieved_level` through `levels`
   - _Requirements: R10.6, R11.8, R18.1-R18.5_
 
 - [ ] 36. Stage functions and CLI
@@ -186,7 +186,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
 
 - [ ] 37. Confidential cleanup (approval)
   - Files: `W/cleanup.py`, `T/test_code_pulse_cleanup.py`
-  - Test: nothing is deleted before the job runs; after it, the run's blob prefixes, confidential environment and own rows are gone, logs are left to scheduler-events, a shared public environment survives, failures keep "deletion pending" and are retried
+  - Test: nothing is deleted before the job runs; after it, `runs/<run_id>/snapshot.tar`, the `runs/<run_id>/exec/` and `data/<run_id>/` prefixes, the confidential environment and own rows are gone; repair bundles under `runs/<run_id>/` and logs under `logs/<run_id>/` are left to their owners; a shared public environment survives, failures keep "deletion pending" and are retried
   - _Requirements: R19.1-R19.7_
 
 - [ ] 38. Compose wiring for gate, egress, networks and volumes
