@@ -13,6 +13,8 @@ from necromancer_worker.code_pulse.ports import (
     FetchedCode,
     Unavailable,
 )
+from necromancer_worker.code_pulse.sandbox.engine import WaitResult
+from necromancer_worker.code_pulse.sandbox.spec import ContainerSpec
 from necromancer_worker.code_pulse.types import (
     Artifact,
     Cell,
@@ -260,3 +262,40 @@ class FakeCodePulseStore:
                 removed += 1
         removed += len(self.executions.pop(run_id, []))
         return removed
+
+
+class FakeContainerEngine:
+    """Records specs and operations; wait results and logs are scripted."""
+
+    def __init__(
+        self,
+        wait_results: Sequence[WaitResult] = (),
+        logs: Mapping[str, str] | None = None,
+    ) -> None:
+        self.specs: list[ContainerSpec] = []
+        self.operations: list[tuple[str, str]] = []
+        self._wait_results: list[WaitResult] = list(wait_results)
+        self._logs: dict[str, str] = dict(logs or {})
+        self.default_wait = WaitResult(exit_code=0)
+
+    def create(self, spec: ContainerSpec) -> str:
+        self.specs.append(spec)
+        container_id = f"fake-{len(self.specs)}"
+        self.operations.append(("create", container_id))
+        return container_id
+
+    def start(self, container_id: str) -> None:
+        self.operations.append(("start", container_id))
+
+    def wait(self, container_id: str, timeout_s: float) -> WaitResult:
+        self.operations.append(("wait", container_id))
+        if self._wait_results:
+            return self._wait_results.pop(0)
+        return self.default_wait
+
+    def logs(self, container_id: str, max_bytes: int) -> str:
+        self.operations.append(("logs", container_id))
+        return self._logs.get(container_id, "")[: max(0, max_bytes)]
+
+    def remove(self, container_id: str) -> None:
+        self.operations.append(("remove", container_id))
