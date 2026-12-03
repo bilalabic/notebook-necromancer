@@ -677,6 +677,8 @@ def trial_deps_from_env(env: Mapping[str, str], *, link_checker: LinkChecker) ->
         file_max_mb=env_int(env, "CODE_PULSE_FILE_MAX_MB", defaults.file_max_mb),
         file_types=tuple(t.strip() for t in file_types.split(",") if t.strip()),
         proxy_url=env_str(env, "NECRO_EGRESS_URL", DEFAULT_PROXY_URL),
+        out_max_mb=env_int(env, "CODE_PULSE_OUT_MAX_MB", defaults.out_max_mb),
+        out_poll_s=settings_mod.env_float(env, "CODE_PULSE_OUT_POLL_S", defaults.out_poll_s),
     )
     engine = gate_engine_from_env(env)
     http = http_mod.HttpClient(http_mod.HttpPolicy(timeout_s=worker.http_timeout_s), clock=clock)
