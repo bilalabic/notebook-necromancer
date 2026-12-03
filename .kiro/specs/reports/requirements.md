@@ -1,0 +1,298 @@
+# Requirements Document: reports
+
+## Introduction
+
+The reporter turns a finished run into a report: the report JSON with the sections Summary, Findings, Environment, Links and Result comparison, its diff against the previous report, a PDF for journals and reviewers, a short notification that says only what changed, the per-run resurrection spec and the data behind the reproducibility badge. This spec also owns the `findings` card schema that link-pulse, code-pulse, repair-loop and the verifier write, secret masking in every report output and the public-wording rules. It implements the `reported` run stage. Code lives in `services/worker` (reporter stage; exact package names in `design.md`).
+
+Not covered here: link states and recovery (link-pulse); environments, install paths, the `cells` table and the shared secret-pattern list (code-pulse); fixes and fix statuses (repair-loop); claim verdicts (verifier); the final run outcome and the terminal status `could_not_check` (scheduler-events); the model adapter and key selection (repair-loop); rendering the report page, history, PDF button, badge image and public pages, journal spaces and their notification channel, and RLS for panel reads (web-panel). This spec owns the `notifications` outbox and the message content; the single notifier that delivers outbox rows runs in Crew or in the engine (Open question 1) and follows the outbox lifecycle in R16.
+
+Tables owned: `reports`, `findings` (schema; rows written by the stages above), `notifications`, `resurrection_specs`. Reads: `runs`, `run_stages`, `papers`, `artifacts`, `targets`, `link_checks`, `environments`, `cells`, fix records, `claim_results` (never `claims`). Files: report PDFs and resurrection spec documents in object storage. Tests cite these requirements as `Covers reports R<n>`; a single criterion is cited as `R<n>.<m>`.
+
+## Glossary
+
+- **Report JSON:** the stored report document; validated against a versioned JSON Schema owned by this spec.
+- **Public status label:** the paper-level wording used in public outputs, derived from the overall status (R13).
+- **Report output:** any of the report JSON, the PDF, a notification message, the resurrection spec and the badge data.
+- **Previous report:** the most recent earlier report of the same paper that contains the section being compared.
+
+## Requirements
+
+### R1: Report creation
+
+**User Story:** As a lab team member, I want every finished run to produce a stored report, so that each check leaves a record.
+
+#### Acceptance Criteria
+
+1. WHEN a run enters the `reported` stage THEN the reporter SHALL store exactly one row in `reports` for that run with the report JSON, its schema version and the creation time.
+2. IF the report JSON does not validate against the report schema THEN the reporter SHALL store no report, mark the reported stage outcome as failed and record the validation errors in the stage log.
+3. IF a report already exists for a run THEN the reporter SHALL NOT store a second report for it.
+4. IF any write tries to change a stored report's JSON THEN the system SHALL reject the write.
+5. WHEN a `link_pulse` run is reported THEN the report SHALL contain the Summary and Links sections, and its Summary SHALL repeat the overall status and achieved level of the paper's latest code-pulse report with that report's date.
+
+**Test:** integration - seeded synthetic runs of each type produce one schema-valid report; a second reporting attempt and an update attempt are rejected.
+
+### R2: Summary section
+
+**User Story:** As a journal editor, I want a summary at the top, so that I see the state of the paper at a glance.
+
+#### Acceptance Criteria
+
+1. WHEN a `code_pulse` or `full_replication` run is reported THEN the Summary SHALL hold the overall status mapped from the run outcome: `working` <- working, `repairable` <- repaired, `unrepairable` <- unrepairable, `data_missing` <- data_missing.
+2. WHEN a report is stored THEN the Summary SHALL hold the run's `requested_level`, `achieved_level` and the achieved level's label ("Ready to run" or "missing: ..." for 0, "Code runs" for 1, "Replicated on a sample" for 2, "Fully replicated" for 3).
+3. WHEN the achieved level is 0 and the static check found missing items THEN the label SHALL list each missing item after "missing: ".
+4. WHEN a report is stored THEN the Summary SHALL hold "changes since the previous report" computed by R10.
+5. WHEN the overall status is `repairable` THEN the Summary SHALL state that the fix was tried in the sandbox and that the author's repository was not changed.
+6. WHEN a run closes with the terminal status `could_not_check` THEN the reporter SHALL store a report whose Summary status is "Could not be checked", with no overall status derived from an outcome.
+
+**Test:** unit - for each outcome and level, the Summary holds the mapped status, the level label and the change list; a `could_not_check` run yields Summary status "Could not be checked".
+
+### R3: Findings card schema
+
+**User Story:** As a researcher, I want each problem shown as a card with its evidence, so that I can understand and check it.
+
+#### Acceptance Criteria
+
+1. THE `findings` schema SHALL define for each card: what broke, why, evidence, before snippet, after snippet, fix status, class (`plumbing` or `scientific`), priority (`high`, `medium` or `low`), the writing stage and the run identifier.
+2. IF a stage writes a finding that does not validate against the card schema THEN the system SHALL reject the write.
+3. WHEN a finding carries evidence THEN the evidence SHALL be an excerpt of the recorded error output of at most `REPORT_EVIDENCE_MAX_LINES` lines (default 40, proposal) plus the log location.
+4. WHEN a finding has a fix THEN the before and after snippets SHALL be taken from the fix diff with `REPORT_DIFF_CONTEXT_LINES` lines of context (default 3, proposal).
+5. WHEN a report is built THEN its Findings section SHALL contain every finding of the run ordered by priority `high`, `medium`, `low`.
+
+**Test:** unit - schema validation accepts complete synthetic cards and rejects incomplete ones; evidence is truncated to the limit; cards are ordered by priority.
+
+### R4: Only sandbox-proven fixes appear as working
+
+**User Story:** As a journal editor, I want only fixes that ran in the sandbox shown as working, so that the report never claims an untried fix.
+
+#### Acceptance Criteria
+
+1. WHEN a finding's fix status is `works_in_sandbox` THEN its card SHALL carry the status text "tried in sandbox, works".
+2. IF a finding's fix status is `failed_in_sandbox`, `rejected_scientific_cell` or `rejected_target_constant` THEN its card SHALL show that status with its reason and SHALL NOT carry the text "tried in sandbox, works".
+3. IF a fix has no recorded sandbox result THEN the reporter SHALL NOT include it in any report output.
+
+**Test:** property-based (Hypothesis) - for generated sets of fixes, the number of cards carrying "tried in sandbox, works" in every report output equals the number of `works_in_sandbox` fixes.
+
+### R5: Scientific findings
+
+**User Story:** As an author, I want scientific problems flagged to me instead of changed, so that the science stays mine.
+
+#### Acceptance Criteria
+
+1. WHEN a finding's class is `scientific` THEN its card SHALL carry the label "needs the author's attention".
+2. IF a finding's class is `scientific` THEN its card SHALL have no after snippet.
+3. WHEN the run outcome is `unrepairable` because the only possible fix touches a `scientific` cell THEN the report SHALL contain a `scientific` card naming the cell by its `cells` identifier and notebook path.
+
+**Test:** unit - synthetic scientific findings render with the label and without an after snippet.
+
+### R6: Environment section
+
+**User Story:** As a researcher, I want the working package versions as copyable text, so that I can rebuild the environment myself.
+
+#### Acceptance Criteria
+
+1. WHEN the run executed at achieved level 1 or higher THEN the Environment section SHALL list the Python version and every package of the environment's lock file as one `name==version` line per package in a single copyable text block.
+2. WHEN a report is stored THEN the Environment section SHALL name the install path that worked: `pinned_to_publication_date`, `unpinned` or `repaired`.
+3. IF the run never executed successfully at level 1 or higher THEN the Environment section SHALL state "no verified environment" and list no packages as working.
+
+**Test:** unit - a synthetic lock file renders as `name==version` lines; a failed run renders "no verified environment".
+
+### R7: Links section
+
+**User Story:** As a university repository librarian, I want dead links and their new addresses listed, so that I can fix the record.
+
+#### Acceptance Criteria
+
+1. WHEN a report is stored THEN the Links section SHALL list every checked artifact link with its state `alive`, `dead`, `recovered` or `could_not_check`.
+2. WHEN a link is `recovered` THEN the section SHALL show the original address, the new address and its source (`wayback`, `zenodo`, `figshare` or `software_heritage`).
+3. THE Links section SHALL list `dead` and `could_not_check` links in separate groups.
+4. IF a link is `could_not_check` because an external service or archive was down THEN the section SHALL name the service and the time of the failed check.
+5. IF the resolver recorded "code link not found" for the paper THEN the Links section SHALL state "code link not found".
+
+**Test:** unit - synthetic link checks of all four states render in their groups, with recovery sources and named outages.
+
+### R8: Result comparison section
+
+**User Story:** As a reviewer, I want to see which figures and tables matched the paper, with the confidence of each verdict, so that I know how much to trust it.
+
+#### Acceptance Criteria
+
+1. WHEN a report is stored THEN the Result comparison section SHALL list each claim result from `claim_results` with the claim, its table or figure, the verdict, the paper value, the produced value and the tolerance for numeric claims.
+2. WHEN a claim result is a figure comparison THEN its row SHALL carry the label "low confidence".
+3. WHEN a claim result is qualitative THEN its row SHALL carry the label "LLM assessment, low confidence" and the note that a human makes the final call.
+4. WHEN any claim result has the `sample_level` flag THEN the section SHALL include the text "Replicated on a sample means the code runs and the method is consistent, not that the paper's number is exactly right."
+5. THE reporter SHALL read claim data only from `claim_results` and SHALL NOT query `claims`.
+
+**Test:** unit - synthetic claim results render with verdicts, confidence labels and the caveat; an import and query test shows the reporter never references `claims`.
+
+### R9: Data missing reports
+
+**User Story:** As a journal editor, I want lost data reported as its own finding, so that "data missing" is never hidden or turned into a success.
+
+#### Acceptance Criteria
+
+1. WHEN the run outcome is `data_missing` THEN the report SHALL contain a finding card per lost data item naming the item, its original address and each archive searched with its result.
+2. IF an archive search for a lost item could not be checked THEN that card SHALL state that the archive could not be checked.
+3. IF the overall status is `data_missing` THEN no report output SHALL contain the verdict `replicated` or `partial`, the label "Replicated on a sample", the label "Fully replicated" or the badge text "Revived".
+4. IF a report JSON with overall status `data_missing` contains a claim verdict `replicated` or `partial` THEN schema validation SHALL fail.
+
+**Test:** property-based (Hypothesis) - for generated runs with outcome `data_missing` and arbitrary claim results, no rendered output contains the listed verdicts or labels.
+
+### R10: Diff against the previous report
+
+**User Story:** As a lab team member, I want to see what changed since the last report, so that I only read what is new.
+
+#### Acceptance Criteria
+
+1. WHEN a report is stored THEN the reporter SHALL compute its diff against the previous report: overall status change, achieved level change, findings added and resolved (by finding key), link state changes (by URL), claim verdict changes (by claim) and package version changes (by package name).
+2. IF no previous report exists THEN the diff SHALL be marked `first_report`.
+3. THE diff of a report with itself SHALL be empty.
+4. THE items added in diff(a, b) SHALL equal the items removed in diff(b, a).
+5. THE diff SHALL be independent of the order of findings, links, claims and packages inside each report.
+
+**Test:** property-based (Hypothesis) - for generated report pairs, diff(r, r) is empty, diff(a, b) mirrors diff(b, a) and shuffling list order does not change the diff.
+
+### R11: Report text and error summaries from the small model
+
+**User Story:** As a researcher, I want short readable summaries, so that I understand a finding without reading the raw log, while the facts stay exact.
+
+#### Acceptance Criteria
+
+1. WHEN the reporter writes summary prose or a finding's "why" text THEN it SHALL request it from the small model (`OPENAI_MODEL_EXTRACT`) through the model adapter, passing the job's `confidential` flag.
+2. IF generated text contains a number, status, verdict, level label, package version or URL that is not in the structured input of that text THEN the reporter SHALL discard the generated text and use the deterministic template text.
+3. IF generated text contains a phrase from the banned-phrase list of R13 THEN the reporter SHALL discard it and use the deterministic template text.
+4. IF the model call fails or is deferred by the quota guard THEN the reporter SHALL store the report with the deterministic template text.
+5. THE generated text SHALL never set or change a status, fix status, verdict or level stored in the report JSON.
+
+**Test:** unit - a faked adapter returning text with a changed verdict, an extra number or a banned phrase leads to the template text; the structured fields are identical in all cases.
+
+### R12: Secret masking
+
+**User Story:** As an author, I want any key found in my notebook masked, so that the report never leaks a secret.
+
+#### Acceptance Criteria
+
+1. WHEN a report output is written THEN the reporter SHALL replace every match of code-pulse's shared secret-pattern list (the same list used to mask stored logs) with `***` followed by the key type.
+2. WHEN a report output is written THEN the reporter SHALL replace every occurrence of the value of each configured engine secret environment variable with `***`.
+3. IF masking cannot be applied to a text field THEN the reporter SHALL drop that field's content and record the field name in the stage log.
+
+**Test:** property-based (Hypothesis) - synthetic keys generated from each entry of code-pulse's shared pattern list, embedded in generated evidence, snippets and log excerpts, never appear unmasked in the JSON, PDF text, notification or resurrection spec.
+
+### R13: Public wording and public status labels
+
+**User Story:** As an author, I want public outputs worded without blame, so that the board does not read as a judgement on my science.
+
+#### Acceptance Criteria
+
+1. THE reporter SHALL derive the public status label from the run result, verbatim: working -> "Working", repaired -> "Repairable", unrepairable -> "Awaiting repair", data_missing -> "Data missing", could_not_check -> "Could not be checked".
+2. THE reporter SHALL NOT use "dead" as a paper or notebook status in any report output; "dead" is used only as a link state.
+3. WHEN text is generated for a report output THEN the reporter SHALL check it against a configurable banned-phrase list (default, proposal: "the paper is wrong", "papers are wrong", "fraud", "fake").
+4. THE aggregate text about non-running code in board and notification templates SHALL come only from templates worded "N of M notebooks do not run" or "most of the code does not run".
+
+**Test:** unit - each run result maps to its label verbatim; generated outputs for all statuses contain no banned phrase and no paper-level "dead"; every aggregate template string matches one of the two allowed wordings.
+
+### R14: PDF
+
+**User Story:** As a journal editor, I want a PDF of the report, so that I can send it to reviewers.
+
+#### Acceptance Criteria
+
+1. WHEN a report is stored THEN the reporter SHALL render a PDF containing the paper identifiers, the report date, the five sections present in the report JSON, the achieved level label and the sample-level caveat when it applies.
+2. WHEN the PDF is rendered THEN the reporter SHALL store it in object storage at a non-public location and record its location in the `reports` row.
+3. IF PDF rendering fails THEN the reporter SHALL keep the stored report, record the failure in the stage log, leave the PDF location empty and retry up to `REPORT_PDF_MAX_ATTEMPTS` (default 3, proposal).
+4. WHEN PDF rendering has failed `REPORT_PDF_MAX_ATTEMPTS` times THEN the reporter SHALL set the report's PDF state to `failed` (terminal) and make no further attempt; the report page then shows the PDF as unavailable (web-panel R12.4).
+5. WHEN PDF rendering succeeds THEN the reporter SHALL set the report's PDF state to `done` (terminal).
+
+**Test:** integration - a synthetic report renders to a PDF whose extracted text contains every section heading and the caveat; the object is not readable without credentials; a renderer faked to always fail is called exactly 3 times and leaves PDF state `failed` with an empty location.
+
+### R15: Notification messages
+
+**User Story:** As a lab team member, I want a short message only when something changed, so that I am not flooded.
+
+#### Acceptance Criteria
+
+1. WHEN reports of a target's papers have unsent changes THEN the reporter SHALL create at most one notification per target per `NOTIFY_DIGEST_WINDOW` (default 60 minutes, proposal) covering all those changes.
+2. WHEN a notification is created THEN its text SHALL state only non-zero counts of changes (links died, links recovered, notebooks broke, fixes ready, data missing, verdict changes), for example "Since last week, 2 links died and 1 notebook broke; a fix is ready.", plus a link to the panel.
+3. IF the diffs since the last notification are empty THEN the reporter SHALL create no notification.
+4. WHEN a notification is created THEN its text SHALL be at most `NOTIFY_MAX_CHARS` characters (default 500, proposal).
+5. WHEN a notification is created THEN it SHALL be built from the diffs by a deterministic template.
+6. IF a run closed with the terminal status `could_not_check` THEN the reporter SHALL create no change notification for it.
+
+**Test:** property-based (Hypothesis) - for generated diffs, the message lists exactly the non-zero counts, no notification is created for empty diffs or `could_not_check` runs and the text stays within the length limit.
+
+### R16: Notification outbox lifecycle
+
+**User Story:** As a lab team member, I want the message delivered once to the channel I chose, so that I see it where I work.
+
+#### Acceptance Criteria
+
+1. WHEN a notification is created THEN the reporter SHALL store one `notifications` row per target, channel and change set with the channel type (`slack`, `telegram` or `discord`), a reference to the destination stored on the target or journal space, the message body, status `pending` and an idempotency key.
+2. WHEN a notification row is stored THEN its body SHALL be formatted for its channel: Slack message text with the panel link as `<url|label>`, Telegram message text with the bare panel URL, Discord message content with the bare panel URL.
+3. WHEN a notifier claims a `pending` row THEN the row SHALL move to `delivering` with that notifier's identifier, and a second notifier's claim on the same row SHALL fail.
+4. WHEN the notifier reports success THEN the row's status SHALL become `delivered` with the delivery time.
+5. IF delivery fails with a network or channel-service error THEN the notifier SHALL retry with exponential backoff up to `NOTIFY_MAX_ATTEMPTS` (default 5, proposal) and then write status `failed` with the last error.
+6. IF a row with the same idempotency key is already `delivered` THEN no notifier SHALL deliver it again.
+
+**Test:** integration - with two fake notifiers and faked Slack, Telegram and Discord endpoints, each pending row is claimed by exactly one notifier, delivered once with its channel format, failures retry and end as `failed`, and duplicates are not resent.
+
+### R17: Confidential reports
+
+**User Story:** As a journal editor, I want confidential submission reports to reach only me, so that unpublished work stays private.
+
+#### Acceptance Criteria
+
+1. WHEN a run's job has `confidential` = true THEN the reporter SHALL store the report with `confidential` = true.
+2. IF a report is confidential THEN the reporter SHALL produce no badge data and no public status label for it.
+3. IF a report is confidential THEN its notification SHALL go only to the notification channel of its journal space (owned by web-panel) and its text SHALL contain no code snippet, error output or claim value.
+4. WHEN a confidential run's code is deleted by code-pulse THEN the stored report and PDF SHALL remain.
+5. WHEN the `confidential_cleanup` job runs for a confidential run (enqueued by scheduler-events once the report JSON is stored, PDF rendering is terminal and `recipe_learning` is terminal) THEN the reporter SHALL delete that run's `findings` rows, leaving the report JSON as the record.
+
+**Test:** integration - a synthetic confidential run produces a confidential report, no badge data and a notification with counts and a link only; before `confidential_cleanup` runs its `findings` rows remain; after it runs, the run has no `findings` rows and its report JSON still holds every card.
+
+### R18: Resurrection spec
+
+**User Story:** As a maintainer, I want each run recorded as a Kiro-style spec, so that the resurrection can be followed step by step.
+
+#### Acceptance Criteria
+
+1. WHEN a `code_pulse` or `full_replication` run is reported THEN the reporter SHALL store a resurrection spec of three documents: requirements (the paper's claims with their verdicts), design (the environment and fix plan, including Python version and install path) and tasks (one entry per individual repair with its fix status).
+2. WHEN a resurrection spec is stored THEN it SHALL be recorded in `resurrection_specs` with the run identifier and the object-storage location.
+3. THE `resurrection_specs` table and its object-storage location SHALL grant no access to the repairer's role or credentials.
+4. IF a run had no repairs THEN the tasks document SHALL state "no repairs".
+5. THE reporter SHALL write the resurrection spec once, when the run is reported, and SHALL reject later updates to it.
+6. WHEN a resurrection spec is stored THEN the run's report JSON SHALL hold its identifier, which the report page uses for its link.
+
+**Test:** integration and migration/RLS test - a synthetic repaired run yields three documents referenced from its report JSON; an update attempt is rejected; the repairer's role gets a permission error on the table and its credentials are denied on the storage location.
+
+### R19: Badge data
+
+**User Story:** As an author, I want a badge that states my paper's reproducibility status with its date, so that readers can see it in my README.
+
+#### Acceptance Criteria
+
+1. WHEN a non-confidential `code_pulse` or `full_replication` report is stored THEN the reporter SHALL store badge data for the paper: badge text, achieved level label, report date, report identifier, issuer ("Notebook Necromancer, Ilynt Labs") and the criteria page path.
+2. WHEN the overall status is `working` or `repairable` and the achieved level is 1 or higher THEN the badge text SHALL be "Necromancer: Revived".
+3. IF the overall status is `unrepairable` or `data_missing`, or the achieved level is 0 THEN the badge text SHALL be "Necromancer: " followed by the public status label.
+4. WHEN badge data is stored THEN it SHALL replace the paper's previous badge data and keep the earlier report's data unchanged.
+5. IF a run closed with the terminal status `could_not_check` THEN the reporter SHALL leave the paper's badge data unchanged.
+
+**Test:** unit - each combination of status and level yields the specified badge text; a `data_missing` report never yields "Revived"; a `could_not_check` run leaves the previous badge data unchanged.
+
+### R20: Access to reports by engine roles
+
+**User Story:** As a maintainer, I want the repairer kept away from reports, so that the paper values shown in Result comparison cannot reach it.
+
+#### Acceptance Criteria
+
+1. THE migration SHALL grant no privileges on `reports`, `notifications` and `resurrection_specs` to the repairer's role.
+2. IF the repairer's role queries `reports` THEN the database SHALL return a permission error.
+3. THE reporter's role SHALL hold no privileges on `claims`; its SELECT on `claim_results` comes from the verifier's migration (verifier R13).
+
+**Test:** migration/RLS test - against a local Supabase, the repairer's role is denied on the three tables and the reporter's role is denied on `claims`.
+
+## Open questions
+
+1. Who runs the notifier that delivers `notifications` rows: Crew or the engine (D14, confirm; reports owns this question, other specs cite it). - Recommendation: Crew's notifier, since product.md assigns notifications to Crew; pending rows survive while Crew is down and the outbox lifecycle (R16) is the same either way.
+2. Public labels (D13, confirm; reports owns this question, other specs cite it): working -> "Working", repaired -> "Repairable", unrepairable -> "Awaiting repair", data_missing -> "Data missing", could_not_check -> "Could not be checked". - Recommendation: confirm; they match design.md's distinct states, never say "dead" and state data missing explicitly as product.md requires.
+3. Badge text for a paper that works as published ("Revived" when nothing was dead). - Recommendation: keep one badge text "Necromancer: Revived" for working and repairable at level >= 1, matching the badge named in roadmap.md; the criteria page explains it.
+4. Priority rules for finding cards; product.md names the field but no rule. - Recommendation: `high` = blocks the run, data missing or scientific; `medium` = resolved by a `works_in_sandbox` fix; `low` = non-blocking (for example a dead supplementary link).
+5. Notification digest window (default 60 minutes, proposal): a journal editor may want each submission report at once. - Recommendation: send confidential submission reports without the digest window; keep the window for scheduled checks.
