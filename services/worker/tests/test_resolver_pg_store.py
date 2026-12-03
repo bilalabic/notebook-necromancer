@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -220,6 +221,16 @@ def _pg_snapshot(store: PostgresResolverStore, ids: tuple[UUID, UUID]) -> dict[s
     }
 
 
+def _by_position(snapshot: dict[str, Any], ids: tuple[UUID, UUID]) -> dict[str, Any]:
+    """Replace stored paper ids by their index in ``ids``: each store generates its own UUIDs."""
+    resolution: TargetResolution = snapshot["resolution"]
+    return {
+        **snapshot,
+        "resolution": replace(resolution, last_added_paper_ids=()),
+        "last_added_positions": tuple(ids.index(i) for i in resolution.last_added_paper_ids),
+    }
+
+
 def test_same_scenario_equal_state() -> None:
     """Covers resolver R3.1, R3.3, R3.4, R3.5."""
     memory = InMemoryResolverStore()
@@ -229,7 +240,9 @@ def test_same_scenario_equal_state() -> None:
         keys = ("same_id", "distinct", "added", "new_links", "linked", "text", "deleted", "gone")
         for key in keys:
             assert actual[key] == expected[key], key
-        assert _pg_snapshot(store, actual["ids"]) == _memory_snapshot(memory, expected["ids"])
+        assert _by_position(_pg_snapshot(store, actual["ids"]), actual["ids"]) == _by_position(
+            _memory_snapshot(memory, expected["ids"]), expected["ids"]
+        )
     assert expected["added"] == [2, 0, 1]
     assert expected["new_links"] == [2, 0]
 

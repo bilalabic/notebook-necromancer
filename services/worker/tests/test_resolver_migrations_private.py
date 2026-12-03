@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import psycopg
 import pytest
 
-from necromancer_worker.core.migrate import apply_migrations, fresh_database
+from necromancer_worker.core.migrate import apply_migrations, as_role, fresh_database
 
 pytestmark = pytest.mark.db
 
@@ -35,10 +35,8 @@ def _has(conn: psycopg.Connection[tuple[object, ...]], role: str, table: str, pr
 def test_repairer_cannot_select_paper_texts() -> None:
     """Covers resolver R10.4."""
     with _migrated() as conn:
-        conn.execute("SET ROLE necro_repairer")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(conn, "necro_repairer"):
             conn.execute("SELECT * FROM engine.paper_texts")
-        conn.rollback()
         for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
             assert not _has(conn, "necro_repairer", "engine.paper_texts", priv)
 
@@ -46,9 +44,8 @@ def test_repairer_cannot_select_paper_texts() -> None:
 def test_verifier_can_select_paper_texts() -> None:
     """Covers resolver R10.4."""
     with _migrated() as conn:
-        conn.execute("SET ROLE necro_verifier")
-        assert conn.execute("SELECT count(*) FROM engine.paper_texts").fetchone() == (0,)
-        conn.rollback()
+        with as_role(conn, "necro_verifier"):
+            assert conn.execute("SELECT count(*) FROM engine.paper_texts").fetchone() == (0,)
         assert not _has(conn, "necro_verifier", "engine.paper_texts", "INSERT")
 
 
