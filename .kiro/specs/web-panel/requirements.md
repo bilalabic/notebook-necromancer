@@ -13,7 +13,7 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 - **Public paper:** a paper that is not confidential and has no accepted or author-verified removal request in `removal_requests`. Demo papers are public papers.
 - **Public status label:** the label from reports (`paper_status`), used verbatim: "Reproducible", "Reproducible with a tested fix", "Code or data unavailable", "Not automatically repairable", "Not checked yet".
 - **Journal space:** a group of confidential targets and runs that scheduler-events' submission intake links to the space, visible only to its editor accounts.
-- **Enqueue interface:** the database function owned by scheduler-events that creates a job and returns `job_id`, `status` and, when the daily run limit applies, `reason = daily_limit` with `earliest_run_at`.
+- **Enqueue interface:** the database function `public.enqueue_job` owned by scheduler-events that creates a job and returns `job_id`, `status` (`queued` or `refused`), `reason` (for example `daily_limit`, `forbidden`, `private_key_missing`) and `earliest_run_at`, or a validation error naming the field.
 - **Notebook URL:** a Kaggle notebook URL, a Colab notebook URL or a GitHub URL of an `.ipynb` file (blob, raw, nbviewer or Colab-GitHub form).
 - **Operator:** an account with `users.is_operator` = true, set only by a migration or the service role, never from the panel.
 
@@ -79,8 +79,10 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 7. THE `targets` table SHALL have no next-due or last-run time columns.
 8. WHEN a signed-in user reads `jobs` THEN RLS SHALL return only jobs of that user's own targets (and of journal spaces where the user is an editor).
 9. IF an `authenticated` user updates `users.is_operator` THEN the database SHALL reject the write.
+10. IF the `anon` role selects, inserts, updates or deletes rows of `users`, `targets`, `journal_spaces`, `journal_space_editors`, `channel_destinations`, `subunit_approvals` or `removal_requests` THEN the database SHALL return a permission error.
+11. IF a signed-in user inserts a `targets` row with another user as owner, with a journal space, with a submission ID or with a channel destination that user does not own THEN the database SHALL reject the insert.
 
-**Test:** migration/RLS test - with two seeded users, an editor, an operator and `anon`, every read and write returns exactly the rows listed; an insert without `active` stores true; a schema check finds no due-time columns on `targets`; each user's `jobs` read returns only jobs of their targets; a self-promotion to operator is rejected.
+**Test:** migration/RLS test - with two seeded users, an editor, an operator and `anon`, every read and write returns exactly the rows listed; an insert without `active` stores true; a schema check finds no due-time columns on `targets`; each user's `jobs` read returns only jobs of their targets; a self-promotion to operator is rejected; every `anon` access to a panel table fails with a permission error; each forbidden `targets` insert is rejected.
 
 ### R5: Server-only service role key
 
@@ -177,8 +179,9 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 7. IF a non-operator opens the removal review page or updates a `removal_requests` status THEN the panel SHALL return HTTP 404 and the database SHALL reject the write.
 8. THE public board and public pages SHALL use only neutral wording: the public status labels, "Last check failed on <date>" and "Not checked yet", never "dead", "wrong" or "broken" about a paper.
 9. IF one source submits more than `REMOVAL_REQUESTS_PER_DAY` unsigned requests (default 5 per IP address per day, proposal) THEN the panel SHALL store no further request from it that day and show "Too many requests today".
+10. IF an `anon` or `authenticated` caller writes `users.orcid` or `users.sign_in_method`, or calls the removal request function directly, THEN the database SHALL reject the call, so that only the server's verified ORCID and session user ID decide `accepted_author`.
 
-**Test:** Playwright and RLS test - seeded public, demo and confidential papers: the public board and `anon` queries return the public and demo papers only; a matching-ORCID author's request hides the paper at once and its page returns 404; another user's request stays `pending` until an operator accepts it; a non-operator's status update is rejected; the sixth unsigned request of the day is refused.
+**Test:** Playwright and RLS test - seeded public, demo and confidential papers: the public board and `anon` queries return the public and demo papers only; a matching-ORCID author's request hides the paper at once and its page returns 404; another user's request stays `pending` until an operator accepts it; a non-operator's status update is rejected; the sixth unsigned request of the day is refused; a self-written ORCID and a direct RPC call of the removal function are rejected for `anon` and `authenticated`.
 
 ### R11: Report page
 
@@ -227,8 +230,9 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 5. WHEN a run is shown THEN the panel SHALL show its total duration and total cost.
 6. IF a stage's log location was cleared (confidential run cleanup by scheduler-events) THEN the panel SHALL show "log deleted" for that stage instead of a log tail and link, and keep its duration and cost.
 7. WHEN the run's job ended `check_failed` THEN the timeline SHALL show "Check failed" with the job's end time and retry count, and no outcome.
+8. WHEN the panel issues a link to a stage log THEN it SHALL sign only a key under `logs/<run_id>/` of that stage's run in the store recorded for the stage, and only after the user's RLS-checked read of that stage record returned the key; it SHALL sign no other key.
 
-**Test:** Playwright - seeded stage inserts appear within the refresh interval; durations, costs and log tails match the seeded records; a seeded stage with a cleared log location shows "log deleted" with its duration and cost; a `check_failed` job shows "Check failed" and no outcome.
+**Test:** Playwright - seeded stage inserts appear within the refresh interval; durations, costs and log tails match the seeded records; a seeded stage with a cleared log location shows "log deleted" with its duration and cost; a `check_failed` job shows "Check failed" and no outcome; a seeded stage whose key lies outside `logs/<run_id>/` gets no signed link, and another user's stage returns 404.
 
 ### R14: Badge
 
@@ -238,7 +242,7 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 
 1. WHEN a public paper has badge data THEN the panel SHALL serve a badge image at a stable public URL showing the badge text and the date of the check that produced the label (for example "Necromancer: Reproducible · Dec 3, 2026").
 2. WHEN a user opens a public paper's page THEN the panel SHALL show a copyable Markdown snippet that embeds the badge and links to the paper's public page.
-3. IF a paper is not public or has no badge data THEN its badge URL SHALL return HTTP 404.
+3. IF a paper is not public THEN its badge URL SHALL return HTTP 404.
 4. WHEN anyone opens the badge criteria page THEN it SHALL state the badge criteria and the issuer.
 5. WHEN a public paper has no completed check THEN its badge SHALL show "Necromancer: Not checked yet" with no date.
 
@@ -286,8 +290,9 @@ Tables owned: `users` (including `is_operator`), `targets` (including `targets.a
 3. IF the worker heartbeat record is older than scheduler-events' worker staleness threshold THEN the panel SHALL show the banner "The engine is paused; new requests are queued."
 4. WHILE the engine is down the panel SHALL render stored boards, reports, PDFs and timelines.
 5. WHILE the engine is down a new request SHALL create its job and show it as "queued".
+6. WHEN the panel calls the enqueue interface THEN it SHALL pass the panel as the request source and no confidential flag of its own, leaving the confidential flag and the private-key check (`private_key_missing`) to the enqueue interface; the panel SHALL hold no model provider key.
 
-**Test:** Playwright - with no worker running and a stale heartbeat, seeded reports render, a new request shows "queued" and the banner appears; a lint rule fails the build on a forbidden import.
+**Test:** Playwright - with no worker running and a stale heartbeat, seeded reports render, a new request shows "queued" and the banner appears; a lint rule fails the build on a forbidden import; a unit test shows every enqueue call passes the panel source and `confidential` false, and a source scan finds no `OPENAI_` name in `apps/web` outside `node_modules`.
 
 ### R18: Daily run limit message
 

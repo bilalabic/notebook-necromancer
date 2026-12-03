@@ -6,7 +6,7 @@ The link pulse checks every code, data, supplementary and notebook link of a pap
 
 Not covered here: finding the links (resolver); the weekly default schedule and queueing (scheduler-events); report layout, the diff between reports and notifications (reports); the finding card schema (reports; link-pulse writes cards in it); the Wayback, Zenodo and Software Heritage clients (necromancer-mcp; the figshare client lives in `services/worker` under this spec); downloading data for a run (code-pulse); deciding the run's final outcome (scheduler-events). Per D1 and D26, an artifact counts as lost only when its link is `dead` and every applicable source answered `not_found`, or it has no archive source (R6.6); `dead` with recovery `could_not_check` is a `network_external` condition, never `data_missing`.
 
-Tables: owns `link_checks` (one row per link per check; deleted for confidential runs after the report, R13). Reads `artifacts` and `papers` (resolver) and `runs` (scheduler-events). Writes `findings` cards. Tests cite these requirements as `Covers link-pulse R<n>`; a single criterion is cited as `R<n>.<m>`.
+Tables: owns `link_checks` (one row per link per check; deleted for confidential runs after the report, R13). Reads `artifacts` and `papers` (resolver) and `downloads` (code-pulse, for known checksums). Writes `findings` cards through the reports-owned finding sink. Tests cite these requirements as `Covers link-pulse R<n>`; a single criterion is cited as `R<n>.<m>`.
 
 ## Glossary
 
@@ -15,7 +15,7 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 - **Recovery status:** `found`, `not_found` or `could_not_check` per searched source; overall `found`, `not_found`, `could_not_check` or `no_archive_source` (R6.5); recorded on every `dead` or `recovered` link.
 - **Applicable recovery sources:** the archives searched for a link, fixed per link kind and source (R6.7).
 - **Reference state:** the state of an artifact's most recent earlier check that is not `could_not_check` (R8.2).
-- **Reason:** a short machine code stored with every state, e.g. `http_404`, `http_410`, `dns_nxdomain`, `timeout`, `http_429`, `http_5xx`, `redirect_limit`, `tls_error`, `connection_error`.
+- **Reason:** a short machine code stored with every state, e.g. `http_404`, `http_410`, `dns_nxdomain`, `timeout`, `http_429`, `http_5xx`, `redirect_limit`, `tls_error`, `connection_error`, `blocked_address`.
 
 ## Requirements
 
@@ -44,7 +44,7 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 2. WHEN a request ends in HTTP 404 or 410, or the host name does not exist (DNS NXDOMAIN), THEN the system SHALL set the state `dead` with the matching reason.
 3. WHEN a request times out, ends in HTTP 429 or 5xx, hits a TLS or connection error, or exceeds the redirect limit THEN the system SHALL set the state `could_not_check` with the matching reason.
 4. WHEN a request ends in HTTP 401 or 403 THEN the system SHALL set the state `could_not_check` with reason `access_denied`.
-5. WHEN a HEAD request returns HTTP 405 or 501 THEN the system SHALL repeat the check with a GET request and classify the GET result.
+5. WHEN a HEAD request returns HTTP 405, 501, 404 or 410 THEN the system SHALL repeat that hop once with a GET request and classify the GET result, so that a host that answers HEAD differently from GET is never labeled `dead` on HEAD alone.
 6. WHEN a link is a GitHub repository URL THEN the system SHALL classify it from the GitHub API repository lookup: found (including archived repositories) is `alive`, HTTP 404 is `dead`.
 7. WHEN a link is a DOI THEN the system SHALL classify the DOI resolution at `doi.org` by criteria 1-4, with an unregistered DOI (HTTP 404) as `dead`.
 8. THE system SHALL NOT set the state `dead` for any reason other than those in criteria 2, 6 and 7.
@@ -62,7 +62,7 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 3. IF all attempts fail THEN the system SHALL set the state from the last attempt's result per R2.3.
 4. THE system SHALL NOT retry a request that ended in HTTP 2xx, 401, 403, 404 or 410 or in DNS NXDOMAIN.
 
-**Test:** unit - with a faked clock and a stubbed sequence of 503, 503, 200 the link is `alive` after 3 attempts; with 404 exactly one request is sent.
+**Test:** unit - with a faked clock and a stubbed sequence of 503, 503, 200 the link is `alive` after 3 attempts; with 404 exactly one HEAD and one confirming GET are sent and nothing is retried.
 
 ### R4: Recover dead data and supplementary links
 
@@ -72,14 +72,14 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 
 1. WHEN a `data` or `supplementary` link is `dead` THEN the system SHALL search, in this order, the Wayback Machine, Zenodo, figshare and, only for a URL that points into a code host (`github.com`, `raw.githubusercontent.com`, `gitlab.com`, `bitbucket.org`), Software Heritage, and stop at the first source that yields a match.
 2. WHEN the Wayback Machine has a snapshot of the exact original URL that was archived with HTTP 2xx THEN the system SHALL count it as a match and choose the snapshot closest to the paper's publication date.
-3. WHEN a Zenodo or figshare record lists the original URL among its related identifiers, OR lists the paper's DOI or arXiv ID among its related identifiers AND contains a file whose name or checksum equals the original artifact's file name or known checksum, THEN the system SHALL count the record as a match; otherwise the record SHALL NOT be a match, so that a different dataset of the same paper is never accepted.
+3. WHEN a Zenodo or figshare record lists the original URL among its related identifiers, OR lists the paper's DOI or arXiv ID among its related identifiers AND contains a file whose checksum equals the original artifact's known checksum, THEN the system SHALL count the record as a match. WHEN the record lists the paper's DOI or arXiv ID and contains a file whose name equals the original file name but no checksum is known, THEN the system SHALL count it as a match only if the record version is dated on or before the paper's publication date, and SHALL record `match: name_only` in the evidence. A checksum match SHALL win over a name-only match. Every other record SHALL NOT be a match, so that a different or later-revised dataset of the same paper is never accepted. The original file name is the last path segment of the original URL (percent-decoded); the known checksum is the SHA-256 that code-pulse recorded when it downloaded the artifact, used only when every recorded download of the artifact agrees.
 4. THE system SHALL NOT count a record as a match on title, keyword or content similarity alone.
-5. WHEN a match is found THEN the system SHALL set the state `recovered` and store the new address, the source (`wayback`, `zenodo`, `figshare` or `software_heritage`), the snapshot time, record ID or SWHID and the matching evidence on the `link_checks` row.
+5. WHEN a match is found THEN the system SHALL set the state `recovered` and store on the `link_checks` row the new address as a URL that an HTTP client can download (the Wayback raw snapshot URL, the Zenodo or figshare file URL, or the Software Heritage raw-content URL), the source (`wayback`, `zenodo`, `figshare` or `software_heritage`), the recovery reference (snapshot time, record ID or SWHID) and the matching evidence.
 6. WHEN a data link is `recovered` THEN the system SHALL keep the original URL on the artifact and record the new address only in `link_checks`.
 7. WHEN a Zenodo or figshare record is a candidate (it carries the paper's DOI or arXiv ID) but fails criterion 3 THEN the system SHALL store the record ID and its file list as rejected-candidate evidence on the `link_checks` row and set that source's recovery status to `not_found`.
-8. WHEN a dead data URL points into a code host THEN the system SHALL look up the repository origin in Software Heritage and count it as a match only when the file at the URL's path exists in an archived snapshot of that origin, storing the content SWHID as the new address.
+8. WHEN a dead data URL points into a code host THEN the system SHALL look up the repository origin in Software Heritage and count it as a match only when the file at the URL's path exists in an archived snapshot of that origin, storing the content's raw-content URL as the new address and the content SWHID as the recovery reference.
 
-**Test:** integration - recorded Wayback, Zenodo, figshare and Software Heritage responses yield `recovered` with the expected source and evidence; a Zenodo record that carries the paper's DOI but has no matching file name or checksum is stored as a rejected candidate and gives `not_found`; a record with a similar title but no matching identifier is not a candidate; a dead `raw.githubusercontent.com` data URL whose path exists in a Software Heritage snapshot is `recovered` with source `software_heritage`.
+**Test:** integration - recorded Wayback, Zenodo, figshare and Software Heritage responses yield `recovered` with the expected source, downloadable address, reference and evidence; a Zenodo record that carries the paper's DOI but has no matching file name or checksum is stored as a rejected candidate and gives `not_found`; a name-only match dated after the publication date is rejected, one dated before is a match with `match: name_only`, and a checksum match wins over a name-only match in another record; a record with a similar title but no matching identifier is not a candidate; a dead `raw.githubusercontent.com` data URL whose path exists in a Software Heritage snapshot is `recovered` with source `software_heritage`.
 
 ### R5: Recover vanished code repositories and notebooks
 
@@ -90,7 +90,7 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 1. WHEN a `code` link is `dead` THEN the system SHALL look the original URL up as an origin in Software Heritage.
 2. WHEN Software Heritage has the origin with at least one visit THEN the system SHALL set the state `recovered` with source `software_heritage` and store the origin URL, the latest snapshot SWHID and that visit's date.
 3. WHEN a `code` link is `recovered` from Software Heritage THEN the system SHALL make the stored origin URL and SWHID readable by code-pulse from the `link_checks` row.
-4. WHEN a `notebook` link with source `github` (or a Colab notebook pointing to a GitHub file) is `dead` THEN the system SHALL look up the repository origin in Software Heritage and set `recovered` with source `software_heritage` only when the notebook's path exists in an archived snapshot, storing the content SWHID and the snapshot SWHID.
+4. WHEN a `notebook` link with source `github` (or a Colab notebook pointing to a GitHub file) is `dead` THEN the system SHALL look up the repository origin in Software Heritage and set `recovered` with source `software_heritage` only when the notebook's path exists in an archived snapshot, storing the raw-content URL as the new address, the content SWHID as the recovery reference and the snapshot SWHID in the evidence.
 5. WHEN a `notebook` link with source `kaggle`, or a Drive-hosted Colab notebook, is `dead` THEN the system SHALL search no archive and set the overall recovery status `no_archive_source`.
 6. WHEN a `code` link that is not on a code host is `dead` THEN the system SHALL look up an exact-URL Wayback snapshot archived with HTTP 2xx and count it as a match per R4.2.
 
@@ -118,7 +118,7 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 
 #### Acceptance Criteria
 
-1. WHEN a link is `dead` or `recovered` THEN the system SHALL write one `findings` card of class `plumbing` in the reports card schema, with the original URL, the reason, the HTTP evidence and, if recovered, the new address and its source.
+1. WHEN a link is `dead` or `recovered` THEN the system SHALL write one `findings` card of class `plumbing` in the reports card schema (`CARD_SCHEMA`) through the finding sink that reports registers, with the original URL, the reason, the HTTP evidence and, if recovered, the new address and its source.
 2. WHEN a link is `could_not_check` THEN the system SHALL write a card stating "could not be checked" with the reason and the service or host that failed, and SHALL NOT state the link is dead.
 3. WHEN a `dead` link has recovery status `could_not_check` THEN the card SHALL state that the archive search could not be completed and name the unavailable sources.
 
@@ -163,7 +163,9 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 4. THE `link_check` stage SHALL use the same function for every artifact it checks.
 5. WHEN the function is called with `force_fresh = true` (used when a stage is retried after `dead` + recovery `could_not_check`) THEN the system SHALL send new requests to the original address and the recovery sources even within the same run, and SHALL replace that run's `link_checks` row for the artifact with the new result.
 
-**Test:** integration - calling the function from a test harness for a `code` artifact writes the same row and result the stage writes for an equal artifact; a second same-run call returns the stored result with no request; a `force_fresh` call after a stubbed archive outage sends new requests, and with the archive now answering `not_found` the run's single row becomes `dead` + `not_found`.
+6. IF the run's stored row for the artifact has `lost = true` THEN the system SHALL return that row unchanged, even with `force_fresh = true`, and the database SHALL reject any update of a row whose `lost` is true; a later recovery appears only as a row of a new run.
+
+**Test:** integration - calling the function from a test harness for a `code` artifact writes the same row and result the stage writes for an equal artifact; a second same-run call returns the stored result with no request; a `force_fresh` call after a stubbed archive outage sends new requests, and with the archive now answering `not_found` the run's single row becomes `dead` + `not_found`; property-based (Hypothesis) - for generated sequences of same-run checks and forced checks with scripted responses, once a row has `lost = true` it never changes, and a `db` test shows an `UPDATE` of a lost row fails.
 
 ### R11: Deterministic, LLM-free code
 
@@ -188,8 +190,9 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 4. WHEN a GET request is used for a check THEN the system SHALL read at most a configurable number of body bytes (default 64 KiB, proposal) and close the connection.
 5. THE figshare client SHALL apply a timeout (default 30 s, proposal), a rate limit (default 1 request per second, proposal), exponential backoff for network errors only and caching of record lookups (default 24 h, proposal).
 6. THE system SHALL NOT cache link states between runs; every check SHALL send live requests to the original address.
+7. WHEN a link request or a redirect hop targets a host THEN the system SHALL resolve it, refuse to connect if any resolved address is loopback, private (RFC 1918, RFC 4193), link-local (including the cloud metadata address), multicast, reserved or unspecified, connect only to the address it checked, and set the state `could_not_check` with reason `blocked_address`.
 
-**Test:** unit - with a faked clock and stub server, request timing per host, headers sent, bytes read and figshare cache hits match the configuration.
+**Test:** unit - with a faked clock and stub server, request timing per host, headers sent, bytes read and figshare cache hits match the configuration; property-based (Hypothesis) - for generated IPv4 and IPv6 addresses (including IPv4-mapped IPv6), a hop is sent only when every resolved address is global, and the request goes to the checked address with the original host name as `Host` and TLS server name; a redirect to `169.254.169.254` or `127.0.0.1` gives `could_not_check` / `blocked_address`.
 
 ### R13: Confidential link records
 
@@ -197,11 +200,11 @@ Tables: owns `link_checks` (one row per link per check; deleted for confidential
 
 #### Acceptance Criteria
 
-1. WHEN the `confidential_cleanup` job (scheduler-events R20.6, enqueued once the report JSON is stored and PDF rendering and `recipe_learning` are terminal) runs for a confidential run THEN the system SHALL delete every `link_checks` row of that run.
+1. WHEN the `confidential_cleanup` job (scheduler-events R20.6, enqueued once the report JSON is stored and PDF rendering and `recipe_learning` are terminal) runs for a run whose cleanup target is confidential THEN the system SHALL delete every `link_checks` row of that run, whatever any per-row value says.
 2. WHILE no `confidential_cleanup` job has run for the run the system SHALL keep the run's `link_checks` rows.
-3. WHEN a run is not confidential THEN the system SHALL keep its `link_checks` rows.
+3. WHEN a run is not confidential THEN the system SHALL keep its `link_checks` rows: no cleanup job exists for it, and a cleanup target that is not confidential deletes nothing.
 
-**Test:** integration - a synthetic confidential run keeps its `link_checks` rows until its `confidential_cleanup` job runs, then has none; a public run's rows remain.
+**Test:** integration - a synthetic confidential run keeps its `link_checks` rows until its `confidential_cleanup` job runs, then has none, including rows written before the paper was marked confidential; a cleanup target that is not confidential deletes nothing and its run's rows remain.
 
 ## Open questions
 

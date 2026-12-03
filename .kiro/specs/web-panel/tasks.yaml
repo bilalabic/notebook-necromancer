@@ -1,0 +1,440 @@
+# Crew Task Runner plan for .kiro/specs/web-panel (same steps and order as tasks.md).
+# force_approval steps (run them attended): t01-scaffold (shell, dependencies, lock file,
+# config.toml), t05-e2e-harness-ci (CI edit), t06-migration-tables, t07-migration-rls,
+# t08-migration-public-api and t09-migration-removals (migrations).
+# Rules for every step: read .kiro/specs/web-panel/requirements.md, design.md and
+# .kiro/steering/design.md; edit files only (no npm, npx, supabase, git or other shell commands);
+# no dependency change (package.json and package-lock.json are changed only by t01); only
+# t06-t09 write under supabase/migrations, and no step edits or corrects an existing migration;
+# TypeScript strict; Server Components by default, Client Components only for interactivity;
+# shadcn/ui components and the CSS tokens of app/globals.css only; never import from services/,
+# packages/ or scripts/; the browser gets only NEXT_PUBLIC_SUPABASE_URL and
+# NEXT_PUBLIC_SUPABASE_ANON_KEY; no OPENAI_* name anywhere in apps/web; labels are displayed from
+# paper_status and the report JSON, never computed in the panel; synthetic data only, added to
+# tests/e2e/seed.ts when a step needs new rows; every test file's describe title starts with
+# "Covers web-panel R<n>"; leave `python scripts/verify.py` (lint, typecheck, build) green;
+# Crew commits.
+agents:
+  t01-scaffold:
+    agent: necro-builder
+    timeout: "45m"
+    force_approval: true
+    description: "ATTENDED, needs a shell: create apps/web, pin dependencies, supabase init."
+    prompt: |
+      ATTENDED STEP: runs npm, npx and supabase commands and creates package-lock.json; run with a
+      human present. Follow .kiro/specs/web-panel/tasks.md step 1 and design.md (Architecture,
+      Environment, Decisions 4). Create the app in apps/web with create-next-app pinned to an exact
+      version (App Router, TypeScript, Tailwind, ESLint, no src dir, npm). Install with
+      --save-exact: @supabase/supabase-js, @supabase/ssr, server-only; dev: @playwright/test,
+      @axe-core/playwright. Run shadcn init (pinned version) and add button, card, tabs, input,
+      label, table, badge, dialog, select, tooltip, separator, sonner. Add scripts lint, typecheck
+      (tsc --noEmit), build, test (playwright test). Write eslint.config.mjs with a
+      no-restricted-imports rule blocking any path into services/, packages/ or scripts/; write
+      playwright.config.ts with projects unit (testDir tests/unit, no browser) and e2e (testDir
+      tests/e2e, chromium, baseURL from NEXT_PUBLIC_SITE_URL, globalSetup tests/e2e/global-setup.ts
+      when it exists). Run `supabase init` at the repo root and edit supabase/config.toml as in
+      design.md (Data model, config.toml paragraph), including the private buckets main and
+      reports. Append the web variables of design.md "Environment" to .env.example with empty
+      values. Add tests/unit/smoke.spec.ts. Run `npm --prefix apps/web run lint`, `typecheck`,
+      `build` and `python scripts/verify.py` until green. Do not run git.
+
+  t02-theme:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t01-scaffold]
+    description: "Dark-first theme, tokens, fonts and label-to-token mapping."
+    prompt: |
+      Implement app/globals.css tokens, app/layout.tsx (dark by default, next/font/google interim
+      fonts for heading, UI and mono, 1440px layout with a 768px breakpoint) and lib/labels.ts as in
+      .kiro/specs/web-panel/design.md (sections Boards, labels and status; Design system). Write
+      tests/unit/labels.spec.ts (Covers web-panel R19): each public label maps to its token,
+      unknown labels map to neutral. Follow the header rules.
+
+  t03-env-clients:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-theme]
+    description: "Environment module and Supabase clients."
+    prompt: |
+      Implement lib/env.ts, lib/supabase/server.ts, lib/supabase/browser.ts and
+      lib/supabase/admin.ts (starts with import "server-only") as in
+      .kiro/specs/web-panel/design.md (sections Environment and Supabase access). Write
+      tests/unit/bundle-scan.spec.ts (Covers web-panel R2, R5): when apps/web/.next/static exists,
+      no file contains process.env values of SUPABASE_SERVICE_ROLE_KEY or ORCID_CLIENT_SECRET (if
+      set) nor the strings "SUPABASE_SERVICE_ROLE_KEY" and "ORCID_CLIENT_SECRET"; skip otherwise.
+      Follow the header rules.
+
+  t04-inputs:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t03-env-clients]
+    description: "Target input classification."
+    prompt: |
+      Implement lib/inputs.ts (classify, ClassifiedInput) as in .kiro/specs/web-panel/design.md
+      (section Input classification), including the ORCID ISO 7064 11,2 checksum and every notebook
+      URL form. Write tests/unit/inputs.spec.ts (Covers web-panel R1, R6) with accepted and rejected
+      synthetic inputs. Follow the header rules.
+
+  t05-e2e-harness-ci:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t04-inputs]
+    force_approval: true
+    description: "ATTENDED: e2e harness, fake ORCID server, web-e2e CI job."
+    prompt: |
+      ATTENDED STEP: edits .github/workflows/ci.yml and pins a third-party action by commit SHA,
+      which needs a human or a shell to look up.
+      Write apps/web/tests/e2e/global-setup.ts (starts the fake ORCID server, runs seed),
+      tests/e2e/seed.ts (synthetic auth users of each role through auth.admin.createUser with
+      passwords, a seedRows(table, rows) helper and a reset of seeded rows; panel and engine rows
+      are added by later steps, because the panel tables do not exist yet),
+      tests/e2e/fakes/orcid-server.ts (Node http: /oauth/authorize redirects back with a code,
+      /oauth/token returns a configured iD) and tests/e2e/helpers.ts (sign in as a seeded user,
+      admin and anon clients, Mailpit lookups). Add a web-e2e job to .github/workflows/ci.yml
+      after repo-rules: checkout, setup-node with npm cache, npm ci --prefix apps/web, the official
+      Supabase CLI setup action pinned by SHA, supabase start, supabase db reset,
+      npx playwright install --with-deps chromium, npm --prefix apps/web run build,
+      npm --prefix apps/web test; keep the verify job unchanged. Write tests/e2e/harness.spec.ts
+      (Covers web-panel R2): seeded auth users sign in, the fake ORCID server answers, Mailpit is
+      reachable. Follow the header rules.
+
+  t06-migration-tables:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t05-e2e-harness-ci]
+    force_approval: true
+    description: "ATTENDED, new migration: panel tables, triggers and base privileges."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      Create supabase/migrations/20261205030000_web-panel_tables.sql as in
+      .kiro/specs/web-panel/design.md (Data model, first migration): users, channel_destinations,
+      journal_spaces, journal_space_editors, targets (with submission_id and the generated
+      confidential column), subunit_approvals with the exact columns listed; the auth.users insert
+      trigger, the is_operator guard trigger and the subunit decision trigger (security definer,
+      fixed search_path, execute revoked from public, anon, authenticated); enable RLS on every
+      table; `revoke all ... from anon, authenticated` on every table, then only the authenticated
+      grants listed (no insert, update or delete on users; nothing on channel_destinations;
+      column-limited insert and update on targets). If an existing migration sorts after this name,
+      stop and report. Add the panel rows to tests/e2e/seed.ts. Write
+      apps/web/tests/e2e/schema.spec.ts (Covers web-panel R4, R10.10) asserting defaults, unique
+      keys, the generated confidential column, absence of due-time columns, that authenticated
+      updates of is_operator, orcid and sign_in_method fail, and that anon gets a permission error
+      on every panel table including channel_destinations. Follow the header rules.
+
+  t07-migration-rls:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-migration-tables]
+    force_approval: true
+    description: "ATTENDED, new migration: RLS policies, engine-role grants, Realtime publication."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      Create supabase/migrations/20261205030100_web-panel_rls.sql as in
+      .kiro/specs/web-panel/design.md (Data model, second migration): can_see_paper and
+      is_operator (execute to authenticated only), the policies on panel tables (the targets insert
+      check exactly as written) and the select policies on the resolver, scheduler-events and
+      reports tables listed there, using jobs.requesting_account; the engine-role grants
+      (necro_reporter column select on targets and journal_spaces and select on
+      channel_destinations; necro_scheduler select, insert on targets and select on journal_spaces;
+      necro_resolver select on targets and subunit_approvals); the Realtime publication line.
+      Before writing, read the merged scheduler-events, resolver and reports migrations and use
+      their real column names; if a column the design names does not exist, stop and report. Add
+      papers, runs, stages, jobs and reports linked to the seeded targets to tests/e2e/seed.ts.
+      Write tests/e2e/rls-smoke.spec.ts (Covers web-panel R4, R8.8, R16.3): two users cannot see
+      each other's targets; anon reads no base-table row; a targets insert with another owner, a
+      journal space, a submission id or another user's destination is rejected; necro_reporter
+      selects only the granted columns. Follow the header rules.
+
+  t08-migration-public-api:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-migration-rls]
+    force_approval: true
+    description: "ATTENDED, new migration: public definer functions for anon."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      Create supabase/migrations/20261205030200_web-panel_public_api.sql as in
+      .kiro/specs/web-panel/design.md (Data model, third migration; Public functions):
+      is_public_paper, public_board(), public_paper(uuid), public_badge(uuid) and engine_status()
+      over public.worker_status (state and stale), security definer with a fixed search_path,
+      execute revoked from public and granted to anon and authenticated on these five only.
+      public_board() and public_badge() return 'Not checked yet' / 'Necromancer: Not checked yet'
+      with a null date for a public paper with no badges row; public_badge returns null only for a
+      non-public paper. Write tests/e2e/public-views.spec.ts (Covers web-panel R10, R14.3, R14.5,
+      R15, R17): anon reads only public, non-removed, non-confidential papers; the never-checked
+      badge case; engine_status() reflects seeded heartbeats. Follow the header rules.
+
+  t09-migration-removals:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-migration-public-api]
+    force_approval: true
+    description: "ATTENDED, new migration: removal_requests and request_removal."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      Create supabase/migrations/20261205030300_web-panel_removals.sql as in
+      .kiro/specs/web-panel/design.md (Data model, fourth migration; Public functions and removal
+      requests): request_removal with execute revoked from public, anon and authenticated and
+      granted to service_role only; revoke all on removal_requests from anon and authenticated,
+      then authenticated select and update (status, decided_at, decided_by) under the operator
+      policy; the status transition trigger. Write tests/e2e/removal-sql.spec.ts (Covers web-panel
+      R10, R10.10): author ORCID gives accepted_author, others pending, contact required, rate
+      limit, rpc('request_removal') refused for anon and authenticated, a non-operator update
+      refused, only pending to accepted_operator or rejected. Follow the header rules.
+
+  t10-sign-in:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t09-migration-removals]
+    description: "Sign-in page, OAuth callback and email link."
+    prompt: |
+      Implement app/sign-in/page.tsx, app/auth/callback/route.ts and app/auth/confirm/route.ts as
+      in .kiro/specs/web-panel/design.md (section Sign-in, GitHub/Google and Email bullets), with
+      the next-path return. Write tests/e2e/sign-in.spec.ts (Covers web-panel R2). Follow the
+      header rules.
+
+  t11-orcid-sign-in:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-sign-in]
+    description: "ORCID sign-in routes."
+    prompt: |
+      Implement lib/orcid.ts (server-only), app/auth/orcid/start/route.ts and
+      app/auth/orcid/callback/route.ts as in .kiro/specs/web-panel/design.md (section Sign-in,
+      ORCID bullet); users.orcid and sign_in_method are written only with the admin client. Write
+      tests/e2e/orcid-sign-in.spec.ts against the fake ORCID server (Covers web-panel R2). Follow
+      the header rules.
+
+  t12-orcid-link:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t11-orcid-sign-in]
+    description: "ORCID linking in account settings."
+    prompt: |
+      Implement app/settings/account/page.tsx with the link flow (mode=link) as in
+      .kiro/specs/web-panel/design.md (section Sign-in, Linking bullet); the callback takes the
+      user id from the server session and writes users.orcid with the admin client. Write
+      tests/e2e/orcid-link.spec.ts (Covers web-panel R3). Follow the header rules.
+
+  t13-enqueue:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-orcid-link]
+    description: "Enqueue wrapper and queued notice."
+    prompt: |
+      Implement lib/enqueue.ts and components/common/QueuedNotice.tsx as in
+      .kiro/specs/web-panel/design.md (section Targets and enqueue): call
+      public.enqueue_job(p_kind, p_target_id, p_paper_id, p_level, p_source, p_confidential,
+      p_payload) with the user session, always p_source 'panel' and p_confidential false, and map
+      every result shape ({job_id, status queued|refused, reason, earliest_run_at} and
+      {error: validation, field}). Read the merged scheduler-events enqueue migration first; if the
+      function or its argument names differ, stop and report. Write tests/unit/enqueue.spec.ts
+      (source and flag passed, each result shape, no OPENAI_ name in apps/web outside node_modules)
+      and tests/e2e/daily-limit.spec.ts (Covers web-panel R17, R17.6, R18). Follow the header
+      rules.
+
+  t14-add-paper-person:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t13-enqueue]
+    description: "Add target: Paper and Person tabs."
+    prompt: |
+      Implement app/targets/page.tsx, app/targets/new/page.tsx and
+      components/targets/AddTargetTabs.tsx (Paper and Person tabs, Server Actions creating the
+      target and enqueueing resolve_target, inline errors, "Already monitored", job state from
+      jobs, prefill from the landing input) as in .kiro/specs/web-panel/design.md (section Targets
+      and enqueue). Write tests/e2e/add-target.spec.ts (Covers web-panel R1, R6). Follow the
+      header rules.
+
+  t15-institution-subunit:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t14-add-paper-person]
+    description: "Institution and Sub-unit tabs with the approval screen."
+    prompt: |
+      Add the Institution and Sub-unit tabs to components/targets/AddTargetTabs.tsx and implement
+      app/targets/[id]/approval/page.tsx and components/targets/ApprovalScreen.tsx as in
+      .kiro/specs/web-panel/design.md (section Targets and enqueue, Institution bullet). Write
+      tests/e2e/subunit.spec.ts (Covers web-panel R7). Follow the header rules.
+
+  t16-target-settings:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t15-institution-subunit]
+    description: "Target settings: frequency, level requests, channel destination."
+    prompt: |
+      Implement app/targets/[id]/page.tsx, components/targets/TargetSettingsForm.tsx and
+      lib/destinations.ts as in .kiro/specs/web-panel/design.md (sections Targets and enqueue,
+      Channel destinations); destination values are written only by a Server Action using
+      lib/supabase/admin.ts after an RLS read proves access. Write tests/unit/destinations.spec.ts
+      and tests/e2e/target-settings.spec.ts (Covers web-panel R8). Follow the header rules.
+
+  t17-status-components:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t16-target-settings]
+    description: "StatusBadge, PulseLine, FailedCheckNote."
+    prompt: |
+      Implement components/status/StatusBadge.tsx, PulseLine.tsx (SVG ECG line: pulse, flatline,
+      gap) and FailedCheckNote.tsx as in .kiro/specs/web-panel/design.md (section Boards, labels
+      and status). Write tests/e2e/status-components.spec.ts using a test-only route or the board
+      with seeded data (Covers web-panel R9, R19). Follow the header rules.
+
+  t18-board:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t17-status-components]
+    description: "Own pulse board with filters."
+    prompt: |
+      Implement app/board/page.tsx, components/board/BoardTable.tsx, BoardFilters.tsx and
+      lib/queries/board.ts as in .kiro/specs/web-panel/design.md (section Boards). Write
+      tests/e2e/board.spec.ts (Covers web-panel R9). Follow the header rules.
+
+  t19-landing-explore:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t18-board]
+    description: "Landing page, live counter and public board."
+    prompt: |
+      Implement app/page.tsx (link box, board slice, live counter, three steps), app/explore/page.tsx,
+      components/landing/LinkBox.tsx, LiveCounter.tsx and lib/live.ts (Realtime with polling
+      fallback) as in .kiro/specs/web-panel/design.md (sections Boards, Run timeline), reading
+      public.public_board(). Write tests/e2e/landing.spec.ts and tests/e2e/public-board.spec.ts,
+      including a run with Realtime blocked by page.route (Covers web-panel R1, R10, R19). Follow
+      the header rules.
+
+  t20-public-page:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t19-landing-explore]
+    description: "Public paper health page."
+    prompt: |
+      Implement app/p/[paperId]/page.tsx and lib/queries/public-paper.ts (via public_paper; null ->
+      notFound()) with the badge Markdown snippet and CopyButton as in
+      .kiro/specs/web-panel/design.md (sections Public functions, Badge). Write
+      tests/e2e/public-page.spec.ts (Covers web-panel R14, R15). Follow the header rules.
+
+  t21-removals:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-public-page]
+    description: "Removal requests and operator review."
+    prompt: |
+      Implement lib/removal.ts (server-only HMAC of the IP), app/p/[paperId]/actions.ts (Server
+      Action calling request_removal with the admin client and the user id from the server
+      session) and app/operator/removals/page.tsx as in .kiro/specs/web-panel/design.md (section
+      Public functions and removal requests). Write tests/e2e/removal.spec.ts (Covers web-panel
+      R10). Follow the header rules.
+
+  t22-report-header-findings:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t21-removals]
+    description: "Report page header and finding cards."
+    prompt: |
+      Implement app/reports/[reportId]/page.tsx (header with pulse line, label, reason code, level
+      label, failed-check note) and components/report/FindingCard.tsx plus
+      lib/queries/report.ts as in .kiro/specs/web-panel/design.md (section Report). Write
+      tests/e2e/report.spec.ts (Covers web-panel R11). Follow the header rules.
+
+  t23-report-sections:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t22-report-header-findings]
+    description: "Report page claims, environment, links, current version, spec link."
+    prompt: |
+      Implement components/report/ClaimTable.tsx, EnvironmentList.tsx, LinksSection.tsx,
+      CurrentVersion.tsx and components/common/CopyButton.tsx and wire them into the report page
+      as in .kiro/specs/web-panel/design.md (section Report). Render only what the report JSON
+      holds. Write tests/e2e/report-sections.spec.ts, including a data_missing report showing none
+      of the forbidden verdicts or labels (Covers web-panel R11). Follow the header rules.
+
+  t24-history-pdf-spec:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t23-report-sections]
+    description: "Signed-URL module, report history, PDF route, resurrection spec page."
+    prompt: |
+      Implement lib/signed-urls.ts (server-only; key-prefix checks for reports/<run_id>/,
+      resurrection/<run_id>/ and logs/<run_id>/, signing with lib/supabase/admin.ts),
+      app/papers/[paperId]/reports/page.tsx, app/reports/[reportId]/pdf/route.ts (RLS read of the
+      report row, prefix check, then a signed URL from the private reports bucket; 403 when not
+      readable) and app/reports/[reportId]/spec/page.tsx (documents as plain text) as in
+      .kiro/specs/web-panel/design.md (section Report, history, PDF and resurrection spec;
+      Decision 5). Write tests/unit/signed-urls.spec.ts (every prefix check) and
+      tests/e2e/report-history.spec.ts (Covers web-panel R11, R12). Follow the header rules.
+
+  t25-timeline:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t24-history-pdf-spec]
+    description: "Run timeline with live updates and signed stage-log links."
+    prompt: |
+      Implement app/runs/[runId]/page.tsx, app/runs/[runId]/logs/[stageId]/route.ts,
+      components/timeline/Timeline.tsx and signLogUrl in lib/signed-urls.ts as in
+      .kiro/specs/web-panel/design.md (section Run timeline and stage logs), reading run_stages
+      outcome, duration_s, cost_usd, log_store and log_key. Seed log objects at
+      logs/<run_id>/<stage>.log in the local main and reports buckets. Write
+      tests/e2e/timeline.spec.ts, including a run with Realtime blocked, a stage whose log_key is
+      outside logs/<run_id>/ (no signed link) and another user's stage (404), and extend
+      tests/unit/signed-urls.spec.ts (Covers web-panel R13, R13.8, R19). Follow the header rules.
+
+  t26-badge:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t25-timeline]
+    description: "Badge SVG endpoint and criteria page."
+    prompt: |
+      Implement lib/badge.ts (SVG builder, escaped text), app/badge/[paperId]/route.ts (from
+      public_badge; null -> 404) and app/badge/criteria/page.tsx as in
+      .kiro/specs/web-panel/design.md (section Badge). Write tests/unit/badge.spec.ts and
+      tests/e2e/badge.spec.ts (Covers web-panel R14, R14.5): a public paper with no badge row shows
+      "Necromancer: Not checked yet" with no date; 404 only for non-public papers. Follow the
+      header rules.
+
+  t27-spaces:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t26-badge]
+    description: "Journal editor spaces."
+    prompt: |
+      Implement app/spaces/page.tsx and app/spaces/[spaceId]/page.tsx (submissions, run state,
+      report link, check-failed note, channel form; no add-editor control) as in
+      .kiro/specs/web-panel/design.md (section Journal spaces). Write tests/e2e/spaces.spec.ts
+      (Covers web-panel R16). Follow the header rules.
+
+  t28-engine-banner:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t27-spaces]
+    description: "Engine banner and engine-down behaviour."
+    prompt: |
+      Implement components/common/EngineBanner.tsx calling public.engine_status() and add it to
+      app/layout.tsx as in .kiro/specs/web-panel/design.md (section Engine banner). Write
+      tests/e2e/engine-down.spec.ts (Covers web-panel R17). Follow the header rules.
+
+  t29-rls-suite:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t28-engine-banner]
+    description: "RLS and grants test suite."
+    prompt: |
+      Write apps/web/tests/e2e/rls.spec.ts as in .kiro/specs/web-panel/design.md (Testing
+      strategy, Grant and RLS bullet): for two users, an editor, an operator and anon, every read
+      and write in requirements R4, R10 and R16 returns exactly the listed rows or errors; anon
+      gets permission errors on every panel table; authenticated cannot write users.orcid or
+      sign_in_method or call request_removal; forbidden targets inserts are rejected; claims and
+      claim_results are not reachable (Covers web-panel R4, R10, R16). Follow the header rules.
+
+  t30-design-suite:
+    agent: necro-designer
+    timeout: "45m"
+    depends_on: [t29-rls-suite]
+    description: "Design compliance suite."
+    prompt: |
+      Write apps/web/tests/e2e/design.spec.ts as in .kiro/specs/web-panel/design.md (Testing
+      strategy, Design compliance bullet) and requirements R19: axe WCAG AA per screen, the listed
+      primary actions inside the viewport at 1440x900 and 768x1024 without horizontal scroll, dark
+      theme default, computed status colours equal to the CSS variables, monospace for numbers and
+      code, keyboard traversal with visible focus (Covers web-panel R19). Fix any violation in the
+      components it finds. Follow the header rules.

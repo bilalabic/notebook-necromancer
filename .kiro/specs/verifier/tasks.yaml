@@ -1,0 +1,410 @@
+# Crew Task Runner plan for .kiro/specs/verifier (same steps and order as tasks.md).
+# Steps t01, t16, t17, t18 and t20 carry force_approval: run them attended from the dashboard.
+# Rules for every step: edit files only; no dependency or lock-file change (except t01); code in
+# services/worker/src/necromancer_worker/verifier/, tests in services/worker/tests/; ruff (line
+# length 100), ruff format and mypy strict clean; synthetic data only, never a real paper's
+# numbers; import only necromancer_worker.core and verifier modules (only verifier/adapters.py and
+# verifier/wiring.py may also import necromancer_worker.model, necromancer_worker.scheduler.registry
+# and necromancer_worker.code_pulse.ports; nothing imports necromancer_worker.repair or openai);
+# test docstrings "Covers verifier R<n>."; never write a migration other than the one t17 names;
+# do not run git (Crew commits).
+agents:
+  t01-deps:
+    agent: necro-builder
+    timeout: "45m"
+    force_approval: true
+    description: "ATTENDED, needs a shell: add pillow and pypdfium2 to the worker."
+    prompt: |
+      ATTENDED STEP: adds dependencies and updates services/worker/uv.lock; run with a human present.
+      Read .kiro/specs/verifier/design.md (Decisions 5, Settings). Run
+      `uv add --directory services/worker "pillow==<version>" "pypdfium2==<version>"`, choosing the
+      newest stable releases with Python 3.12 wheels for linux/amd64 and linux/arm64 (exact pins).
+      Append empty placeholders for VERIFIER_DEFAULT_REL_TOL, VERIFIER_PARTIAL_FACTOR,
+      VERIFIER_PARTIAL_FACTOR_NUMERIC, VERIFIER_PARTIAL_FACTOR_FIGURE, VERIFIER_MAX_TEXT_CHARS and
+      VERIFIER_MAX_CELL_SOURCE_CHARS to .env.example (placeholders only; skip existing names).
+      Run `python scripts/verify.py` until it passes. Do not run git.
+
+  t02-types-config:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-deps]
+    description: "Verifier types and settings."
+    prompt: |
+      Create verifier/__init__.py, verifier/types.py and verifier/config.py exactly as in
+      .kiro/specs/verifier/design.md (sections Types and Settings): the enums ClaimKind, Verdict,
+      Reason, MappingMethod, Confidence and the frozen slotted dataclasses Claim, Locator,
+      ClaimMapping, CriticalCellsRecord, ClaimResult; VerifierSettings.from_env(env) built with
+      core.settings env helpers, Decimal values, per-kind partial factor override. Write
+      tests/test_verifier_config.py for defaults, overrides and SettingsError on invalid values
+      (Covers verifier R2). Follow the rules in this file's header.
+
+  t03-numbers-tolerance:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-types-config]
+    description: "Number parsing, normalization and tolerances."
+    prompt: |
+      Implement verifier/numbers.py (parse_number, format_number, normalize,
+      last_digit_half_unit) and verifier/tolerance.py (tolerances, partial_factor) as in
+      .kiro/specs/verifier/design.md (section Numbers and tolerances), using decimal.Decimal only.
+      Tests: tests/test_verifier_numbers.py (Hypothesis format/parse round trip; thousands
+      separators, scientific notation, trailing %; "0.83" and "0.830" normalize equal) and
+      tests/test_verifier_tolerance.py (Hypothesis: rel_tol equals the formula and is never below
+      the default; value 0 gives abs_tol only; partial band is tolerance times the factor; unit:
+      a synthetic recipe mapping carrying a partial_factor field, passed anywhere the settings
+      path accepts input, leaves the factor and tolerances unchanged, and tolerance.py has no
+      parameter that accepts repair data). Covers verifier R2, R6. Follow the header rules.
+
+  t04-ports-fakes:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t03-numbers-tolerance]
+    description: "Verifier ports and in-memory fakes."
+    prompt: |
+      Implement verifier/ports.py with the Protocols and value types of
+      .kiro/specs/verifier/design.md (section Ports): VerifierPurpose, Prompt, ModelReply (with
+      model_id), ModelRefused (quota_deferred, key_unavailable, provider_error, invalid_json),
+      ModelPort (a callable taking ctx, purpose, schema, prompt and keyword tier), StoredPaperText,
+      PaperTextSource, CellView, CellSource, ExecutionView, CellOutput, RunOutputSource, RunFacts,
+      ChangedFile, FixView, FixSource, FindingSink, RejectedClaim, CleanupCounts, VerifierStore,
+      and VerifierDeps (frozen dataclass of the ports, settings, the paper_texts
+      core.blobstore.BlobStore and a core.clock.Clock). Implement verifier/testing.py with fakes:
+      FakeModel (scripted replies per purpose, records purpose, tier, ctx.job_id,
+      ctx.confidential and image count), FakePaperTexts, FakeCells, FakeRunOutputs, FakeRunFacts,
+      FakeFixes (records mark_rejected_target_constant), FakeFindings, InMemoryVerifierStore
+      (refuses a second critical-cells record per run, ignores duplicate result inserts,
+      delete_confidential removes claims and extraction records of the paper and results,
+      mappings and critical cells of the run). Tests in tests/test_verifier_testing.py (Covers
+      verifier R5, R12, R15). Follow the header rules.
+
+  t05-papertext:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t04-ports-fakes]
+    description: "Plain text and figure environments from arXiv source and PDF."
+    prompt: |
+      Implement verifier/papertext.py (plain_text, text_hash, PaperText with sections and figure
+      environments) as in .kiro/specs/verifier/design.md (section Paper text): stdlib tarfile and
+      gzip for arXiv sources (only .tex members, refuse absolute or ".." paths, size cap, strip
+      comments, inline \input and \include), pypdf extract_text per page for PDFs and manuscripts,
+      captions matched by ^(Figure|Fig\.)\s*\d+. Build synthetic archives and PDFs inside the tests
+      (pypdf can write a simple PDF; or build a minimal PDF byte string). Tests in
+      tests/test_verifier_papertext.py (Covers verifier R1). Follow the header rules.
+
+  t06-extraction:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t05-papertext]
+    description: "Claim extraction through ModelPort."
+    prompt: |
+      Implement verifier/extraction.py (CLAIM_SCHEMA, a small hand-written validator,
+      extract_claims(ctx, stored, deps), ExtractionOutcome) as in .kiro/specs/verifier/design.md
+      (section Extraction): reuse by text hash with no model call; paper_text_unavailable;
+      chunking by VERIFIER_MAX_TEXT_CHARS at section boundaries; deps.model(ctx,
+      "claim_extraction", CLAIM_SCHEMA, prompt, tier="extract") with the stage context passed
+      unchanged; invalid responses discarded and logged with ids only; value_text must occur
+      verbatim (whitespace collapsed) else rejected value_not_in_text; claims without value
+      become qualitative unless they name a figure; tolerances from tolerance.py;
+      no_claims_extracted when none are valid; quota_deferred returns a deferral outcome and
+      key_unavailable a failure outcome as in design.md (Error handling). Tests in
+      tests/test_verifier_extraction.py with FakeModel and synthetic texts (Covers verifier R1,
+      R3, R15). Follow the header rules.
+
+  t07-locators:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-extraction]
+    description: "Output locators and reading the produced value."
+    prompt: |
+      Implement verifier/locators.py (read_value, figure_file) as in
+      .kiro/specs/verifier/design.md (section Mapping and locators): labeled_value takes the first
+      parseable number after the label on the same text line; ordinal_value takes the nth number
+      of the cell's text outputs (stream and text/plain); figure_file returns the file name only
+      when the cell produced it; the paper value is never an input. Tests in
+      tests/test_verifier_locators.py, including a Hypothesis test that an output with two
+      numbers where only the non-located one equals a claim value returns the located number
+      (Covers verifier R6). Follow the header rules.
+
+  t08-mapping-deterministic:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-locators]
+    description: "Deterministic claim-to-cell mapping."
+    prompt: |
+      Implement the deterministic pass of verifier/mapping.py (map_claims(ctx, claims, cells,
+      deps) without the model fallback yet; unmatched claims returned as pending) as in
+      .kiro/specs/verifier/design.md (section Mapping and locators): match normalized
+      table_figure against file names and titles passed to savefig, to_csv, to_latex,
+      write_image and display in cell sources (ast where the source parses, regex otherwise);
+      figure locators figure_file, numeric locators labeled_value or ordinal_value from the
+      source. Tests in tests/test_verifier_mapping.py with synthetic notebooks; assert FakeModel
+      received no call (Covers verifier R4). Follow the header rules.
+
+  t09-mapping-fallback:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-mapping-deterministic]
+    description: "Mapping fallback through ModelPort and unmapped claims."
+    prompt: |
+      Complete verifier/mapping.py with the model fallback (deps.model(ctx, "claim_mapping", ...,
+      tier="extract"), one call per notebook with claim descriptions, table_figure and cell
+      sources capped at VERIFIER_MAX_CELL_SOURCE_CHARS; outputs are never loaded or sent),
+      discarding unknown cell ids, storing unmapped claims with cell_id None, and enforcing
+      locator immutability through VerifierStore.mark_locator_read. Tests in
+      tests/test_verifier_mapping_llm.py: the recorded request has no output text; unmapped
+      stored; an update after read refused (Covers verifier R4). Follow the header rules.
+
+  t10-critical:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t09-mapping-fallback]
+    description: "critical_cells record."
+    prompt: |
+      Implement verifier/critical.py (write_critical_cells) as in .kiro/specs/verifier/design.md
+      (section Critical cells): distinct mapped cell ids in notebook order, or an empty tuple with
+      reason no_mapped_claims (no mapping or no claims); a second write returns False. Tests in
+      tests/test_verifier_critical.py including a Hypothesis test that no serialized record
+      (json of the dataclass) contains any generated claim's value_text or value
+      (Covers verifier R5). Follow the header rules.
+
+  t11-compare:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-critical]
+    description: "Numeric comparison by measurement."
+    prompt: |
+      Implement verifier/compare.py (compare_numeric, NumericOutcome) as in
+      .kiro/specs/verifier/design.md (section Numeric comparison): Decimal with a 50-digit local
+      context, inclusive boundaries, partial band, NaN and infinity -> not_replicated, record
+      tolerance, factor, absolute and relative difference. Tests in tests/test_verifier_compare.py
+      (Hypothesis: produced == value -> replicated; scaling produced and value by the same
+      non-zero factor keeps the verdict; verdict monotonic in |difference|; boundary inclusive)
+      (Covers verifier R7). Follow the header rules.
+
+  t12-precedence-results:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t11-compare]
+    description: "Verdict precedence and result rows."
+    prompt: |
+      Implement verifier/precedence.py (Conditions, PerClaimOutcome, decide) and
+      verifier/results.py (build_result) as in .kiro/specs/verifier/design.md (section Precedence
+      and results), including the level rules (level_below_2, budget_exceeded for every level-2
+      claim, no comparison of sample or level-1 outputs), level labels "Replicated on critical
+      cells" and "Fully replicated", confidence low and final_call human for figure and
+      qualitative claims, model_label "LLM assessment, low confidence", run_data_missing copied.
+      Tests: tests/test_verifier_precedence.py (Hypothesis over all condition combinations:
+      exactly one verdict, the stated order, data_missing never replicated or partial, achieved
+      level below 2 never yields a comparison verdict) and tests/test_verifier_results.py
+      (Covers verifier R3, R8, R11, R12). Follow the header rules.
+
+  t13-cheat:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-precedence-results]
+    description: "Cheat check over repair diffs."
+    prompt: |
+      Implement verifier/cheat.py (scan_fix, CheatHit, run_cheat_check, CheatOutcome) as in
+      .kiro/specs/verifier/design.md (section Cheat check): only added and changed lines of every
+      changed file; in dependency_manifest entries skip only lines that match the requirement,
+      conda or python_requires specifier forms in design.md and scan every other added line;
+      numbers from tokenize NUMBER tokens and from numbers inside STRING tokens (regex fallback
+      when tokenize fails); equality after normalize, plus x100 and /100 for % claims; on a hit
+      write the finding through FindingSink.add_finding (file, line, claim id and a "why" text,
+      never the value) and then call FixSource.mark_rejected_target_constant; no run outcome.
+      Tests in tests/test_verifier_cheat.py (Hypothesis over generated diffs and claims,
+      including a manifest comment line holding a claim value that is rejected and
+      "pandas==2.0" with claim value 2.0 that is not) (Covers verifier R10). Follow the header
+      rules.
+
+  t14-paper-figures:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t13-cheat]
+    description: "Paper figure extraction."
+    prompt: |
+      Implement extract_paper_figure in verifier/figures.py as in .kiro/specs/verifier/design.md
+      (section Figures): arXiv figure environment by label or caption number, first
+      \includegraphics file (png/jpg as is, pdf rendered with pypdfium2, eps -> None); PDF: render
+      the caption page with pypdfium2 at 150 dpi and crop above the caption with pillow; store as
+      figures/<paper_id>/<claim_id>.png in the given paper_texts BlobStore; None means
+      paper_figure_unavailable. Build synthetic PNGs with pillow and a synthetic PDF in the tests
+      (tests/test_verifier_figures.py) using core.blobstore.MemoryBlobStore. Also test that a
+      core settings object for the repairer pool (NECRO_BLOB_STORES=main, no NECRO_BLOB_PAPER_TEXTS_*
+      variables) makes core.blobstore.blobstore_named(..., "paper_texts") raise UnknownBlobStore,
+      so repairer credentials cannot reach figures/ (Covers verifier R18). Follow the header
+      rules.
+
+  t15-figure-qualitative:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t14-paper-figures]
+    description: "Figure comparison and qualitative assessment."
+    prompt: |
+      Implement compare_figure(ctx, ...) in verifier/figures.py and verifier/qualitative.py
+      (assess_qualitative(ctx, ...)) as in .kiro/specs/verifier/design.md (section Figures and
+      qualitative claims): figure calls use purpose "figure_comparison" and tier "repair" with
+      both images in Prompt.images; verdict schema validation; invalid ->
+      not_checked/invalid_model_response; quota -> model_quota; missing images -> not_checked
+      without a call; qualitative uses purpose "qualitative_assessment", tier "extract", and
+      makes no call when the cell did not run. Tests in tests/test_verifier_figures_compare.py
+      and tests/test_verifier_qualitative.py with FakeModel (Covers verifier R3, R9, R16).
+      Follow the header rules.
+
+  t16-stage:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t15-figure-qualitative]
+    force_approval: true
+    description: "ATTENDED, data deletion: stage functions claim_mapping, verifying, cleanup."
+    prompt: |
+      ATTENDED STEP: adds confidential data-deletion code; a human reviews it before commit.
+      Implement verifier/stage.py (run_claim_mapping(ctx, deps), run_verifying(ctx, deps),
+      run_confidential_cleanup(run_id, paper_id, deps) -> CleanupCounts) as in
+      .kiro/specs/verifier/design.md (section Stages, including the return-value table) on top of
+      the earlier modules and the VerifierDeps fakes: extraction when needed, mapping, critical
+      cells; claim_mapping returns reason_code critical_cells or no_mapped_claims; cheat check
+      before any comparison; verifying returns details fix_rejected (bool), results and
+      cost.tokens per model_id; per-claim conditions from RunFacts and RunOutputSource; decide;
+      insert one result per claim (idempotent on resume); logs with claim ids only; every model
+      call receives ctx unchanged; cleanup calls VerifierStore.delete_confidential (claims and
+      extraction records of the paper; results, mappings and critical cells of the run) and
+      deletes the figures/<paper_id>/ prefix. Tests in tests/test_verifier_stage.py (both return
+      contracts, fix_rejected true and false, tokens summed) and tests/test_verifier_cleanup.py
+      (rows remain before cleanup; after it the extraction record with its rejected claims is
+      gone too, a resubmission with the same text hash calls the model again, and the figures
+      prefix is empty) (Covers verifier R1, R5, R12, R14, R15, R16). Follow the header rules.
+
+  t17-migration:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t16-stage]
+    force_approval: true
+    description: "ATTENDED, new migration: verifier tables, constraints, grants, cleanup function."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL before it is committed.
+      Create supabase/migrations/20261205010000_verifier_tables.sql exactly as in
+      .kiro/specs/verifier/design.md (section Data model): verifier_private.claims, extractions,
+      claim_mappings, claim_results and engine.critical_cells with every check constraint, the
+      locator immutability trigger, the SECURITY DEFINER function
+      verifier_private.delete_confidential(p_run uuid, p_paper uuid) (plpgsql, empty
+      search_path, refuses unless public.runs has that run with that paper and confidential
+      true), and the grants table: no delete grant on any verifier table; explicit revoke all
+      from PUBLIC, anon, authenticated, service_role, necro_repairer, necro_link_pulse and
+      necro_resolver; revoke execute on the function from public, anon, authenticated and
+      service_role and grant it to necro_verifier only. If any existing migration file sorts
+      after this name, or public.runs does not exist, stop and report instead of renaming or
+      writing another migration. Write tests/test_verifier_migration.py: unit - the file sorts
+      after all other existing migrations; db-marked with core.migrate (fresh database, all
+      migrations) - tables exist, constraints reject a replicated verdict with run_data_missing
+      true, grants per role via core.migrate.as_role, a plain delete on claim_results as
+      necro_verifier fails, delete_confidential raises for a synthetic public run and deletes
+      all five tables' rows for a synthetic confidential run, and anon, authenticated,
+      service_role and necro_repairer cannot execute it (Covers verifier R11, R13, R15, R17).
+      Follow the header rules.
+
+  t18-pg-store:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t17-migration]
+    force_approval: true
+    description: "ATTENDED, data deletion: Postgres VerifierStore."
+    prompt: |
+      ATTENDED STEP: includes the confidential deletion call; a human reviews it before commit.
+      Implement verifier/pg_store.py (PgVerifierStore implementing VerifierStore with core.db and
+      role necro_verifier; only verifier tables) as in .kiro/specs/verifier/design.md. Inserts of
+      results use ON CONFLICT DO NOTHING; critical cells insert returns False on conflict;
+      mark_locator_read sets read_at once; delete_confidential only calls
+      verifier_private.delete_confidential and returns its counts (no DELETE statement anywhere
+      in the module). Write tests/test_verifier_pg_store.py: db-marked parity tests against
+      InMemoryVerifierStore on a migrated fresh database, run as necro_verifier through
+      core.migrate.as_role, including delete_confidential for a synthetic confidential run and a
+      second run of the same paper whose results leave the first run's rows unchanged
+      (Covers verifier R2, R4, R11, R12, R15). Follow the header rules.
+
+  t19-adapters:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t18-pg-store]
+    description: "Production adapters of the verifier's other-spec ports."
+    prompt: |
+      Implement verifier/adapters.py as in .kiro/specs/verifier/design.md (section Adapters and
+      wiring): FacadeModel over necromancer_worker.model.complete_json (pass ctx, purpose,
+      schema, prompt and tier through unchanged; convert the facade's reply and refusal types
+      into verifier.ports ModelReply and ModelRefused), PgPaperTextSource, PgCellSource,
+      PgRunOutputSource, PgRunFacts (data_missing from run_stages.outcome; level-2
+      budget_exceeded:% in engine.executions.stopped_by), PgFixSource (unified diff parsing into
+      ChangedFile entries; the single conditional UPDATE of fix_status and reject_reason with the
+      fixed string rejected_target_constant), RegistryFindingSink (reads registry.finding_sink on
+      every call, raises SinkUnavailable when unset) and PgCriticalCellSource (role
+      necro_code_pulse, engine.critical_cells only, implements
+      code_pulse.ports.CriticalCellSource). Each Pg adapter connects with the role named in the
+      design table. If a grant named in design.md (Data model, grants needed from other specs) is
+      missing, stop and report; do not write a migration. Write tests/test_verifier_adapters.py:
+      unit - diff parsing kinds and added/changed lines; FacadeModel with a stub facade
+      passes ctx.confidential and ctx.job_id unchanged and maps quota and key refusals;
+      RegistryFindingSink resolves late and raises when unset; db-marked on a fresh migrated
+      database with synthetic rows in the other specs' tables - each Pg adapter returns the
+      expected views, mark_rejected_target_constant changes only a works_in_sandbox row and
+      writes reject_reason rejected_target_constant, PgCriticalCellSource returns identifiers
+      only (Covers verifier R4, R5, R8, R10, R11, R14, R15). Follow the header rules.
+
+  t20-wiring:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-adapters]
+    force_approval: true
+    description: "ATTENDED, wires data deletion: verifier wiring for the scheduler registry."
+    prompt: |
+      ATTENDED STEP: registers the confidential cleanup participant; a human reviews it before
+      commit. Implement verifier/wiring.py (build_deps, cleanup_participant, wire) as in
+      .kiro/specs/verifier/design.md (section Adapters and wiring): register run_verifying as
+      stage "verifying", run_claim_mapping as job kind claim_mapping and the cleanup participant
+      "verifier" (CleanupTarget -> CleanupResult with CleanupCounts only), all in Pool.VERIFIER,
+      and PgCriticalCellSource through registry.critical_cells; wire reads no secret and opens no
+      connection; build_deps resolves DSNs from env and the paper_texts store from ctx.blobs at
+      call time. Write tests/test_verifier_wiring.py with scheduler-events' Registry: the four
+      registrations and their pools; after wire, registry.phases_for(Pool.VERIFIER) includes the
+      verifying phase and claim_mapping, and no verifier handler is listed for another pool; wire with an env holding no verifier DSN succeeds
+      and a handler call then fails as infrastructure; build_deps without the paper_texts store
+      fails; a FakeModel-backed handler run shows every model call carried ctx.confidential
+      unchanged (Covers verifier R5, R12, R15). Follow the header rules.
+
+  t21-cli-boundaries:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-wiring]
+    description: "CLI entry and boundary tests."
+    prompt: |
+      Implement verifier/__main__.py: a leading job selector argument (claim_mapping, verifying,
+      confidential_cleanup) picks the stage function; claim_mapping and verifying run through
+      core.stage.run_cli("verifying", fn, rest) with deps from wiring.build_deps;
+      confidential_cleanup takes --run and --paper and prints the CleanupCounts as one JSON
+      line; a --fixtures <dir> option (parsed before run_cli) replaces the other specs' ports
+      with fakes loaded from synthetic JSON, as in .kiro/specs/verifier/design.md (section
+      Stages). Write tests/test_verifier_boundaries.py: no verifier module imports
+      necromancer_worker.repair or openai; only adapters.py and wiring.py import
+      necromancer_worker.model, necromancer_worker.scheduler or necromancer_worker.code_pulse;
+      no module under necromancer_worker/repair imports verifier (skip when the repair package
+      has no modules); verifier_private is absent from the [api] schemas list in
+      supabase/config.toml; a CLI run with fixtures prints one JSON line (Covers verifier R14,
+      R16, R17). Follow the header rules.
+
+  rf01-registry-api:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t21-cli-boundaries]
+    description: "review-followup: register and read through scheduler-events' Registry API"
+    prompt: |
+      review-followup. Findings: the verifier registers an instance,
+      registry.critical_cells(PgCriticalCellSource(...)), and reads the attribute
+      registry.finding_sink. scheduler-events' Registry (design.md "Registry and wiring") takes a
+      factory, registry.critical_cells(factory: Callable[[], CriticalCellSource]), and hands out the
+      sink with registry.get_finding_sink(role) -> CardSink (add_finding(run_id, card)). Fix:
+      register a factory that builds PgCriticalCellSource lazily with the necro_code_pulse DSN of the
+      calling process; RegistryFindingSink calls registry.get_finding_sink(DbRole.VERIFIER) on every
+      call and maps RegistryError to SinkUnavailable. Update design.md "Adapters".
+      Tests: update T/test_verifier_wiring.py: critical_cells receives a callable, not an instance,
+      and building it reads no verifier DSN; the sink is looked up per call with the verifier role.
+      Docstrings start with "Covers verifier R5.1." or "Covers verifier R10.1."
+      Requirements: R5.1, R10.1. Follow the rules at the top of this file.

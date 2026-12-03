@@ -66,8 +66,9 @@ Tables: none. The package has no database access. Tests cite these requirements 
 3. WHEN asked for the snapshot of an origin at or before a given date THEN the package SHALL return the newest matching visit's snapshot SWHID and the SWHID of its default branch's revision and root directory.
 4. WHEN asked to download a directory SWHID THEN the package SHALL request the archive from the Software Heritage Vault, poll it at a configurable interval (default 10 s, proposal) up to a configurable limit (default 30 min, proposal), and write the archive to the path the caller names.
 5. IF the Vault does not finish within the limit THEN the download SHALL return `unavailable` with reason `timeout`.
+6. WHEN asked whether a file path exists in the newest archived snapshot of an origin (optionally at or before a given date) THEN the package SHALL resolve the path from that snapshot's default-branch root directory and return the content SWHID, the snapshot SWHID and the visit date, or `not_found` when the origin, the snapshot or the path does not exist.
 
-**Test:** integration - recorded Software Heritage API and Vault responses (pending, then done) yield the expected SWHIDs and a written archive; a never-finishing Vault stub yields `unavailable`.
+**Test:** integration - recorded Software Heritage API and Vault responses (pending, then done) yield the expected SWHIDs and a written archive; a never-finishing Vault stub yields `unavailable`; a recorded directory walk returns the content SWHID for an existing path and `not_found` for a missing one.
 
 ### R5: Zenodo operations
 
@@ -100,14 +101,15 @@ Tables: none. The package has no database access. Tests cite these requirements 
 
 #### Acceptance Criteria
 
-1. WHEN asked for a work by DOI, arXiv ID or OpenAlex ID THEN the package SHALL return its OpenAlex ID, DOI, title, publication date, locations (including open-access PDF URLs), authorships with raw affiliation strings and referenced URLs.
+1. WHEN asked for a work by DOI, arXiv ID or OpenAlex ID THEN the package SHALL return its OpenAlex ID, DOI, title, publication date, locations (the landing page URL and PDF URL of `primary_location`, `best_oa_location` and every entry of `locations`), the abstract text rebuilt from `abstract_inverted_index`, and authorships with raw affiliation strings.
 2. WHEN asked for an author by ORCID iD THEN the package SHALL return the OpenAlex author ID, name and ORCID iD, or `not_found`.
 3. WHEN asked for an institution by ROR ID THEN the package SHALL return the OpenAlex institution ID and name, or `not_found`.
 4. WHEN asked for the works of an author or of an institution THEN the package SHALL return them page by page with a cursor, and the library SHALL also offer iteration over all pages.
 5. WHEN asked for the works of an institution whose raw affiliation strings contain a given text THEN the package SHALL return them using OpenAlex's raw affiliation string search, page by page with a cursor.
 6. WHERE a contact e-mail is configured the package SHALL send it with every OpenAlex request as OpenAlex's polite-pool parameter.
+7. WHEN asked for the works that reference a URL THEN the package SHALL query OpenAlex's `fulltext.search` filter with the URL and return the matching works page by page with a cursor, keeping only works whose DOI landing URL, location URLs (criterion 1) or rebuilt abstract contain the URL's host and path.
 
-**Test:** integration - recorded OpenAlex responses yield the expected work, author, institution and multi-page work lists.
+**Test:** integration - recorded OpenAlex responses yield the expected work, author, institution and multi-page work lists, and a URL query keeps a work whose location URL or abstract contains that URL and drops a returned work that contains it nowhere in those fields.
 
 ### R8: Timeouts and per-source rate limits
 
@@ -117,11 +119,11 @@ Tables: none. The package has no database access. Tests cite these requirements 
 
 1. THE package SHALL apply a configurable timeout to every request (default 30 s, proposal; downloads: default 300 s, proposal).
 2. THE package SHALL apply a configurable rate limit per source (defaults, proposal: OpenAlex 10 requests/s, Zenodo 1 request/s, Wayback 1 request/s, Software Heritage 1 request/30 s, arXiv 1 request/3 s).
-3. WHEN a source answers HTTP 429 with a `Retry-After` header THEN the package SHALL wait that long, up to a configurable limit (default 120 s, proposal), before the next request to that source.
+3. WHEN a source answers HTTP 429 with a `Retry-After` header, given in seconds or as an HTTP date, THEN the package SHALL wait that long, up to a configurable limit (default 120 s, proposal), before the next request to that source.
 4. WHILE a source's rate limit is reached the package SHALL delay the next request to that source and SHALL NOT fail the call.
 5. THE package SHALL apply rate limits per process and SHALL read each source's limit from configuration, so that an operator running N workers sets each to the source's published limit divided by N; THE package SHALL NOT need a shared limiter service.
 
-**Test:** unit - with a faked clock, a burst of calls per source is spaced by the configured limits, a limit set from configuration is applied, and a timeout stub returns `unavailable` with reason `timeout`.
+**Test:** unit - with a faked clock, a burst of calls per source is spaced by the configured limits, a limit set from configuration is applied, a `Retry-After` in seconds and one as an HTTP date both delay the next request (capped at the limit), and a timeout stub returns `unavailable` with reason `timeout`.
 
 ### R9: Exponential backoff on network errors only
 
@@ -148,8 +150,10 @@ Tables: none. The package has no database access. Tests cite these requirements 
 5. THE cache SHALL persist across calls and process restarts in a configurable location.
 6. THE package SHALL NOT cache file downloads (arXiv files, Software Heritage archives).
 7. THE cache SHALL be a single SQLite file in the configured location, needing no separate service.
+8. IF the cache file cannot be opened, read or written THEN the package SHALL log a warning and answer the call without the cache, never failing the call for a cache error.
+9. WHEN a library caller asks for a fresh lookup THEN the package SHALL skip the cache read for that call, send the request, and store the new result under the rules of criteria 1-3.
 
-**Test:** unit - with a faked clock, a second identical call within the TTL sends no request and returns the original provenance; an `unavailable` result is never served from the cache; a new package instance on the same cache file serves the earlier result.
+**Test:** unit - with a faked clock, a second identical call within the TTL sends no request and returns the original provenance; an `unavailable` result is never served from the cache; a new package instance on the same cache file serves the earlier result; a cache file in an unwritable directory still gives correct answers with a logged warning; a fresh lookup after a cached `not_found` sends a request and stores the new result.
 
 ### R11: Local stdio MCP server
 

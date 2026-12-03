@@ -1,0 +1,402 @@
+# Crew Task Runner plan for .kiro/specs/reports (same steps and order as tasks.md).
+# Steps t01, t19, t20, t21, t22 and t24 carry force_approval: run them attended from the dashboard.
+# Rules for every step: edit files only; no dependency or lock-file change (except t01); no
+# corrective migration; code in services/worker/src/necromancer_worker/reports/, tests in
+# services/worker/tests/; ruff (line length 100), ruff format and mypy strict clean; synthetic data
+# only; import only necromancer_worker.core, reports modules and
+# necromancer_worker.code_pulse.secrets_mask (wiring.py in t24 may also import
+# necromancer_worker.model and necromancer_worker.scheduler); test docstrings "Covers reports
+# R<n>."; do not run git (Crew commits).
+agents:
+  t01-deps:
+    agent: necro-builder
+    timeout: "45m"
+    force_approval: true
+    description: "ATTENDED, needs a shell: add reportlab, jsonschema, types-jsonschema."
+    prompt: |
+      ATTENDED STEP: adds dependencies and updates services/worker/uv.lock; run with a human present.
+      Read .kiro/specs/reports/design.md (Decisions 1 and 4). Run
+      `uv add --directory services/worker "reportlab==<v>" "jsonschema==<v>"` and
+      `uv add --directory services/worker --group dev "types-jsonschema==<v>"` with exact pins
+      (newest stable releases with Python 3.12 wheels or pure Python). Append empty placeholders
+      to .env.example for REPORT_EVIDENCE_MAX_LINES, REPORT_DIFF_CONTEXT_LINES,
+      REPORT_PDF_MAX_ATTEMPTS, REPORT_BANNED_PHRASES, NOTIFY_DIGEST_WINDOW, NOTIFY_MAX_CHARS,
+      NOTIFY_MAX_ATTEMPTS, NOTIFY_CLAIM_LEASE_S, NECRO_PANEL_URL, NECRO_BLOB_REPORTS_BACKEND,
+      NECRO_BLOB_REPORTS_ROOT, NECRO_BLOB_REPORTS_S3_ENDPOINT, NECRO_BLOB_REPORTS_S3_BUCKET,
+      NECRO_BLOB_REPORTS_S3_REGION, NECRO_BLOB_REPORTS_S3_ACCESS_KEY_ID,
+      NECRO_BLOB_REPORTS_S3_SECRET_ACCESS_KEY and TELEGRAM_BOT_TOKEN (skip names already
+      present; never a real value). Run `python scripts/verify.py` until it passes. Do not run git.
+
+  t02-types-labels:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-deps]
+    description: "Reports types, settings and labels."
+    prompt: |
+      Create reports/__init__.py, reports/types.py, reports/config.py (ReportsSettings from
+      core.settings env helpers: REPORT_EVIDENCE_MAX_LINES 40, REPORT_DIFF_CONTEXT_LINES 3,
+      REPORT_PDF_MAX_ATTEMPTS 3, REPORT_BANNED_PHRASES default "the paper is wrong|papers are
+      wrong|fraud|fake", NOTIFY_DIGEST_WINDOW 60 min, NOTIFY_MAX_CHARS 500, NOTIFY_MAX_ATTEMPTS 5,
+      NOTIFY_CLAIM_LEASE_S 300, NECRO_PANEL_URL, TELEGRAM_BOT_TOKEN as Secret) and
+      reports/labels.py exactly as in .kiro/specs/reports/design.md (sections Types and Labels).
+      Tests in tests/test_reports_labels.py: verbatim labels per state, level labels incl.
+      "missing: a, b", banned-phrase matching, the two aggregate templates, reason code for every
+      state but working (Covers reports R2, R13). Follow the header rules.
+
+  t03-ports-fakes:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-types-labels]
+    description: "Reports ports and fakes."
+    prompt: |
+      Implement reports/ports.py (RunFacts, LinkFacts, FixFacts, CodeFacts, PaperFacts,
+      ClaimResultsSource, TextModelPort as a callable (ctx, purpose, prompt), ChannelDestinations,
+      ReportStore, OutboxStore and their value types) and reports/testing.py (in-memory fakes,
+      FakeTextModel with scripted replies and refusals carrying a reason, InMemoryReportStore,
+      InMemoryOutboxStore whose claim gives a row to one job until its lease expires) as in
+      .kiro/specs/reports/design.md (section Ports). Define ReportsDeps and DeliveryDeps frozen
+      dataclasses (ports, settings, the reports BlobStore, core.http.HttpClient, clock). Tests in
+      tests/test_reports_testing.py (Covers reports R16). Follow the header rules.
+
+  t04-schema:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t03-ports-fakes]
+    description: "Report JSON Schema and validation."
+    prompt: |
+      Write reports/schema/report.schema.json (draft 2020-12, schema_version 1, sections and
+      fields listed in .kiro/specs/reports/design.md, section Schema and validation) and
+      reports/schema.py (load with importlib.resources, validate with
+      jsonschema.Draft202012Validator, plus the semantic checks). Make sure the JSON file ships in
+      the package (check services/worker/pyproject.toml build settings include package data; if a
+      change there is needed, stop and report it instead of editing it). Tests in
+      tests/test_reports_schema.py (Covers reports R1, R4, R9). Follow the header rules.
+
+  t05-findings:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t04-schema]
+    description: "Finding card schema, priority and ordering."
+    prompt: |
+      Implement reports/findings.py (CARD_SCHEMA, validate_card, evidence_excerpt, snippets,
+      priority, order, status_text) as in .kiro/specs/reports/design.md (section Findings),
+      including the scientific rules and the optional cell_id, notebook_path, url, claim_id,
+      file and line fields. Tests in tests/test_reports_findings.py, with a Hypothesis test that
+      for generated fix sets the number of cards whose status text is "tried in sandbox, works"
+      equals the number of works_in_sandbox fixes (Covers reports R3, R4, R5). Follow the header
+      rules.
+
+  t06-masking:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t05-findings]
+    description: "Masking of every report output."
+    prompt: |
+      Implement reports/masking.py (mask_text, mask_document) as in
+      .kiro/specs/reports/design.md (section Masking): necromancer_worker.code_pulse.secrets_mask.mask
+      first, then core.logging.mask; walk every string; a raising field becomes "" and its path is
+      returned. Tests in tests/test_reports_masking.py: Hypothesis over synthetic keys built from
+      each entry of code-pulse's pattern list and registered secret values embedded in nested
+      documents (Covers reports R12). If code_pulse.secrets_mask does not exist yet in the tree,
+      stop and report instead of writing a substitute. Follow the header rules.
+
+  t07-summary:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-masking]
+    description: "Summary section."
+    prompt: |
+      Implement summary() in reports/sections.py as in .kiro/specs/reports/design.md (section
+      Sections and builder, Summary bullet), using labels.py. Tests in
+      tests/test_reports_sections.py: each outcome's status and reason code, level labels,
+      repairable sentence, Current version block not changing the status, publication date and
+      its source, revision reason, link_pulse summary repeating the latest code-pulse report
+      (Covers reports R1, R2). Follow the header rules.
+
+  t08-env-links:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-summary]
+    description: "Environment and Links sections."
+    prompt: |
+      Implement environment_section() and links_section() in reports/sections.py as in
+      .kiro/specs/reports/design.md (section Sections and builder). Tests in
+      tests/test_reports_sections_env_links.py (Covers reports R6, R7). Follow the header rules.
+
+  t09-results-datamissing:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-env-links]
+    description: "Result comparison section and data-missing guards."
+    prompt: |
+      Implement result_comparison() and the data-missing cards in reports/sections.py as in
+      .kiro/specs/reports/design.md (Result comparison and Data missing bullets). Tests in
+      tests/test_reports_data_missing.py, with a Hypothesis test that for generated data_missing
+      runs and arbitrary claim results no section output contains replicated, partial,
+      "Replicated on critical cells", "Fully replicated", "Reproducible" or "Reproducible with a
+      tested fix" (Covers reports R8, R9). Follow the header rules.
+
+  t10-diff:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t09-results-datamissing]
+    description: "Report diff."
+    prompt: |
+      Implement reports/diff.py (ReportDiff, diff, is_empty) as in .kiro/specs/reports/design.md
+      (section Diff) with keyed comparison (finding key via core.ids.stable_key). Tests in
+      tests/test_reports_diff.py (Hypothesis: diff(r, r) empty; added in diff(a, b) equals
+      resolved in diff(b, a) and vice versa; shuffled lists give the same diff) (Covers reports
+      R10). Follow the header rules.
+
+  t11-text:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-diff]
+    description: "Guarded small-model text."
+    prompt: |
+      Implement reports/text.py (guarded_text) as in .kiro/specs/reports/design.md (section Model
+      text): one call model(ctx, "extract", prompt) through TextModelPort with the StageContext
+      (job_id and confidential come only from ctx); the guard rejects any number, status,
+      verdict, level label, name==version or URL not in the facts, any banned phrase, and every
+      non-str reply (refusal reasons quota_deferred, key_unavailable, provider_error). Tests in
+      tests/test_reports_text.py with FakeTextModel (Covers reports R11). Follow the header rules.
+
+  t12-badge:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t11-text]
+    description: "Badge data."
+    prompt: |
+      Implement reports/badge.py (badge_data, BadgeData) as in .kiro/specs/reports/design.md
+      (section Badge and resurrection spec): None for confidential and link_pulse runs, so a
+      paper without a reported non-confidential code-pulse run gets no badge row. Tests in
+      tests/test_reports_badge.py (Covers reports R17, R19). Follow the header rules.
+
+  t13-resurrection:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-badge]
+    description: "Resurrection spec documents."
+    prompt: |
+      Implement reports/resurrection.py (resurrection_documents, ResurrectionDocs) as in
+      .kiro/specs/reports/design.md (section Badge and resurrection spec): three Markdown
+      documents, "no repairs" when there are none, text passed through masking.mask_text. Tests
+      in tests/test_reports_resurrection.py (Covers reports R18). Follow the header rules.
+
+  t14-builder:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t13-resurrection]
+    description: "Pure report builder."
+    prompt: |
+      Implement reports/builder.py (build_report, BuiltReport) as in
+      .kiro/specs/reports/design.md (section Sections and builder): no I/O; sections, diff,
+      masking, schema validation, badge, resurrection documents, change set. Tests in
+      tests/test_reports_builder.py: deterministic output, validates, confidential reports have no
+      badge and no public label, change set equals the diff, resurrection spec id in the JSON
+      (Covers reports R1, R17, R18). Follow the header rules.
+
+  t15-pdf:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t14-builder]
+    description: "PDF rendering with reportlab."
+    prompt: |
+      Implement reports/pdf.py (render_pdf) with reportlab Platypus as in
+      .kiro/specs/reports/design.md (section PDF). Tests in tests/test_reports_pdf.py: extract
+      text with pypdf and assert section headings, label, reason code and level label; a
+      data_missing report's PDF text holds no forbidden label (Covers reports R9, R14). Follow the
+      header rules.
+
+  t16-messages:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t15-pdf]
+    description: "Notification message text and channel formats."
+    prompt: |
+      Implement reports/messages.py (ChangeCounts, change_counts, message_text, format_for) as in
+      .kiro/specs/reports/design.md (section Messages and outbox). Tests in
+      tests/test_reports_messages.py (Hypothesis: text names exactly the non-zero counts, None for
+      all zero, within NOTIFY_MAX_CHARS; unit: Slack <url|label>, bare URL for Telegram and
+      Discord) (Covers reports R15, R16). Follow the header rules.
+
+  t17-outbox:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t16-messages]
+    description: "Outbox lifecycle."
+    prompt: |
+      Implement reports/outbox.py (idempotency key, digest_row with covers_until and the window,
+      immediate_row for confidential reports to the journal space's channel, check_failed_row
+      with the text "Check failed for submission <ref> on <date>.", claim with lease and the
+      state transitions on OutboxStore) as in .kiro/specs/reports/design.md (section Messages and
+      outbox). Tests in tests/test_reports_outbox.py with InMemoryOutboxStore and
+      core.clock.FakeClock (Covers reports R15, R16, R17). Follow the header rules.
+
+  t18-delivery:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t17-outbox]
+    description: "Delivery: Slack, Discord, Telegram senders and deliver()."
+    prompt: |
+      Implement reports/delivery.py (send, deliver and the three senders) as in
+      .kiro/specs/reports/design.md (section Delivery) on core.http.HttpClient. deliver claims
+      the row, sends once and returns StageResult completed, or deferred with
+      details["not_before"] for 429, 5xx and Unavailable until NOTIFY_MAX_ATTEMPTS. Before each
+      request call core.logging.register_secret_values with the webhook URL, and for Telegram the
+      token and full request URL. Tests in tests/test_reports_delivery.py with
+      httpx.MockTransport: Slack JSON {"text"}, Discord {"content"}, Telegram sendMessage with
+      chat_id; 429 and 5xx deferred then failed, other 4xx failed; empty token gives
+      telegram_token_missing with no request; synthetic webhook URLs and token never appear in
+      stored errors or caplog output, including core.http retry records; two jobs on one row send
+      once (Covers reports R16). Follow the header rules.
+
+  t19-migration-tables:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t18-delivery]
+    force_approval: true
+    description: "ATTENDED, new migration: reports tables, checks, triggers, policies, grants."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL before it is committed.
+      Create supabase/migrations/20261205020000_reports_tables.sql exactly as in
+      .kiro/specs/reports/design.md (section Data model: tables, card constraints, triggers, RLS
+      policies for engine roles and grants, including revoke all from anon and authenticated
+      then select for authenticated, and revoke execute on the trigger functions from public,
+      anon and authenticated). If an existing migration sorts after this name, stop and report
+      instead of renaming. Write tests/test_reports_migration.py: db-marked with core.migrate on a
+      fresh database - tables and checks (public_label null exactly for confidential code-pulse
+      rows; invalid cards refused when inserted as each stage role), update of report JSON
+      rejected, resurrection_specs update rejected, grants per role via core.migrate.as_role
+      (repairer denied select on reports, badges, notifications, resurrection_specs; stage roles
+      insert-only on findings and necro_repairer and necro_link_pulse get a permission error on
+      select from findings; reporter denied on verifier_private.claims; necro_scheduler only
+      select (id, run_id, pdf_state) on reports and nothing on notifications or check_failures;
+      anon denied and authenticated select-only on the four tables; no execute on the trigger
+      functions) (Covers reports R1, R3, R15, R17, R18, R20). Follow the header rules.
+
+  t20-migration-paper-status:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-migration-tables]
+    force_approval: true
+    description: "ATTENDED, new migration: paper_status view."
+    prompt: |
+      ATTENDED STEP: adds a database migration; a human approves the SQL before it is committed.
+      Create supabase/migrations/20261205020100_reports_paper_status.sql with the view
+      public.paper_status as described in .kiro/specs/reports/design.md (Data model, second
+      migration): security_invoker = true, over papers, reports and public.runs only
+      (last_check_failed_at from runs.failed_at where closed_reason = 'check_failed'), no engine
+      relation; revoke all from anon and authenticated, then grant select to authenticated.
+      Write tests/test_reports_paper_status.py (db-marked, reading as authenticated with
+      stand-in select policies): report then a later check_failed run sets last_check_failed_at;
+      a newer report clears it; no report gives "Not checked yet"; label strings equal
+      labels.PUBLIC_LABELS; anon is denied (Covers reports R13, R20, R21). Follow the header
+      rules.
+
+  t21-stage:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-migration-paper-status]
+    force_approval: true
+    description: "ATTENDED (deletes data): stage and job handlers incl. confidential cleanup."
+    prompt: |
+      ATTENDED STEP: this step adds code that deletes findings rows of confidential runs; a human
+      reviews the deletion scope.
+      Implement reports/stage.py (run_reported, run_render_pdf, run_notify, run_notify_digest,
+      run_check_failed_notice, delete_confidential) as in .kiro/specs/reports/design.md (section
+      Stages and job handlers) on the fakes; job_id, run_id and confidential come only from the
+      StageContext. Tests in tests/test_reports_stage.py and tests/test_reports_confidential.py:
+      one report per run, idempotent; inline PDF render; details["follow_up_jobs"] lists
+      render_pdf after an inline failure and notify for a confidential row; run_render_pdf defers
+      and ends failed after 3 attempts; no report for a check_failed run; run_notify_digest sends
+      at most one row per window and none for empty diffs; run_check_failed_notice writes one
+      check_failures row and only for confidential runs the single "Check failed for submission
+      <ref> on <date>." row, and nothing on a second run; delete_confidential deletes every
+      findings row of that run whichever stage wrote it and keeps the report JSON and PDF
+      (Covers reports R1, R2, R14, R15, R17, R19). Follow the header rules.
+
+  t22-pg-cli:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t21-stage]
+    force_approval: true
+    description: "ATTENDED (deletion SQL): Postgres stores, CLI and boundary tests."
+    prompt: |
+      ATTENDED STEP: this step adds the SQL that deletes findings rows of one run; a human
+      reviews the deletion scope.
+      Implement reports/pg_store.py (PgReportStore, PgOutboxStore on core.db with role
+      necro_reporter; the outbox claim is the single UPDATE ... RETURNING in design.md) and
+      reports/__main__.py (leading job selector running one handler for one job via
+      core.stage.run_cli; no loop subcommand). Tests: tests/test_reports_pg_store.py (db-marked
+      parity with the in-memory stores, delete_findings scoped to one run; two connections
+      claiming concurrently get disjoint rows) and tests/test_reports_boundaries.py (outside
+      wiring.py imports limited to core, reports and code_pulse.secrets_mask; no openai; no
+      reference to claims) (Covers reports R1, R16, R17, R20). Follow the header rules.
+
+  t23-finding-sink:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t22-pg-cli]
+    description: "Production finding sink."
+    prompt: |
+      Implement reports/finding_sink.py (PgFindingSink with
+      add_finding(run_id: str, card: Mapping[str, JsonValue]) -> None, the exact name and
+      signature the verifier's RegistryFindingSink calls) as in .kiro/specs/reports/design.md
+      (section Findings): fill priority and finding_key, mask text, validate_card, insert
+      without returning using the DSN of the card's stage (link_check, repairing, verifying,
+      reported); a stage whose DSN is absent raises and writes nothing. Tests in
+      tests/test_reports_finding_sink.py (db-marked): each stage inserts with its own role; a
+      missing DSN raises; text is masked; Hypothesis-generated cards are accepted or rejected
+      alike by validate_card and the table (Covers reports R3, R12). Follow the header rules.
+
+  t24-wiring:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t23-finding-sink]
+    force_approval: true
+    description: "ATTENDED (registers the deletion participant): adapters and wiring."
+    prompt: |
+      ATTENDED STEP: this step registers the confidential findings deletion against real rows; a
+      human reviews the registrations.
+      Implement reports/adapters.py (Postgres RunFacts, LinkFacts, FixFacts, CodeFacts,
+      PaperFacts, ClaimResultsSource, ChannelDestinations as necro_reporter and
+      PgReportStatusSource as necro_scheduler, over the tables and grants listed in
+      .kiro/specs/reports/design.md, section Adapters and wiring) and reports/wiring.py
+      (wire(registry, env)): always set registry.finding_sink; register report_status when
+      NECRO_DB_URL_SCHEDULER is present; in pool verifier or all, import adapters and
+      necromancer_worker.model inside wire() and register stage reported, job kinds render_pdf,
+      notify, notify_digest, check_failed_notice and cleanup participant reports, each in pool
+      verifier, with necromancer_worker.model.complete_text as the text port. If the scheduler
+      Registry lacks a method or JobKind lacks a kind named here, stop and report instead of
+      editing scheduler code. Tests: tests/test_reports_adapters.py (db-marked over stand-in
+      tables; ChannelDestinations.resolve reads channel_destinations only at call time;
+      RunFacts.failed_run reads closed_reason, failed_at and the job's submission_ref) and
+      tests/test_reports_wiring.py (registrations per pool; a repairer or general env never
+      imports reports.adapters or necromancer_worker.model; sink DSN choice) (Covers reports R1,
+      R8, R11, R15, R16, R17, R18). Follow the header rules.
+
+  rf01-registry-and-model:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t24-wiring]
+    description: "review-followup: use scheduler-events' follow-up and sink API and repair-loop's text facade"
+    prompt: |
+      review-followup. Findings: (1) reports puts render_pdf and notify into
+      details["follow_up_jobs"], but scheduler-events' router enqueues render_pdf itself when
+      report_status.pdf_terminal(run_id) is false, and expects reports to enqueue notify through
+      registry.follow_ups() (scheduler-events design.md "Registry and wiring"). (2) The finding sink
+      is registered with registry.finding_sink(factory), where factory(role: DbRole) returns a
+      CardSink with add_finding(run_id, card) that inserts as that role. (3) TextModelPort passes
+      purpose "extract" and a str and expects str | TextRefusal, but repair-loop's facade is
+      complete_text(ctx, purpose: Purpose, prompt: Prompt) -> TextReply | ModelRefused and has
+      Purpose.REPORT_TEXT (repair-loop design.md "Model adapter"). Fix: drop follow_up_jobs; the
+      reported handler calls registry.follow_ups() to enqueue notify; register the sink factory as in
+      (2); change TextModelPort to the facade's types, call it with Purpose.REPORT_TEXT, use
+      TextReply's text and fall back to the template on ModelRefused (log its reason). Update
+      design.md to match.
+      Tests: update the wiring and report-text tests with fakes: no follow_up_jobs key; notify is
+      enqueued through a fake FollowUpEnqueuer; the sink factory inserts with the role it is given;
+      a ModelRefused with reason key_unavailable gives template text. Docstrings start with
+      "Covers reports R11.4." or "Covers reports R16.1."
+      Requirements: R11.4, R16.1. Follow the rules at the top of this file.

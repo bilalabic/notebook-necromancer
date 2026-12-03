@@ -1,0 +1,466 @@
+# Crew Task Runner plan for necromancer-mcp (same steps and order as tasks.md).
+# P = packages/necromancer-mcp/src/necromancer_mcp, T = packages/necromancer-mcp/tests.
+# Night steps edit files only; the runner runs `python scripts/verify.py` and commits.
+agents:
+  t01-project:
+    agent: necro-builder
+    timeout: "45m"
+    force_approval: true
+    description: "ATTENDED: create the necromancer-mcp uv project with mcp and httpx pinned, and its lock"
+    prompt: |
+      ATTENDED STEP (needs a shell and network; adds dependencies and a lock file).
+      Read .kiro/specs/necromancer-mcp/design.md (Architecture, Settings, Decisions) and requirements.md R1, R11, R12.
+      Create packages/necromancer-mcp/pyproject.toml: name necromancer-mcp, requires-python ==3.12.*,
+      src layout, build backend hatchling pinned exactly, console script necromancer-mcp =
+      "necromancer_mcp.__main__:main", mypy strict config, pytest config. Read the exact httpx
+      version from services/worker/uv.lock and pin that same version here (the worker must resolve
+      one httpx, design.md Decision 3). Add runtime dependencies with
+      `uv add --directory packages/necromancer-mcp 'httpx==<version from services/worker/uv.lock>'
+      'mcp==<newest stable compatible with that httpx>'` and dev dependencies pytest, hypothesis,
+      mypy with exact pins, also taken from services/worker/uv.lock when present there
+      (`uv add --dev`); commit uv.lock. Stop and report if no mcp release accepts that httpx.
+      Create P/__init__.py (__version__ = "0.1.0"), P/py.typed, README.md (one paragraph: what it is,
+      how to run `uv run --directory packages/necromancer-mcp necromancer-mcp`).
+      Add every variable of design.md "Settings" to the repo-root .env.example with empty values
+      (keep existing lines; no secret values).
+      Tests: T/test_project.py - the package imports, __version__ is a string, pyproject declares the
+      console script. Docstring "Covers necromancer-mcp R1.1." Run `python scripts/verify.py` before
+      finishing. Never add attribution to files. No paper values anywhere.
+
+  t02-results:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-project]
+    description: "Result model (tasks.md step 2)"
+    prompt: |
+      Create P/results.py exactly as design.md "Results": Provenance, Ok, NotFound, Unavailable
+      (reasons timeout, connection_error, rate_limited, http_5xx, unexpected_response), InvalidInput,
+      the Result alias, Page and to_json (status ok | not_found | unavailable | invalid_input; Ok
+      includes value via dataclasses.asdict and provenance with ISO times).
+      Tests: T/test_results.py - every variant serializes to a JSON-compatible dict with one of the four
+      statuses; Ok without provenance cannot be built. Docstrings cite R2.4, R1.2.
+      Requirements: R1.2, R2.4.
+      Rules: edit files only; no shell, no git (the runner verifies and commits). Ruff-formatted (line
+      length 100), mypy strict, full type hints. No new dependency; never touch pyproject.toml or
+      uv.lock. Never import necromancer_worker. Synthetic test data only.
+
+  t03-validate:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-results]
+    description: "Input validators (tasks.md step 3)"
+    prompt: |
+      Create P/validate.py: functions returning the normalized value or InvalidInput(field, detail) for
+      DOI (10.<registrant>/<suffix>, prefixes doi:, https://doi.org/ stripped), arXiv ID (new and old
+      style, optional version), ORCID iD (ISO 7064 11,2 checksum), ROR ID (0 + 6 chars + 2 digits),
+      http(s) URL (scheme and host required), SWHID (swh:1:<cnt|dir|rev|rel|snp>:<40 hex>) and cursor
+      (non-empty, at most 512 characters).
+      Tests: T/test_validate.py with Hypothesis - generated valid values pass and normalize
+      idempotently; single-character mutations of valid ORCIDs fail the checksum; non-http URLs fail.
+      Docstrings "Covers necromancer-mcp R2.3."
+      Requirements: R2.3.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency. Never
+      import necromancer_worker. Synthetic data only.
+
+  t04-config:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-results]
+    description: "Settings (tasks.md step 4)"
+    prompt: |
+      Create P/config.py with a frozen McpSettings built by from_env(env: Mapping[str, str] | None)
+      from the variables in design.md "Settings" (cache dir, download dir, contact e-mail, timeouts,
+      per-source minimum intervals derived from NECRO_MCP_RATE_<SOURCE>_PER_S, max download MB, page
+      limit, optional SWH_API_TOKEN in a private _Secret class whose repr and str are "***"). Invalid
+      numbers raise ValueError naming the variable, never its value.
+      Tests: T/test_config.py - defaults, overrides, rate per second -> interval, token masked in repr
+      and str. Docstrings cite R8.1, R8.2, R8.5, R10.5, R11.5, R12.5.
+      Requirements: R8.1, R8.2, R8.5, R10.5, R11.5, R12.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t05-classify:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-results]
+    description: "Response classification (tasks.md step 5)"
+    prompt: |
+      Create P/transport.py with HttpPolicy (defaults from design.md) and the pure
+      classify_response(status, error) -> "ok" | "not_found" | "retry" | "invalid" | "unexpected" plus
+      unavailable_reason(status, error) -> UnavailableReason, as design.md "Transport" describes.
+      Tests: T/test_transport_classify.py with Hypothesis over generated status codes, httpx exception
+      types and None - only 404/410 give not_found; 429/5xx/timeouts/transport errors give retry; other
+      4xx give invalid; a failure never maps to not_found. Docstrings cite R2.1, R2.2, R2.5.
+      Requirements: R2.1, R2.2, R2.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t06-ratelimit:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t05-classify, t04-config]
+    description: "Rate limiter (tasks.md step 6)"
+    prompt: |
+      Add RateLimiter to P/transport.py: per-source minimum interval from McpSettings, thread-safe
+      (one lock per source), injectable monotonic clock and sleep; wait(source) sleeps until the next
+      slot and never raises; push_back(source, seconds) delays the next slot by min(seconds,
+      retry_after_max_s).
+      Tests: T/test_transport_limits.py with Hypothesis - for generated call sequences and intervals,
+      recorded start times per source are at least the interval apart; different sources do not wait
+      for each other; push_back is capped. Docstrings cite R8.2, R8.3, R8.4, R8.5.
+      Requirements: R8.2, R8.3, R8.4, R8.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t07-fetcher:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-ratelimit]
+    description: "Fetcher: timeouts, backoff, downloads (tasks.md step 7)"
+    prompt: |
+      Add Fetcher to P/transport.py as in design.md: httpx.Client with an injectable transport, no
+      cookie persistence, User-Agent naming Notebook Necromancer with the contact e-mail when set;
+      get_json, get_text, download (streams to a .part file, stops and deletes it above max_bytes,
+      renames on success, download timeout) and post_json (used only by the Vault). Retry only
+      classify_response == "retry" with full-jitter exponential backoff (injected rng and sleep),
+      honour Retry-After via parse_retry_after(value, now) (delta-seconds or HTTP date via
+      email.utils.parsedate_to_datetime, past dates -> 0, anything else ignored, capped at
+      retry_after_max_s) and RateLimiter.push_back; return FetchOutcome values (ok body,
+      not_found, Unavailable with attempts) - never raise for external failures. Never log headers.
+      Tests: T/test_transport_retry.py with httpx.MockTransport and a recording sleep - 503, 503, 200
+      succeeds with two waits; 404 sends one request; five 503s give Unavailable("http_5xx",
+      attempts=5); timeout gives "timeout"; oversize download leaves no file; across the test module
+      the recorded methods are GET except post_json's POST; caplog never contains a header value;
+      a 429 with "Retry-After: 7" and one with an HTTP date 7 s ahead both wait 7 s; a value above
+      the cap waits the cap; Hypothesis over generated seconds and dates: parse_retry_after is never
+      negative and never above the cap.
+      Docstrings cite R8.1, R8.3, R9.1, R9.2, R9.3, R6.4, R12.2, R12.4.
+      Requirements: R6.4, R8.1, R8.3, R9.1, R9.2, R9.3, R12.2, R12.4.
+      Rules: edit files only; no shell, no git; no network in tests. Ruff-formatted, mypy strict. No
+      new dependency.
+
+  t08-cache:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-results, t04-config]
+    description: "Result cache (tasks.md step 8)"
+    prompt: |
+      Create P/cache.py: ResultCache on one SQLite file (WAL, busy_timeout 5000, new connection per
+      call, table entries(source, key, status, payload, provenance, expires_at, primary key(source,
+      key))) and cached_call(...) with TTLs per source (OpenAlex 24 h, Zenodo 24 h, Wayback 7 days,
+      Software Heritage 24 h, arXiv metadata 24 h), not_found 1 h, never Unavailable or InvalidInput.
+      A hit returns provenance with from_cache=True and the original retrieved_at. cached_call takes
+      read: bool = True; read=False skips get and still puts. ResultCache catches sqlite3.Error and
+      OSError in every method, logs one warning per process naming the exception type only, and
+      acts as a miss or no-op.
+      Tests: T/test_cache.py with an injected clock and tmp_path - second call within TTL does not
+      call fn; expired entries call fn; not_found expires after 1 h; Unavailable never stored; a new
+      ResultCache on the same file returns the entry; read=False after a cached not_found calls fn
+      and stores the new result; a cache path whose parent is a regular file (cannot be created)
+      still returns fn's result and logs one warning. Docstrings cite R10.1-R10.5, R10.7-R10.9.
+      Requirements: R10.1, R10.2, R10.3, R10.4, R10.5, R10.7, R10.8, R10.9.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency (stdlib
+      sqlite3).
+
+  t09-wayback:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-fetcher, t08-cache, t03-validate]
+    description: "Wayback client (tasks.md step 9)"
+    prompt: |
+      Create P/wayback.py: WaybackSnapshot(timestamp, archived_status, mime_type, digest, snapshot_url)
+      and WaybackClient(fetcher, cache, ttls, now) with closest(url, at, status_class), snapshots(url,
+      start, end, status_class, cursor, limit) using the CDX server (output=json, filter=statuscode:2..
+      for "2xx", resume key as cursor) and raw_url(snapshot) -> https://web.archive.org/web/<ts>id_/<url>.
+      Inputs validated with validate.py; empty availability or CDX answer -> NotFound; results cached.
+      Tests: T/test_wayback.py with MockTransport and synthetic JSON: closest snapshot, filtered list
+      with cursor, raw URL, empty answer not_found, invalid URL makes no request.
+      Docstrings cite R3.1, R3.2, R3.3.
+      Requirements: R3.1, R3.2, R3.3.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Synthetic data only.
+
+  t10-swh-origins:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-fetcher, t08-cache, t03-validate]
+    description: "Software Heritage origins, visits, snapshots (tasks.md step 10)"
+    prompt: |
+      Create P/swh.py with SwhOrigin(url, visit_count), SwhVisit(date, status, snapshot_swhid),
+      SwhSnapshotRef(snapshot_swhid, revision_swhid, directory_swhid, visit_date) and
+      SoftwareHeritageClient(fetcher, cache, ttls, settings) methods origin, visits (cursor = Link
+      header next URL) and snapshot_at(url, before) (newest full visit at or before `before`; default
+      branch HEAD -> revision -> root directory). Bearer SWH_API_TOKEN header only when configured and
+      only to archive.softwareheritage.org. 404 -> NotFound.
+      Tests: T/test_swh.py with MockTransport and synthetic API JSON: visit count, visit page and
+      cursor, snapshot at a date picks the newest earlier full visit, unknown origin not_found.
+      Docstrings cite R4.1, R4.2, R4.3.
+      Requirements: R4.1, R4.2, R4.3.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Synthetic data only.
+
+  t11-swh-vault:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-swh-origins]
+    description: "Software Heritage path lookup and Vault download (tasks.md step 11)"
+    prompt: |
+      Extend P/swh.py: SwhPathHit(content_swhid, snapshot_swhid, visit_date) and
+      path_in_snapshot(url, path, before=None) walking snapshot_at -> root directory ->
+      /api/1/directory/<dir>/<path>/ (any 404 on the way -> NotFound); download_directory(swhid, dest)
+      posting to /api/1/vault/flat/<swhid>/, polling every 10 s (injected sleep) up to 30 min, then
+      downloading the archive with Fetcher.download; not ready in time -> Unavailable("timeout").
+      Tests: T/test_swh_vault.py: path found returns the content SWHID; missing path not_found;
+      pending, pending, done writes the archive; a Vault that never finishes gives Unavailable
+      ("timeout") after the configured polls. Docstrings cite R4.4, R4.5, R4.6.
+      Requirements: R4.4, R4.5, R4.6.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency.
+
+  t12-zenodo:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-fetcher, t08-cache, t03-validate]
+    description: "Zenodo client (tasks.md step 12)"
+    prompt: |
+      Create P/zenodo.py: ZenodoFile(name, size, checksum, download_url), ZenodoRecord(record_id, doi,
+      title, publication_date, related_identifiers, files) and ZenodoClient with record(record_id_or_doi),
+      search_related(identifier, cursor) (q=related.identifier:"<id>", page cursor) and iter_related.
+      Tests: T/test_zenodo.py with MockTransport and synthetic records: fields, search hits, two pages
+      iterated, 404 not_found. Docstrings cite R5.1, R5.2, R5.3.
+      Requirements: R5.1, R5.2, R5.3.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Synthetic data only.
+
+  t13-arxiv-metadata:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-fetcher, t08-cache, t03-validate]
+    description: "arXiv metadata (tasks.md step 13)"
+    prompt: |
+      Create P/arxiv.py: ArxivVersion(version, date), ArxivEntry(arxiv_id, title, authors, abstract,
+      doi, versions) and ArxivClient.metadata(arxiv_id) querying export.arxiv.org/api/query?id_list=,
+      parsing Atom with xml.etree.ElementTree after rejecting bodies containing "<!DOCTYPE" or
+      "<!ENTITY" (Unavailable "unexpected_response"); an empty feed -> NotFound.
+      Tests: T/test_arxiv.py with synthetic Atom: fields and versions; DOCTYPE body rejected; unknown ID
+      not_found. Docstring "Covers necromancer-mcp R6.1."
+      Requirements: R6.1.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Synthetic data only.
+
+  t14-arxiv-download:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t13-arxiv-metadata]
+    description: "arXiv downloads (tasks.md step 14)"
+    prompt: |
+      Extend P/arxiv.py: DownloadedFile(path, size, media_type) and download_source(arxiv_id, dest) /
+      download_pdf(arxiv_id, dest) via Fetcher.download with the max download size from settings;
+      never cached.
+      Tests: T/test_arxiv_download.py: both downloads write the file with size and media type; an
+      oversize body is cut off, leaves no file and returns Unavailable("unexpected_response"); the cache
+      holds no entry for downloads and a second download of the same ID sends a second request.
+      Docstrings cite R6.2, R6.3, R6.4, R10.6.
+      Requirements: R6.2, R6.3, R6.4, R10.6.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency.
+
+  t15-openalex-entities:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-fetcher, t08-cache, t03-validate]
+    description: "OpenAlex works, authors, institutions (tasks.md step 15)"
+    prompt: |
+      Create P/openalex.py: OpenAlexAuthorship(position, author_id, name, orcid,
+      raw_affiliation_strings), OpenAlexWork(openalex_id, doi, title, publication_date,
+      publication_year, type, location_urls, open_access_pdf_url, abstract, authorships) as
+      design.md "Clients" defines them: location_urls from landing_page_url and pdf_url of
+      primary_location, best_oa_location and every locations[] entry (deduplicated, nulls dropped);
+      open_access_pdf_url from best_oa_location.pdf_url; abstract rebuilt from
+      abstract_inverted_index (None when absent); referenced_works is not read. OpenAlexAuthor,
+      OpenAlexInstitution and OpenAlexClient methods work(doi=,
+      arxiv_id=, openalex_id=), author_by_orcid, institution_by_ror. Send mailto=<contact> when
+      configured but strip it from Provenance.request_url.
+      Tests: T/test_openalex.py with synthetic JSON: each lookup, not_found, mailto sent and absent
+      from provenance; location_urls collects all three location fields; abstract rebuilt in word
+      order from a synthetic inverted index. Docstrings cite R7.1, R7.2, R7.3, R7.6.
+      Requirements: R7.1, R7.2, R7.3, R7.6.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Synthetic data only.
+
+  t16-openalex-search:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t15-openalex-entities]
+    description: "OpenAlex paging and searches (tasks.md step 16)"
+    prompt: |
+      Extend P/openalex.py with cursor paging (cursor=*, meta.next_cursor) for works_of_author
+      (filter author.id), works_of_institution (filter institutions.id), works_by_raw_affiliation
+      (filter institutions.id plus raw_affiliation_strings.search) and works_referencing_url (filter
+      fulltext.search:<url>, then keep only works whose https://doi.org/<doi> URL, location_urls or
+      abstract contain the URL's host and path; host case-insensitive, trailing slash and .git
+      ignored), plus iter_pages(first) yielding every item and stopping with the first non-Ok page.
+      Tests: T/test_openalex_search.py: three pages iterated in order; raw affiliation query sent;
+      URL search keeps a work with the URL in a location pdf_url and one with it in the abstract,
+      and drops a returned work that contains it in none of those fields; an unavailable second
+      page is yielded as Unavailable. Docstrings cite R7.4, R7.5, R7.7.
+      Requirements: R7.4, R7.5, R7.7.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Synthetic data only.
+
+  t17-client:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t09-wayback, t11-swh-vault, t12-zenodo, t14-arxiv-download, t16-openalex-search]
+    description: "Facade client (tasks.md step 17)"
+    prompt: |
+      Create P/client.py with Necromancer(settings, transport=None, sleep=time.sleep, now=utc_now)
+      building one Fetcher, one RateLimiter and one ResultCache shared by WaybackClient,
+      SoftwareHeritageClient, ZenodoClient, ArxivClient and OpenAlexClient (attributes wayback, swh,
+      zenodo, arxiv, openalex), uncached() returning a facade over the same fetcher, limiter and
+      cache whose clients call cached_call(read=False), and close(). Re-export the public classes
+      from P/__init__.py.
+      Tests: T/test_client.py: the five clients share one fetcher and limiter; close() closes the httpx
+      client; uncached() shares the limiter and cache, sends a request after a cached result and
+      refreshes the entry. T/test_no_false_not_found.py with Hypothesis: for one call of every client
+      operation, a MockTransport answering with a generated failure (timeout, connect error, 429,
+      5xx, other 4xx except 404/410, unparsable 2xx body) gives Unavailable and never NotFound.
+      Docstrings cite R1.1, R2.2, R2.5, R8.5, R10.9.
+      Requirements: R1.1, R2.2, R2.5, R8.5, R10.9.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t18-server:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t17-client]
+    description: "MCP server tools (tasks.md step 18)"
+    prompt: |
+      Create P/server.py with build_server(client, settings) -> FastMCP (from the pinned mcp SDK; read
+      its installed API before writing code) registering one tool per library operation named
+      <client>_<method> (for example wayback_closest, swh_path_in_snapshot, openalex_works_of_author)
+      with a one-line description, returning to_json(result); list tools cap items at the page limit
+      and return next_cursor; download tools take a relative name and refuse any path that resolves
+      outside settings.download_dir with invalid_input and no write. Create P/__main__.py main(argv)
+      that configures logging to stderr only and runs the server on stdio.
+      Tests: T/test_server.py calling the registered tool functions directly with a client on a mock
+      transport: one tool per operation, equal results to the library, paging cap, ../ path refused,
+      no logging handler writes to stdout. Docstrings cite R1.1, R1.2, R11.2-R11.5.
+      Requirements: R1.1, R1.2, R11.2, R11.3, R11.4, R11.5.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency (mcp is already pinned by step 1).
+
+  t19-server-stdio:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t18-server]
+    description: "MCP server over stdio (tasks.md step 19)"
+    prompt: |
+      Create T/test_server_stdio.py: start the server in-process over stdio-like pipes (use the mcp
+      SDK's client session and memory/stdio streams as its tests do; read the installed SDK), complete
+      initialize and tools/list, call one tool per source with the library on a MockTransport, and
+      assert every tool has a JSON Schema and description and that stdout carried only JSON-RPC frames.
+      If an in-process pipe is impossible, run `sys.executable -m necromancer_mcp` as a subprocess with
+      an env var that makes __main__ use a recorded transport (add that test-only hook to __main__.py,
+      off by default). Docstrings cite R1.2, R11.1, R11.2, R11.3.
+      Requirements: R1.2, R11.1, R11.2, R11.3.
+      Rules: edit files only; do not run shell commands yourself. Ruff-formatted, mypy strict. No new
+      dependency. No network.
+
+  t20-readonly-secrets:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t18-server]
+    description: "Read-only and secrets (tasks.md step 20)"
+    prompt: |
+      Create T/test_read_only.py and T/test_secrets.py: a recording MockTransport used for one call of
+      every operation sees only GET plus the Vault POST; no registered tool name contains save, put,
+      post, create, upload, deposit, delete or edit; every operation works with no token configured;
+      with SWH_API_TOKEN set to a fake value only Software Heritage requests carry Authorization, and
+      caplog at DEBUG never contains the token. Fix any module that fails.
+      Docstrings cite R12.1-R12.5.
+      Requirements: R12.1, R12.2, R12.3, R12.4, R12.5.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t21-boundaries:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-server-stdio, t20-readonly-secrets]
+    description: "Boundary test (tasks.md step 21)"
+    prompt: |
+      Create T/test_boundaries.py walking every module of P with ast: no import of necromancer_worker,
+      apps or scripts; only server.py and __main__.py import mcp; only transport.py imports httpx.
+      Fix any module that fails. Docstring "Covers necromancer-mcp R1.3."
+      Requirements: R1.3.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.
+
+  t22-worker-dependency:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t21-boundaries]
+    force_approval: true
+    description: "ATTENDED: make necromancer-mcp a locked path dependency of the worker"
+    prompt: |
+      ATTENDED STEP (needs a shell; changes the worker's dependencies, lock file, compose file and
+      image build).
+      Read design.md Decision 3. In services/worker/pyproject.toml add the exact-pinned dependency
+      "necromancer-mcp==0.1.0" with [tool.uv.sources] necromancer-mcp = { path =
+      "../../packages/necromancer-mcp" } (not editable), e.g. `uv add --directory services/worker
+      "necromancer-mcp==0.1.0"` after writing the sources entry; confirm pyproject.toml shows the ==
+      pin and that services/worker/uv.lock resolves a single httpx version; commit the updated
+      services/worker/uv.lock. In docker-compose.yml add build additional_contexts:
+      necromancer_mcp: ./packages/necromancer-mcp to every service built from services/worker; in
+      services/worker/Dockerfile add `COPY --from=necromancer_mcp . <target>` before
+      `uv sync --locked`, with <target> chosen so the lock's relative path ../../packages/... from
+      the image's project directory resolves; create /var/cache/necromancer-mcp owned by the image's
+      non-root user and set ENV NECRO_MCP_CACHE_DIR=/var/cache/necromancer-mcp (not a secret).
+      Create packages/necromancer-mcp/.dockerignore (.venv, .cache, .data, tests, __pycache__).
+      Update the docker-marked build in services/worker/tests/test_core_image.py so it passes
+      `--build-context necromancer_mcp=packages/necromancer-mcp` (keep its other assertions), and
+      extend its unit check so the new ENV line is allowed (no KEY, TOKEN, SECRET or PASSWORD in
+      the name). Create services/worker/src/necromancer_worker/mcp_sources/__init__.py with
+      client_from_env(env) -> necromancer_mcp.Necromancer (Necromancer(McpSettings.from_env(env)))
+      and services/worker/tests/test_mcp_sources_import.py (necromancer_mcp imports;
+      client_from_env builds a facade from a synthetic env; pyproject pins necromancer-mcp with ==;
+      every compose service built from services/worker lists the additional context; the Dockerfile
+      sets NECRO_MCP_CACHE_DIR to an absolute path). Run `docker compose build`,
+      the docker-marked test_core_image.py with NECRO_DOCKER_TESTS=1, and `python scripts/verify.py`.
+      Docstrings cite "Covers necromancer-mcp R1.1." and R10.5, R10.8 for the cache path checks.
+      Requirements: R1.1, R10.5, R10.8.
+
+  t23-worker-adapter:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t22-worker-dependency]
+    description: "Worker adapter for the resolver's sources (tasks.md step 23)"
+    prompt: |
+      Create services/worker/src/necromancer_worker/mcp_sources/resolver.py as in
+      .kiro/specs/necromancer-mcp/design.md "Worker adapter": McpOpenAlexSource, McpArxivSource,
+      McpZenodoSource, McpSoftwareHeritageSource implementing the Protocols in
+      necromancer_worker/resolver/sources.py (read that file for the exact record fields and Lookup
+      types), to_lookup, the frozen dataclass ResolverMcpSources(openalex, arxiv, zenodo,
+      software_heritage) typed with resolver's four Protocols (field names as ResolverDeps names
+      them; read resolver's deps), and resolver_sources(client). Map Ok -> resolver record, NotFound ->
+      NotFound(service), Unavailable and InvalidInput -> SourceUnavailable(service, reason) (log
+      InvalidInput at error level). List methods read every page with iter_pages; any non-Ok page ->
+      SourceUnavailable. download_directory uses the Vault download into dest.
+      Tests: services/worker/tests/test_mcp_sources_resolver.py building necromancer_mcp.Necromancer
+      on an httpx.MockTransport with synthetic responses: each adapter is accepted where resolver's
+      Protocol is expected (mypy and isinstance with runtime_checkable when available); the four result
+      kinds map as stated; a three-page author work list is complete; an unavailable page gives
+      SourceUnavailable. Docstrings cite necromancer-mcp R1.1, R2.5, R7.4.
+      Requirements: R1.1, R2.5, R7.4.
+      Rules: edit files only; no shell, no git; no network. Ruff-formatted, mypy strict. No new
+      dependency. Do not edit anything under necromancer_worker/resolver. Synthetic data only.
+
+  t24-worker-boundaries:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t23-worker-adapter]
+    description: "Worker adapter boundary test (tasks.md step 24)"
+    prompt: |
+      Create services/worker/tests/test_mcp_sources_boundaries.py with ast: mcp_sources imports only
+      necromancer_mcp, necromancer_worker.core and necromancer_worker.resolver.sources (plus stdlib);
+      no worker module other than necromancer_worker.mcp_sources.* and
+      necromancer_worker.link_pulse.mcp_adapter (if present) imports necromancer_mcp; wiring modules
+      (necromancer_worker.scheduler.wiring.*, necromancer_worker.link_pulse.wiring, if present) build
+      the facade only through necromancer_worker.mcp_sources.client_from_env.
+      Docstring "Covers necromancer-mcp R1.3."
+      Requirements: R1.3.
+      Rules: edit files only; no shell, no git. Ruff-formatted, mypy strict. No new dependency.

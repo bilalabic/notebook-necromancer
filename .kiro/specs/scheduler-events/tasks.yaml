@@ -1,0 +1,888 @@
+# Crew Task Runner plan for scheduler-events (same steps and order as tasks.md).
+# S = services/worker/src/necromancer_worker/scheduler, T = services/worker/tests.
+# Every step: read .kiro/specs/scheduler-events/requirements.md and design.md first.
+# Rules for every step: edit files only; never run shell commands or git (the runner runs
+# `python scripts/verify.py` and commits). Ruff-formatted code (line length 100), full type hints,
+# mypy strict, pathlib and logging, no print. Never add or change a dependency, pyproject.toml or
+# uv.lock. Never hardcode values from a real paper; test data is synthetic. Every test docstring
+# starts with "Covers scheduler-events R<n>." Never edit files under necromancer_worker/core,
+# resolver or code_pulse. Never edit an existing migration file and never add a migration outside
+# the steps that name one.
+agents:
+  t01-types:
+    agent: necro-builder
+    timeout: "45m"
+    description: "Types and constants (tasks.md step 1)"
+    prompt: |
+      Create S/__init__.py (docstring) and S/types.py with the StrEnums, constants, dataclasses and
+      Protocols of design.md "Types and settings": JobKind (all fourteen kinds, including
+      render_pdf, notify, notify_digest, check_failed_notice), RUN_DERIVED, CLIENT_KINDS, JobStatus,
+      RequestSource (panel, schedule, event, catch_up, crew, submission), RunType (link_pulse,
+      code_pulse, full_replication), Pool, Phase helpers, Outcome, ClosedReason (reported,
+      check_failed), REASON_CODES (exact order of requirements R7.9), PRIORITY (R2.1 ranks;
+      target_check, link_pulse and ecosystem_scan share one rank), frozen dataclasses Job (with
+      journal_space_id, dedupe_key, confidential), Run (paper_id optional), StageRow (log_store,
+      log_key), Failure, RunTotals, EnqueueRequest, EnqueueResult, CleanupTarget, CleanupResult, and
+      the Protocols CardSink and FollowUpEnqueuer. Reuse core.stage.StageName and ErrorClass; do not
+      redefine them.
+      Tests: T/test_scheduler_types.py - enum values, REASON_CODES order, priority ranks, RUN_DERIVED
+      and CLIENT_KINDS membership.
+      Requirements: R2.1, R7.9, R23.1. Follow the rules at the top of this file.
+
+  t02-config:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Settings and config row (tasks.md step 2)"
+    prompt: |
+      Create S/config.py: frozen SchedulerSettings.from_env(env) reading every SCHEDULER_* variable of
+      design.md "Types and settings" with core.settings env_* helpers (defaults as listed, including
+      INTAKE_BIND 0.0.0.0:8085 and CLEANUP_RESWEEP_S 3600), NOTIFY_DIGEST_WINDOW in minutes (default
+      60), NECRO_WORKER_POOL (default general; "all" raises SettingsError when NECRO_ENV is
+      production), SUBMISSION_WEBHOOK_SECRET as a Secret (optional), and private_key_configured:
+      bool from whether OPENAI_API_KEY_PRIVATE is non-empty, read only when the pool is verifier or
+      repairer (false otherwise; never keep the value). Add ClaimConfig (night window, tz, daily
+      limit, limit tz, exempt accounts, lease, worker_stale_after), config_row(), and
+      frequency_interval(run_type, value) mapping daily/weekly/monthly/quarterly to 1/7/30/91 days
+      with the run type's default and a warning for unknown values.
+      Tests: T/test_scheduler_config.py - defaults, overrides, all-pool refusal in production, the
+      secret masked, the private key value never stored and ignored in the general pool, frequency
+      mapping and fallback. Docstrings cite R8.1, R9.1, R14.3, R16.10, R17.2, R20.8, R23.3.
+      Requirements: R8.1, R9.1, R14.3, R16.10, R17.2, R20.8, R23.3. Follow the rules at the top of
+      this file.
+
+  t03-retry:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Retry budget and backoff (tasks.md step 3)"
+    prompt: |
+      Create S/retry.py with RetryBudget(used, limit), backoff(attempt, base_s, factor) and
+      after_failure(budget, now, base_s, factor) -> Retry(available_at, used+1) | Exhausted, plus
+      recipe_learning_after_failure using its own limit. One budget per job covers every retry kind.
+      Tests: T/test_scheduler_retry.py with Hypothesis over generated sequences of failure kinds
+      (network_external at different stages, infrastructure, lease expiry, interruption, paper held
+      by another open run): the total number of retries never exceeds the limit; two network
+      retries then an infrastructure failure leave exactly one more retry; backoff doubles from the
+      base. Docstrings cite R8.1, R8.7, R12.1, R12.4, R20.5.
+      Requirements: R8.1, R8.7, R12.1, R12.4, R20.5. Follow the rules at the top of this file.
+
+  t04-statemachine:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t03-retry]
+    description: "State machine (tasks.md step 4)"
+    prompt: |
+      Create S/statemachine.py: RUN_STAGES per run type, is_allowed(run_type, frm, to), StageEvent and
+      Step, and next_step(run, event, budget, now) implementing the routing table in design.md
+      "Pure rules" exactly (repair before terminal routing; terminal results and the repair outcomes
+      repaired, unrepairable and data_missing go to verifying; repair network_external retries
+      repairing; repair deferred defers; link_pulse environment/code errors are infrastructure;
+      exhausted budget -> check_failed; deferred -> defer with not_before). TransitionError for
+      invalid moves.
+      Tests: T/test_scheduler_statemachine.py with Hypothesis generating event sequences per run type:
+      every accepted history follows RUN_STAGES; every environment/code error is followed by
+      repairing; every terminal result and each of the three repair outcomes is followed by
+      verifying then reported; a repair network_external failure is followed by repairing; the only
+      other close is check_failed; random invalid transitions raise. Docstrings cite the R4 and R12
+      criteria listed.
+      Requirements: R4.1, R4.2, R4.4, R4.5, R4.7, R4.8, R4.9, R4.10, R12.2, R12.3, R12.5. Follow the
+      rules at the top of this file.
+
+  t05-outcome:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Outcome rule (tasks.md step 5)"
+    prompt: |
+      Create S/outcome.py with OutcomeSignals, decide(signals) -> (Outcome, reason | None) and
+      validate(outcome, reason) raising OutcomeError, per requirements R7: precedence data_missing >
+      unrepairable > repaired > working; data_missing reason from a code-pulse or a repair-loop
+      data_missing row (data_unavailable or code_unavailable); fix_rejected -> unrepairable/
+      fix_rejected unless data_missing applies; repair reasons from R7.9; ties broken by
+      REASON_CODES order; working has no reason. Also signals_from_rows(rows) reading StageRow
+      outcomes, reason codes and details (building_environment, running and repairing data_missing
+      rows all set data_missing_reason).
+      Tests: T/test_scheduler_outcome.py with Hypothesis over generated signal sets and stage-row
+      lists: precedence; every lost-data, repair data_missing or missing-code set gives data_missing;
+      cheat-check rejection without lost data gives unrepairable/fix_rejected; one reason per
+      outcome; unknown or mismatched reason codes raise. Docstrings cite the R7 criteria.
+      Requirements: R7.1, R7.2, R7.5, R7.6, R7.7, R7.8, R7.9, R7.10, R7.11. Follow the rules at the
+      top of this file.
+
+  t06-claimability:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config]
+    description: "Claimability rules (tasks.md step 6)"
+    prompt: |
+      Create S/claimability.py with in_night_window, next_night_start, ClaimView (open run papers,
+      runs created today per account), claimable(job, now, view, pool), pick(jobs, now, view, pool)
+      and earliest_run_at(req, now, cfg, runs_today), as design.md "Pure rules" and "Store and queue"
+      (claim_job row) describe: pool phases (the report and notification kinds only in verifier),
+      priority then available_at, night window for schedule/event/catch_up code_pulse and every
+      full_replication, panel/crew/submission code pulses any time, one open run per paper
+      (deferred runs stay open; runs with no paper hold nothing), daily limit only for jobs never
+      claimed before, exempt accounts, day boundaries in the limit timezone.
+      Tests: T/test_scheduler_claimability.py with Hypothesis and core.clock.FakeClock around the
+      window edges and midnight; general and repairer pools never pick render_pdf, notify,
+      notify_digest or check_failed_notice. Docstrings cite the listed R2, R6, R13, R17, R23
+      criteria.
+      Requirements: R2.1, R2.2, R2.3, R2.4, R6.2, R13.2, R13.5, R17.1, R17.2, R17.3, R17.4, R17.5,
+      R23.1. Follow the rules at the top of this file.
+
+  t07-levels:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Level, caller and confidential rules (tasks.md step 7)"
+    prompt: |
+      Create S/levels.py with validate_request(req, caller) -> EnqueueRequest | ValidationError(field),
+      normalize_kind_and_level(req), dedupe_key(kind, target_id, paper_id, run_id, payload) and
+      derive_confidential(requested, paper_confidential, submission_target) as design.md "Pure
+      rules" and "Enqueue" steps 1-5 describe: jwt callers only CLIENT_KINDS, sources panel or crew,
+      payload empty or name/ror_id for institution_search; run-derived kinds refused for every
+      caller; schedule/event/catch_up code_pulse -> 1; panel/crew -> given level (0-2) or 1;
+      submission -> 2 unless lower given; level 3 code_pulse -> full_replication level 3;
+      full_replication refused unless the source is panel or crew; unknown kind, level outside 0-3,
+      or no target/paper (no name for institution_search) -> ValidationError naming the field.
+      Tests: T/test_scheduler_levels.py covering every source and rule; Hypothesis - derive_confidential
+      is the OR of its inputs and never false when any input is true; for generated kinds, targets,
+      papers and runs, dedupe_key never gives two runs of one paper the same run-derived key and
+      never gives a target's link and code target_check the same key. Docstrings cite R2.5, R3.3,
+      R3.5, R3.9, R18.1-R18.5, R22.1.
+      Requirements: R2.5, R3.3, R3.5, R3.9, R18.1, R18.2, R18.3, R18.4, R18.5, R22.1. Follow the
+      rules at the top of this file.
+
+  t08-store-memory:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-claimability, t07-levels, t04-statemachine]
+    description: "Store Protocol and in-memory store (tasks.md step 8)"
+    prompt: |
+      Create S/store.py with the SchedulerStore Protocol of design.md "Store and queue" and
+      InMemorySchedulerStore using claimability.pick, levels and statemachine.is_allowed: enqueue
+      with the levels rules, derive_confidential, journal_space_id from the target and dedupe by
+      (kind, dedupe_key) over queued/claimed/deferred jobs (event IDs appended); enqueue_follow_up
+      with the per-pool kind allow-list, confidential and identifiers copied from the run, one
+      queued notify at most, one claim_mapping/recipe_learning/render_pdf/check_failed_notice per
+      run ever; private_key_ready from fresh running verifier and repairer heartbeats that report
+      the key; claim with lease and first_claimed_at; renew by owner only; lease expiry makes the
+      job claimable with attempt_count+1; release; defer (status deferred, available_at, lease
+      released, stage row closed with outcome deferred); complete_phase (stage row stored, phase
+      route); open_run copying confidential, target_id and journal_space_id and allowing no paper
+      only at queued/resolving; set_run_paper returning False when the paper has another open run;
+      one open run per paper; move_run validated; set_outcome only once; confidential never
+      changed after insert; close_run.
+      Tests: T/test_scheduler_store.py covering each method and the listed criteria.
+      Requirements: R1.1, R1.2, R1.4, R1.5, R3.3, R3.4, R5.5, R6.1, R6.3, R6.5, R13.1, R13.4,
+      R22.2, R22.3, R22.5, R23.5. Follow the rules at the top of this file.
+
+  t09-migration-queue:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-store-memory]
+    force_approval: true
+    description: "Migration: queue tables (tasks.md step 9, adds a migration)"
+    prompt: |
+      This step adds a database migration and needs human approval.
+      Create supabase/migrations/20261204100000_scheduler-events_queue.sql with every table, index,
+      check, trigger, view and seed of design.md "Data model": jobs (dedupe_key, journal_space_id),
+      runs (paper_id null only at queued/resolving), run_stages (log_store, log_key check), the
+      three jobs indexes, the runs open-run index on non-null paper_id, runs_outcome_once,
+      jobs_confidential_fixed and runs_confidential_fixed, worker_heartbeats, target_schedules,
+      target_digests, ecosystem_events, submission_intakes, cleanup_states, operator_alerts,
+      scheduler_config seeded with the default row, role_pools, pool_phases (report and
+      notification kinds in verifier), allowed_transitions matching statemachine.RUN_STAGES and the
+      repair/verify routes, and the view public.worker_status WITH (security_invoker = true). RLS
+      enabled on the four public tables without policies. Exactly the grants of the design's
+      Grants table: REVOKE ALL on jobs, runs, run_stages, worker_heartbeats and worker_status FROM
+      anon and FROM authenticated, then GRANT SELECT on the five to authenticated; necro_verifier
+      SELECT on runs and run_stages; necro_reporter SELECT on runs, run_stages and jobs;
+      necro_code_pulse SELECT(id, achieved_level) and UPDATE(achieved_level) on runs; nothing on jobs
+      for necro_repairer, necro_verifier, necro_code_pulse, necro_link_pulse or necro_resolver. No
+      foreign key to web-panel tables.
+      Tests: T/test_scheduler_migration_queue.py marked db (core.migrate, migrated_db/db_conn
+      fixtures, core.migrate.as_role): tables and indexes exist; scheduler_config has its row; a
+      second open run for a paper fails; a run without a paper at link_check fails; changing a set
+      outcome fails; updating jobs.confidential or runs.confidential fails; two open target_check
+      jobs of one target with different run types both insert; as necro_repairer selecting jobs
+      fails; as necro_code_pulse updating runs.stage fails while updating achieved_level works; as
+      necro_verifier and necro_reporter the granted selects work; as anon every select on the five
+      objects fails; as authenticated insert fails; worker_status has security_invoker set.
+      Requirements: R1.1, R3.3, R4.6, R6.1, R7.3, R9.1, R19.5, R22.5, R24.1, R24.2. Follow the rules
+      at the top of this file.
+
+  t10-migration-functions:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t09-migration-queue]
+    force_approval: true
+    description: "Migration: queue functions (tasks.md step 10, adds a migration)"
+    prompt: |
+      This step adds a database migration and needs human approval.
+      Create supabase/migrations/20261204100100_scheduler-events_queue_functions.sql with the seven
+      functions of design.md "Store and queue" (claim_job, renew_lease, release_job, complete_phase,
+      heartbeat without a pool argument, private_key_ready, enqueue_follow_up): SECURITY DEFINER,
+      LANGUAGE plpgsql, SET search_path = pg_catalog, public, engine, pool from current_user via
+      engine.role_pools (a role without a pool raises), claim rules matching S/claimability.py (read
+      it), FOR UPDATE SKIP LOCKED LIMIT 1, p_now parameters so tests control time. REVOKE EXECUTE
+      FROM PUBLIC, anon, authenticated on each; GRANT EXECUTE on the first five to necro_scheduler,
+      necro_verifier and necro_repairer only; private_key_ready to necro_scheduler;
+      enqueue_follow_up to necro_scheduler and necro_verifier with the per-role kind allow-list.
+      Tests: T/test_scheduler_migration_functions.py marked db: as each pool role, claim returns
+      only jobs of its pool's kinds and phases (necro_repairer never gets claim_mapping; only
+      necro_verifier gets render_pdf, notify, notify_digest, check_failed_notice); renew by a
+      non-owner returns false; release requeues without counting a retry; complete_phase stores the
+      stage row and sets phase route; an expired lease is reclaimable with attempt_count+1; a
+      heartbeat as necro_repairer is stored with pool repairer; necro_resolver, anon and
+      authenticated cannot execute heartbeat or claim_job; private_key_ready is false with only a
+      stale verifier heartbeat or a repairer heartbeat without the key and true with both fresh;
+      enqueue_follow_up copies runs.confidential, refuses a kind outside the role's list and keeps
+      one queued notify.
+      Requirements: R1.2, R1.3, R1.4, R14.2, R16.9, R19.5, R22.2, R23.1, R23.5, R24.3. Follow the
+      rules at the top of this file.
+
+  t11-migration-enqueue:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t10-migration-functions]
+    force_approval: true
+    description: "Migration: enqueue function (tasks.md step 11, adds a migration)"
+    prompt: |
+      This step adds a database migration and needs human approval.
+      Create supabase/migrations/20261204100200_scheduler-events_enqueue.sql with public.enqueue_job
+      exactly as design.md "Enqueue" specifies: the signature with defaults, LANGUAGE plpgsql (its
+      body reads public.targets, which a later migration creates), SECURITY DEFINER, steps 1-8 in
+      order with rules identical to S/levels.py and S/claimability.earliest_run_at (caller from
+      nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'; jwt kind, source
+      and payload limits; ownership via public.targets.owner_id and target_papers; confidential as
+      the OR of p_confidential, papers.confidential and targets.journal_space_id is not null;
+      journal_space_id copied; engine.private_key_ready(now()) for confidential jobs; dedupe by
+      (kind, dedupe_key)), returning the jsonb shapes of the design. GRANT EXECUTE to authenticated
+      and necro_scheduler; REVOKE from PUBLIC and anon.
+      Tests: T/test_scheduler_migration_enqueue.py marked db, creating web-panel stand-in tables
+      with web-panel's column names (public.targets with owner_id, type, identifier, active,
+      link_frequency, code_frequency, journal_space_id; public.journal_spaces;
+      public.journal_space_editors) when missing: validation error names the field; another
+      user's target is forbidden; a jwt caller with source schedule, kind claim_mapping or a
+      payload key intake_id gets a validation error; duplicate returns the same job; the 21st run
+      of a day returns reason daily_limit and earliest_run_at; a jwt caller passing
+      p_confidential false for a submission target or a confidential paper gets a confidential
+      job; confidential without ready heartbeats returns refused/private_key_missing and inserts
+      nothing.
+      Requirements: R3.1, R3.2, R3.3, R3.5, R3.9, R16.9, R17.4, R18.1, R18.2, R18.3, R18.4, R18.5,
+      R22.1. Follow the rules at the top of this file.
+
+  t12-pg-store:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t11-migration-enqueue]
+    description: "Queue client and Postgres store (tasks.md step 12)"
+    prompt: |
+      Create S/queue.py (QueueClient(conn) calling the seven SQL functions, usable with any pool
+      role's connection from core.db.connect; PgFollowUpEnqueuer implementing FollowUpEnqueuer over
+      enqueue_follow_up('notify', ...)) and S/pg_store.py (PgSchedulerStore implementing
+      SchedulerStore as necro_scheduler with parameterized SQL; claim/renew/release/complete_phase/
+      heartbeat/private_key_ready/enqueue_follow_up through QueueClient; enqueue through
+      public.enqueue_job with p_requesting_account; set_run_paper detecting the open-run index
+      conflict).
+      Tests: T/test_scheduler_pg_store.py marked db: round trip of every method; the scripted
+      scenarios of T/test_scheduler_store.py run against both stores give the same observable
+      states.
+      Requirements: R1.2, R1.3, R5.1, R6.3, R6.5, R13.1, R23.5. Follow the rules at the top of this
+      file.
+
+  t13-claim-parity:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-pg-store]
+    description: "Claim parity and concurrency (tasks.md step 13)"
+    prompt: |
+      Create T/test_scheduler_pg_claim.py marked db: (1) Hypothesis generates job sets, open runs,
+      account counts and clocks; engine.claim_job (via QueueClient with p_now) picks the same job as
+      claimability.pick; (2) Hypothesis chooses 2-6 workers and 5-30 jobs; worker threads with their
+      own connections claim until empty; every job is claimed exactly once while its lease is valid
+      and none is lost; (3) the daily limit counts first claims only: a deferred job re-claimed at the
+      limit is claimed and the count is unchanged; (4) runs with no paper never block a paper.
+      Edit only this test file. Do not change any SQL or migration. If parity fails, mark the
+      failing case xfail with the Hypothesis counterexample in the reason and say so in your final
+      message, so a human can add a corrective migration step.
+      Requirements: R1.5, R2.1, R2.2, R2.3, R6.2, R17.1. Follow the rules at the top of this file.
+
+  t14-enqueue:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-pg-store]
+    description: "Enqueue API (tasks.md step 14)"
+    prompt: |
+      Create S/enqueue.py with enqueue(store, req, now) -> EnqueueResult as design.md "Enqueue":
+      Postgres store via public.enqueue_job; in-memory store with the same rules (levels, caller
+      rules, derive_confidential, claimability.earliest_run_at, private_key_ready).
+      resolve_target and institution_search are claimable at any time.
+      Tests: T/test_scheduler_enqueue.py (in-memory: no worker running still gives queued; refused
+      confidential job creates nothing; daily-limit fields; jwt caller limits; confidential derived)
+      and T/test_scheduler_pg_enqueue.py (db parity on generated requests).
+      Requirements: R3.1, R3.4, R3.7, R3.9, R16.9, R17.4, R22.1. Follow the rules at the top of this
+      file.
+
+  t15-interpret:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t04-statemachine]
+    description: "Stage result interpretation (tasks.md step 15)"
+    prompt: |
+      Create S/interpret.py with CodeRunFacts(level0_label, levels_completed) and interpret(stage,
+      result, code_run) -> StageEvent implementing the design.md table "Interpretation of stage
+      results" row by row (resolver done -> completed with details paper_id kept; code-pulse
+      data_missing, deferred, completed, failed; missing: level-0 labels and empty levels_completed
+      after repair -> terminal; repair repaired/unrepairable/data_missing with a reason of that
+      outcome -> repair_outcome; repair deferred -> deferred; verifier completed with fix_rejected
+      -> verified; unknown outcome, or a reason code outside REASON_CODES or of another outcome ->
+      failed + infrastructure).
+      Tests: T/test_scheduler_interpret.py with one test per row, including repair data_missing and
+      a repair unrepairable result carrying fix_tested (fails closed). Docstrings cite R4.4, R4.7,
+      R4.9, R4.10, R7.1, R7.10.
+      Requirements: R4.4, R4.7, R4.9, R4.10, R7.1, R7.10. Follow the rules at the top of this file.
+
+  t16-registry:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Registry and wiring discovery (tasks.md step 16)"
+    prompt: |
+      Create S/registry.py (Registry, StageFactory, CleanupFn and ReportStatusSource exactly as
+      design.md "Registry and wiring"; import code_pulse.ports types only under
+      typing.TYPE_CHECKING; factories called lazily and at most once per process; get_finding_sink
+      raises RegistryError when unset; get_critical_cells returns a NoCriticalCells default;
+      follow_ups returns the enqueuer bound by the executor and raises outside the verifier pool;
+      ready(kind) requires a handler for every stage of the run type and a finding sink) and
+      S/wiring/__init__.py with load_wiring(registry, env): call
+      necromancer_worker.scheduler.wiring.resolver.wire and .code_pulse.wire when those modules
+      exist (they are added in later steps), then for link_pulse, repair, verifier and reports import
+      necromancer_worker.<name>.wiring with importlib only if importlib.util.find_spec finds it and
+      call wire(registry, env); return the list of wired names.
+      Tests: T/test_scheduler_registry.py: phases_for per pool; ready(kind) false until every stage
+      of the run type and a finding sink are registered; a factory registered for verifier is never
+      called by a general-pool lookup; discovery with a temporary fake package on sys.path calls
+      wire and skips absent modules; registry.py imports code_pulse only under TYPE_CHECKING (ast).
+      Docstrings cite R14.1, R23.1.
+      Requirements: R14.1, R23.1. Follow the rules at the top of this file.
+
+  t17-logs-costs:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Stage logs and cost (tasks.md step 17)"
+    prompt: |
+      Create S/logs.py (log_key(run_id, name) -> logs/<run_id>/<name>.log, job_log_key(job_id, kind)
+      -> logs/jobs/<job_id>/<kind>.log, log_store_for(pool) -> "reports" for verifier else "main",
+      and capture(logger, store, key) context manager attaching a handler with
+      core.logging.MaskingFilter and appending the text to the object at key (read, concatenate,
+      write), returning the store name and key) and S/costs.py (stage_cost(result) from
+      details["cost"], run_totals(rows) with elapsed from first start to close and active as the
+      sum of stage durations excluding deferred waiting).
+      Tests: T/test_scheduler_logs.py (MemoryBlobStore: keys under logs/<run_id>/, a second capture
+      of the same stage appends, verifier pool uses reports and others main, masked registered
+      secret) and T/test_scheduler_costs.py (sums, deferred gap excluded). Docstrings cite R4.3,
+      R15.1-R15.3, R21.5.
+      Requirements: R4.3, R15.1, R15.2, R15.3, R21.5. Follow the rules at the top of this file.
+
+  t18-executor:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-store-memory, t16-registry, t17-logs-costs]
+    description: "Executor (tasks.md step 18)"
+    prompt: |
+      Create S/executor.py with ExecutorDeps (store, registry, pool, blob stores, settings, clock, a
+      FollowUpEnqueuer factory) and build_context(job, run, stage, deps) filling
+      core.stage.StageContext from the job (run_id, paper_id or "", job_id, stage, confidential from
+      the job, requested_level, target_id, payload, settings, clock, logger, the process's blob
+      stores) with the fixed stage names for non-run jobs of design.md "Executor, logs and cost"
+      (recipe_learning and the report jobs -> reported, claim_mapping -> building_environment,
+      target-level jobs -> queued), and execute(job, registry, deps) that binds the follow-up
+      enqueuer in the verifier pool, calls the registered handler under logs.capture with the
+      pool's store, turns an escaping exception into StageResult("failed",
+      ErrorClass.INFRASTRUCTURE) with the exception type only, adds cost, and records the StageRow
+      (log_store, log_key) through store.complete_phase.
+      Tests: T/test_scheduler_executor.py with InMemorySchedulerStore and fake handlers: context
+      fields; a recipe_learning job's handler sees stage reported; exception path; stage row stored
+      with log store, key and cost; a verifier-pool handler gets follow_ups and a general one does
+      not.
+      Requirements: R4.3, R5.2, R15.3, R20.2, R21.5. Follow the rules at the top of this file.
+
+  t19-router-core:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t18-executor, t15-interpret, t05-outcome]
+    description: "Router: transitions, resume, deferral (tasks.md step 19)"
+    prompt: |
+      Create S/router.py with route(job, store, registry, settings, now) as design.md "Router":
+      interpret the newest stage row, ask statemachine.next_step, then move the run and re-queue the
+      job with the next phase, or defer, or advance; open_run on the first stage; after resolving
+      call set_run_paper with details["paper_id"] for a run without a paper and, when it returns
+      False, re-queue at link_check with backoff counting one retry; resume at the first stage
+      without a completed row; started-but-unfinished rows become interrupted (counted in
+      interrupt_count, limit from settings); deferred rows are neither completed nor interrupted
+      and resume opens a new row. Leave outcome, check_failed and run-derived jobs to steps 20 and
+      21 (clear extension points, no placeholder behaviour that would be wrong).
+      Tests: T/test_scheduler_router.py (full link_pulse and code_pulse runs with fake handlers; a
+      submission run gets its paper after resolving; a held paper re-queues with one retry
+      counted), T/test_scheduler_resume.py (kill mid-running, resume at running, earlier rows
+      unchanged; five deferrals do not hit the interrupt limit), T/test_scheduler_defer.py
+      (deferred until a fake tomorrow, including a repair-loop quota deferral; a link_pulse job of
+      the same paper stays queued until the run closes).
+      Requirements: R4.1, R4.2, R4.3, R4.4, R4.8, R5.1, R5.2, R5.3, R5.5, R5.6, R6.5, R13.3, R13.4,
+      R13.5. Follow the rules at the top of this file.
+
+  t20-router-outcome:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t19-router-core]
+    description: "Router: outcome, retries and check_failed (tasks.md step 20)"
+    prompt: |
+      Extend S/router.py: on entering reported decide the outcome from the run's stage rows
+      (outcome.signals_from_rows, decide, validate) and store it once (link_pulse runs get none);
+      retries with retry.after_failure using jobs.attempt_count as the single budget; exhausted
+      budget or interrupt limit -> close the run check_failed with failed_at, failed_stage,
+      failed_service, no outcome, no verifying, job status check_failed, target_schedules unchanged,
+      no notification, earlier runs untouched; a re-run creates a new run row; a check_failed run no
+      longer counts as open.
+      Tests: T/test_scheduler_check_failed.py: three infrastructure retries then check_failed with
+      every field; two network retries then infrastructure gives one more retry; a run interrupted
+      more than INTERRUPT_LIMIT times ends check_failed; after a check_failed close the paper's next
+      run job is claimable; the paper's previous outcome run is unchanged; outcome stored once and
+      never changed.
+      Requirements: R5.4, R6.4, R7.1, R7.3, R7.4, R7.5, R8.1, R8.2, R8.3, R8.4, R8.5, R8.7, R12.1,
+      R12.4. Follow the rules at the top of this file.
+
+  t21-router-follow-up:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-router-outcome]
+    description: "Router: run-derived jobs (tasks.md step 21)"
+    prompt: |
+      Extend S/router.py so every run-derived job goes through store.enqueue_follow_up (confidential
+      copied from the run): on every run close (reported or check_failed) exactly one
+      recipe_learning job with payload {run_id, paper_id, final_attempt, reached_verifying,
+      confidential} (final_attempt true for a check_failed close, reached_verifying from a completed
+      verifying row); recipe_learning failures retry up to SCHEDULER_RECIPE_LEARNING_RETRY_LIMIT
+      then finish failed; on a reported close one render_pdf job when
+      registry.get_report_status() exists and pdf_terminal(run_id) is false; on a check_failed close
+      one check_failed_notice job and the failure facts on the run (no check_failures or
+      notification write); for requested level >= 2 one claim_mapping job (payload run_id and
+      paper_id only) the first time a building_environment or running result (completed or
+      deferred) arrives while engine.code_runs.notebooks is non-empty for the run (read through a
+      small CellsProbe Protocol with an in-memory fake and a Postgres implementation; necro_scheduler
+      has SELECT on engine.code_runs but not on engine.cells); record mapping_available on the
+      building_environment row when the claim_mapping result arrives; when every run of a parent
+      target_check is closed reported, update target_schedules last_completed_at and next_due_at.
+      Tests: T/test_scheduler_follow_up.py covering each rule: no claim_mapping at levels 0 and 1 and
+      none twice; the recipe_learning payload has exactly the five fields; every run-derived job of a
+      confidential run is confidential and of a public run is not; render_pdf only while the PDF is
+      not terminal; check_failed gives one check_failed_notice and one recipe_learning.
+      Requirements: R8.6, R9.6, R19.1, R19.2, R19.3, R19.4, R19.5, R20.1, R20.2, R20.3, R20.5,
+      R22.2, R23.2, R23.4. Follow the rules at the top of this file.
+
+  t22-cleanup:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t21-router-follow-up]
+    force_approval: true
+    description: "Confidential cleanup (tasks.md step 22, adds code that deletes data)"
+    prompt: |
+      This step adds code that deletes data and needs human approval.
+      Create S/cleanup.py as design.md "Confidential cleanup": eligibility (confidential run closed
+      reported with ReportStatusSource.report_ready and pdf_terminal, or closed check_failed with
+      its check_failed_notice job terminal, and in both cases its recipe_learning job terminal); a
+      sweep enqueuing one confidential_cleanup job per eligible run without an open one; the three
+      phases general -> verifier -> repairer, each building a CleanupTarget and calling every
+      participant registered for its pool whose cleanup_states row is not done, recording each
+      CleanupResult, and always moving to the next phase; after the last phase a re-queue at the
+      first phase with a not-done participant (one retry counted), then failed; the sweep's
+      re-sweep: for a terminal cleanup job with any state not done, one operator_alerts row
+      (cleanup_incomplete, run, owners) logged at ERROR and a new job once CLEANUP_RESWEEP_S has
+      passed. This spec's own participants: scheduler_main (general: intake payload objects in main
+      and paper_texts, payload_ref cleared and payload_deleted_at set; every object under
+      logs/<run_id>/ in main) and scheduler_reports_logs (verifier: every object under
+      logs/<run_id>/ in reports); when a run's log objects are gone in every store, clear
+      run_stages.log_store and log_key and keep timings, outcomes and cost. Public runs never get
+      the job.
+      Tests: T/test_scheduler_cleanup.py with in-memory stores and stub participants: not enqueued
+      before the conditions (including a check_failed run whose notice is still queued); each
+      participant called once in its pool's phase with the named run; payload and log objects gone
+      from both stores afterwards and present before; timings kept; no job for public runs; a stub
+      failing every time leads to failed, one alert, and after the wait a new job that calls only
+      the not-done participant.
+      Requirements: R16.8, R20.4, R20.6, R20.7, R20.8, R20.9, R21.1, R21.2, R21.3, R21.4. Follow the
+      rules at the top of this file.
+
+  t23-schedules:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t14-enqueue]
+    description: "Schedules, first due times and digest tick (tasks.md step 23)"
+    prompt: |
+      Create S/schedules.py with TargetCatalog Protocol (active, link and code frequency through
+      config.frequency_interval, awaiting_approval per target; submission targets with
+      journal_space_id set are never returned) plus an in-memory fake and a Postgres implementation
+      reading web-panel's targets (type, identifier, active, link_frequency, code_frequency,
+      journal_space_id) and resolver's target_resolutions as necro_scheduler; due_rows, tick (under
+      pg_try_advisory_xact_lock in Postgres; enqueue one target_check per due row with source
+      schedule and payload run_type), frequency-change recompute from last_completed_at,
+      first_due(resolved_at, cfg) giving (link due now, code due at the next night window start)
+      used when a resolve_target job finishes resolved, and digest_tick enqueuing one notify_digest
+      (payload target_id) per catalog target with a run closed reported after
+      engine.target_digests.last_enqueued_at and last_enqueued_at older than NOTIFY_DIGEST_WINDOW,
+      then updating last_enqueued_at.
+      Tests: T/test_scheduler_schedules.py with FakeClock: one job per due time; inactive,
+      awaiting-approval and submission targets skipped; frequency change; text frequencies mapped;
+      first due times; two concurrent ticks enqueue once (in-memory lock fake); two digest ticks
+      within the window enqueue one notify_digest per eligible target and none for a target without
+      a new report or for a submission target.
+      Requirements: R3.8, R9.1, R9.2, R9.3, R9.4, R9.5, R22.4, R23.3. Follow the rules at the top of
+      this file.
+
+  t24-catch-up:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t23-schedules]
+    description: "Missed-job catch-up (tasks.md step 24)"
+    prompt: |
+      Add catch_up(store, catalog, now) to S/schedules.py: every active, not awaiting-approval
+      catalog target (so never a submission target) whose last_completed_at + frequency < now and
+      that has no queued, claimed or deferred job of that type gets exactly one target_check with
+      source catch_up; run at worker start and every tick; no Crew dependency.
+      Tests: T/test_scheduler_catch_up.py: three missed intervals -> one job; a second tick -> none;
+      inactive -> none; a submission target -> none. Docstrings cite R10.1-R10.4, R22.4.
+      Requirements: R10.1, R10.2, R10.3, R10.4, R22.4. Follow the rules at the top of this file.
+
+  t25-target-check:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t14-enqueue]
+    description: "Target check handler (tasks.md step 25)"
+    prompt: |
+      Create S/target_check.py: make_target_check_handler(refresh, papers, store) returning a
+      StageFn that calls the injected refresh (resolver's refresh_target in production) for
+      ctx.target_id, then enqueues one run job of the due type (ctx.payload["run_type"]) per linked
+      paper whose confidential flag is false, with parent_job_id = ctx.job_id, through enqueue
+      (existing open jobs reused). The papers port lists (paper_id, confidential) for a target, with
+      an in-memory fake and a Postgres implementation over target_papers and papers as
+      necro_scheduler.
+      Tests: T/test_scheduler_target_check.py with fakes: one job per public paper; none for a
+      confidential paper. Docstrings cite R3.6, R22.4.
+      Requirements: R3.6, R22.4. Follow the rules at the top of this file.
+
+  t26-clients:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config]
+    description: "PyPI and end-of-life clients (tasks.md step 26)"
+    prompt: |
+      Create S/clients/__init__.py, S/clients/pypi.py (PyPiClient on core.http: yanked(name,
+      version) -> bool | Unavailable | NotFound from https://pypi.org/pypi/<name>/<version>/json
+      info.yanked; upload_time(name, version) -> datetime | Unavailable matching code-pulse's
+      PackageIndex Protocol) and S/clients/eol.py (PythonEolClient: eol_versions(today) from
+      https://endoflife.date/api/python.json, cycles whose eol date is on or before today), with
+      timeout, rate limit and cache TTL from SchedulerSettings.
+      Tests: T/test_scheduler_clients.py with httpx.MockTransport and synthetic JSON: yanked flag,
+      upload time, EOL cycles, outage -> Unavailable, cache hit sends no second request.
+      Requirements: R11.1, R11.6. Follow the rules at the top of this file.
+
+  t27-ecosystem:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t26-clients, t14-enqueue]
+    description: "Ecosystem scan (tasks.md step 27)"
+    prompt: |
+      Create S/ecosystem.py: LockFacts Protocol (per non-confidential paper: packages and Python
+      version of the newest engine.code_runs row's environment) with an in-memory fake and a
+      Postgres implementation reading engine.environments, engine.code_runs and papers.confidential
+      as necro_scheduler; run_ecosystem_scan(ctx) handler: query yanked status for every distinct
+      (package, version) and EOL for every Python version, store new engine.ecosystem_events rows
+      (store Protocol), enqueue one code_pulse job with source event and the event ID per affected
+      paper, never twice per paper and event, never for a confidential paper; an unavailable source
+      stores no event and records source_unavailable with the source in the job result.
+      Tests: T/test_scheduler_ecosystem.py with fakes: exactly the affected public papers get one
+      job; a confidential paper with the same lock gets none; a rerun enqueues none; PyPI outage
+      stores no event and records source_unavailable.
+      Requirements: R11.1, R11.2, R11.3, R11.4, R11.5, R11.6, R22.4. Follow the rules at the top of
+      this file.
+
+  t28-intake-signature:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config]
+    description: "Intake signature and payload (tasks.md step 28)"
+    prompt: |
+      Create S/intake/__init__.py, S/intake/signature.py (verify_signature(secret, header, body, now,
+      skew_s) for "t=<unix>,v1=<hex>" with HMAC-SHA256 over f"{t}." + body and hmac.compare_digest)
+      and S/intake/payload.py (parse_payload(body, max_bytes) -> SubmissionPayload | PayloadError
+      naming the missing field; fields as design.md "Journal intake"; base64 files decoded; size limit).
+      Never log the secret, header or signature.
+      Tests: T/test_scheduler_intake_signature.py with Hypothesis: only the exact signature within the
+      skew passes; any body or timestamp change fails; payload missing each required field names it;
+      oversize rejected; caplog never contains the secret. Docstrings cite R16.2, R16.3, R16.6, R16.10.
+      Requirements: R16.2, R16.3, R16.6, R16.10. Follow the rules at the top of this file.
+
+  t29-intake-service:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t28-intake-signature, t14-enqueue]
+    description: "Intake service (tasks.md step 29)"
+    prompt: |
+      Create S/intake/service.py: IntakeDeps (store, intake record store Protocol with in-memory and
+      Postgres implementations over engine.submission_intakes, targets writer Protocol with in-memory
+      and Postgres implementations over web-panel's public.targets and public.journal_space_editors,
+      blob stores main and paper_texts, settings, clock; no OpenAI setting of any kind) and
+      handle_submission(body, header, deps, now) -> IntakeResponse(status, body) in the order of
+      design.md "Journal intake": signature (401), payload (413/422), editor not in
+      journal_space_editors for the space (422 editor_id), store.private_key_ready (503
+      private_key_missing, nothing stored), replay (200, same job), then manuscript to paper_texts at
+      intake/<id>/manuscript/<name>, code files to main at intake/<id>/code/<name>, metadata and keys
+      only in the intake record, target type paper with identifier submission:<submission_id> owned
+      by the editor with journal_space_id set (reused through its unique key), job through enqueue
+      with confidential true, source submission, the editor as requesting account, level 2 unless
+      lower given and the payload references of the design (202); if enqueue still refuses, delete
+      the stored objects and the intake row and return 503.
+      Tests: T/test_scheduler_intake.py with in-memory deps: every response path; stores hold exactly
+      the stated objects; replay returns the same job and target; the job's journal_space_id is the
+      space and store.open_run(job) gives a run with that journal_space_id and no paper; a stale
+      verifier heartbeat gives 503 with nothing stored; IntakeDeps and the module read no OPENAI_*
+      variable (ast and env check).
+      Requirements: R16.4, R16.5, R16.6, R16.7, R16.9, R18.4, R22.1. Follow the rules at the top of
+      this file.
+
+  t30-intake-http:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t29-intake-service]
+    description: "Intake HTTP app (tasks.md step 30)"
+    prompt: |
+      Create S/intake/http.py: make_wsgi_app(deps) with POST /intake/submission only (405 otherwise,
+      404 for other paths), reading at most SCHEDULER_INTAKE_MAX_BYTES, calling handle_submission and
+      returning JSON; 500 responses carry no detail; serve(deps, bind) with wsgiref.simple_server,
+      binding the host and port of SCHEDULER_INTAKE_BIND (default 0.0.0.0:8085).
+      Tests: T/test_scheduler_intake_http.py calling the WSGI app with wsgiref.util.setup_testing_defaults
+      environs: 202, 200, 401, 413, 422, 503; caplog never contains the secret or signature; serve
+      with an injected server factory receives host 0.0.0.0 and port 8085 by default.
+      Requirements: R16.1, R16.2, R16.3, R16.6. Follow the rules at the top of this file.
+
+  t31-target-reader:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-pg-store]
+    description: "Postgres target reader (tasks.md step 31)"
+    prompt: |
+      Create S/adapters/__init__.py and S/adapters/target_reader.py with PgTargetReader implementing
+      the TargetReader Protocol in necromancer_worker/resolver/targets.py (read it for TargetRef and
+      SubunitApproval fields) over web-panel's public.targets (id, owner_id, type, identifier,
+      ror_id, subunit_selection, active, journal_space_id) and public.subunit_approvals (target_id,
+      decision, decided_by, decided_at), as listed under "Interface assumptions" in design.md, as
+      necro_resolver.
+      Tests: T/test_scheduler_target_reader.py marked db, creating the web-panel stand-in tables with
+      those column names when missing: a target and an approval map to resolver's types; a missing
+      target returns None.
+      Requirements: R9.3. Follow the rules at the top of this file.
+
+  t32-code-pulse-ports:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t12-pg-store]
+    description: "Code-pulse ports: run level writer, paper store, critical cells (tasks.md step 32)"
+    prompt: |
+      Create S/adapters/run_level_writer.py (PgRunLevelWriter implementing code_pulse.ports.RunLevelWriter:
+      UPDATE public.runs SET achieved_level as necro_code_pulse), S/adapters/paper_store.py
+      (PgPaperStore implementing code_pulse.ports.PaperStore over public.papers and public.artifacts
+      as necro_code_pulse; add_code_data_url idempotent on normalized URL with source code) and
+      S/adapters/critical_cells.py (NoCriticalCells returning None). Read code_pulse/ports.py and
+      code_pulse/types.py for exact signatures and fields.
+      Tests: T/test_scheduler_adapters.py marked db where needed: the writer changes only
+      achieved_level; paper store reads and adds idempotently; NoCriticalCells returns None.
+      Requirements: R4.6, R19.4. Follow the rules at the top of this file.
+
+  t33-code-source:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t32-code-pulse-ports]
+    description: "Code-pulse port: code source (tasks.md step 33)"
+    prompt: |
+      Create S/adapters/code_source.py with ResolverCodeSource implementing code_pulse.ports.CodeSource
+      over resolver's GitAdapter, SwhAdapter, KaggleAdapter and ColabAdapter (read
+      resolver/adapters/*.py) and the main blob store: git addresses -> blobless clone and commit
+      history newest first via resolver's GitRunner ("git log --format=%H %cI"), default head;
+      Software Heritage addresses -> SwhAdapter snapshot; Kaggle and Drive Colab -> current version
+      with no commits; necro-intake://<intake_id>/code/ -> copy every object under
+      intake/<intake_id>/code/ from main into dest (names validated to stay under dest), current
+      version, no commits; checkout(fetched, sha, dest).
+      Tests: T/test_scheduler_code_source.py: a local git repository created in the test (skip if git
+      is missing) gives commits newest first, the head and a checkout at a commit; other address
+      kinds dispatch to resolver adapter fakes; an intake address with two synthetic files in a
+      MemoryBlobStore gives both files and no commits; an object name with ../ is refused.
+      Requirements: R4.2, R16.3. Follow the rules at the top of this file.
+
+  t34-wiring-resolver:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t31-target-reader, t25-target-check, t23-schedules, t16-registry]
+    description: "Resolver wiring (tasks.md step 34)"
+    prompt: |
+      Create S/wiring/resolver.py with wire(registry, env) registering lazy factories (deps built on
+      first use in the general pool only): resolver's ResolverDeps (PostgresResolverStore,
+      PgTargetReader, worker clients, the paper_texts store, sources from
+      necromancer_worker.mcp_sources.resolver_sources(mcp_sources.client_from_env(env)) when
+      importlib finds that module, else resolver's NotConfigured sources; never import
+      necromancer_mcp here) and register run_resolving for stage resolving, run_resolve_target and
+      run_institution_search as jobs, the target_check handler with resolver's refresh_target, and
+      delete_confidential_text as cleanup participant "resolver", all in the general pool; on a
+      resolved resolve_target result call schedules.first_due.
+      Tests: T/test_scheduler_wiring_resolver.py with an env pointing at fakes: registrations present
+      in general only; no factory runs until a handler is requested; without mcp_sources the
+      NotConfigured sources are used.
+      Requirements: R3.7, R3.8. Follow the rules at the top of this file.
+
+  t35-wiring-code-pulse:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t33-code-source, t34-wiring-resolver]
+    description: "Code-pulse wiring (tasks.md step 35)"
+    prompt: |
+      Create S/wiring/code_pulse.py with wire(registry, env) registering lazy factories: build
+      code-pulse's ports (PgPaperStore, ResolverCodeSource, registry.get_link_checker(),
+      registry.get_critical_cells(), PyPiClient as PackageIndex, PgRunLevelWriter, code-pulse's
+      finding sink adapted from registry.get_finding_sink(DbRole.CODE_PULSE), code-pulse's own store
+      and sandbox runner as its __main__ builds them; read code_pulse/stage.py and __main__.py) and
+      register run_building_environment and run_running and code-pulse's cleanup function as
+      participant "code_pulse", all in the general pool.
+      Tests: T/test_scheduler_wiring_code_pulse.py with fakes: registrations present; the link
+      checker, critical-cell source and finding sink from the registry are the ones passed to
+      code-pulse.
+      Requirements: R19.4. Follow the rules at the top of this file.
+
+  t36-worker:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t22-cleanup, t24-catch-up, t27-ecosystem]
+    description: "Worker loop and heartbeats (tasks.md step 36)"
+    prompt: |
+      Create S/worker.py with run_worker(pool, deps, stop): claim through the store, route phase
+      route jobs with router.route and other phases with executor.execute; a daemon thread renews the
+      lease every SCHEDULER_LEASE_RENEW_S; SIGTERM/SIGINT handlers set stop, release the current job
+      within SCHEDULER_STOP_GRACE_S and mark the heartbeat stopped; heartbeats every
+      SCHEDULER_HEARTBEAT_S with private_key_configured (true only in verifier and repairer workers
+      whose key is set); general workers run schedules.tick, catch_up, digest_tick, the cleanup
+      sweep and the ecosystem_scan enqueue on their intervals; pool all refuses a Postgres store.
+      Tests: T/test_scheduler_worker.py with InMemorySchedulerStore and FakeClock-driven loops: two
+      workers drain a shared queue with no job run twice; a stopped worker's job is resumed by the
+      other; a worker that stops heartbeating shows stale after worker_stale_after; a general
+      worker's heartbeat never reports the private key.
+      Requirements: R1.3, R14.1, R14.2, R14.3, R14.4. Follow the rules at the top of this file.
+
+  t37-cli-compose:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t36-worker, t30-intake-http, t35-wiring-code-pulse]
+    force_approval: true
+    description: "CLI and compose services per pool (tasks.md step 37, edits docker-compose.yml)"
+    prompt: |
+      This step edits docker-compose.yml and needs human approval.
+      Create S/__main__.py with subcommands worker (pool from NECRO_WORKER_POOL, load_wiring,
+      run_worker), tick (one schedule tick), enqueue (--kind, --target-id, --paper-id, --level,
+      --source, --confidential, --payload-json; prints the EnqueueResult as JSON) and serve-intake;
+      main(argv, deps_factory) for tests. In docker-compose.yml, following design.md Decision 9 and
+      the pool table: set NECRO_WORKER_POOL=general on the existing worker service and add
+      worker-verifier and worker-repairer services from the same image and build (same
+      additional_contexts) with NECRO_WORKER_POOL verifier and repairer, plus an intake service
+      with command ["python", "-m", "necromancer_worker.scheduler", "serve-intake"],
+      SCHEDULER_INTAKE_BIND=0.0.0.0:8085, ports "127.0.0.1:8085:8085", no Docker socket, not on
+      necro_index or necro_control. Replace env_file on all four with an explicit environment
+      allow-list (NAME: ${NAME:-}) holding exactly the pool's DSNs, blob store variables and
+      secrets from the pool table, plus the non-secret variables the services already use
+      (NECRO_ENV, NECRO_LOG_LEVEL, SCHEDULER_*, NOTIFY_DIGEST_WINDOW, and the gate and sandbox
+      settings code-pulse's design lists for processes that run code-pulse); only worker-verifier
+      and worker-repairer get OPENAI_API_KEY_PUBLIC and OPENAI_API_KEY_PRIVATE; only
+      worker-verifier gets the reporter DSN, the NECRO_BLOB_REPORTS_* variables and
+      TELEGRAM_BOT_TOKEN; worker-repairer gets NECRO_BLOB_STORES=main and no paper_texts or
+      reports variable; worker and worker-repairer join necro_control, worker-verifier does not.
+      Keep every other service unchanged.
+      Tests: T/test_scheduler_cli.py (each subcommand dispatches with injected deps; enqueue prints
+      JSON) and T/test_scheduler_compose.py (parsed with yaml): the four services exist; no worker
+      or intake service has env_file; OPENAI_* appear only in worker-verifier and worker-repairer;
+      the general worker and intake have no NECRO_DB_URL_REPORTER, NECRO_DB_URL_VERIFIER,
+      NECRO_DB_URL_REPAIRER, NECRO_BLOB_REPORTS_* or TELEGRAM_BOT_TOKEN; worker-repairer has no
+      NECRO_DB_URL_* other than REPAIRER, CODE_PULSE and LINK_PULSE, no NECRO_BLOB_PAPER_TEXTS_*,
+      no NECRO_BLOB_REPORTS_*, and NECRO_BLOB_STORES main; intake publishes 127.0.0.1:8085:8085,
+      binds 0.0.0.0 inside, and has no socket mount.
+      Requirements: R3.1, R16.1, R16.9, R21.5. Follow the rules at the top of this file.
+
+  t38-end-to-end:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t37-cli-compose]
+    description: "End-to-end with fakes (tasks.md step 38)"
+    prompt: |
+      Create T/test_scheduler_end_to_end.py using InMemorySchedulerStore, a Registry with fake stage
+      handlers for every stage and job kind and a fake finding sink, and run_worker with pool all in
+      a test environment (NECRO_ENV=test): a level-2 code_pulse run whose running stage defers until
+      a fake verifier's claim_mapping job completes, finished by one worker; a link_pulse run; an
+      infrastructure failure ending check_failed with its check_failed_notice; a confidential
+      submission run (no paper until resolving) whose run-derived jobs are all confidential, ending
+      with recipe_learning, render_pdf and then confidential_cleanup calling every stub participant.
+      Requirements: R4.2, R8.2, R19.6, R20.6, R22.2, R23.4. Follow the rules at the top of this file.
+
+  t39-boundaries:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t38-end-to-end]
+    description: "Boundary tests (tasks.md step 39)"
+    prompt: |
+      Create T/test_scheduler_boundaries.py with ast over S: no import of openai or
+      necromancer_worker.model; only S/adapters/run_level_writer.py contains "achieved_level" in SQL
+      text (the migration aside); only S/cleanup.py deletes keys under logs/; only modules under
+      S/adapters and S/wiring import necromancer_worker.resolver or necromancer_worker.code_pulse at
+      runtime (S/registry.py may name code_pulse.ports inside an `if TYPE_CHECKING:` block only); no
+      module of S imports necromancer_mcp; no module reads OPENAI_API_KEY_PUBLIC or reads the value
+      of OPENAI_API_KEY_PRIVATE (S/config.py may test it for emptiness only). Fix any violation.
+      Requirements: R4.6, R16.9, R21.4. Follow the rules at the top of this file.
+
+  rf01-intake-target:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t39-boundaries]
+    description: "review-followup: store submission targets the way web-panel's targets table requires"
+    prompt: |
+      review-followup. Finding: intake inserts the submission target with identifier
+      'submission:<submission_id>', no submission_id and owner_id = the editor, but web-panel's
+      public.targets (web-panel design.md "Data model") requires submission_id set whenever
+      journal_space_id is set, has the unique key (journal_space_id, submission_id), and expects
+      identifier = submission_id and owner_id = journal_spaces.intake_owner_id. Web-panel owns that
+      table (X9), so the scheduler adapts. Fix the intake insert: type 'paper', identifier =
+      submission_id, submission_id set, journal_space_id set, owner_id =
+      journal_spaces.intake_owner_id, insert-or-reuse on (journal_space_id, submission_id). Keep the
+      editor_id check against journal_space_editors and keep p_requesting_account = the editor.
+      Update design.md "Journal submission intake" to match.
+      Tests: extend the intake tests: the inserted row satisfies web-panel's check
+      `(submission_id is null) = (journal_space_id is null)`, a replay reuses the row, owner_id is the
+      space's intake owner. Docstrings start with "Covers scheduler-events R16.7."
+      Requirements: R16.7. Follow the rules at the top of this file.
+
+  rf02-sink-critical-cells:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [rf01-intake-target]
+    description: "review-followup: align CardSink and the critical-cell source with the other specs"
+    prompt: |
+      review-followup. Findings: (1) scheduler's CardSink has write(card), but verifier, link-pulse,
+      repair-loop and reports all call add_finding(run_id, card). (2) scheduler ships its own
+      adapters/critical_cells.py, but X1 says scheduler writes no adapter for another spec's ports;
+      the verifier registers its PgCriticalCellSource through registry.critical_cells(factory).
+      Fix: rename the CardSink method to add_finding(run_id: str, card: Mapping[str, JsonValue]) ->
+      None in registry.py and every scheduler caller; delete adapters/critical_cells.py and read the
+      source only through registry.get_critical_cells() (NoCriticalCells when the verifier is not
+      wired). Update design.md "Registry and wiring" and the module map.
+      Tests: update T/test_scheduler_registry.py: a registered sink factory receives the caller's
+      DbRole and its add_finding is called; no module under scheduler/ defines a CriticalCellSource
+      implementation (ast). Docstrings start with "Covers scheduler-events R14.1." or
+      "Covers scheduler-events R23.1."
+      Requirements: R14.1, R23.1. Follow the rules at the top of this file.
