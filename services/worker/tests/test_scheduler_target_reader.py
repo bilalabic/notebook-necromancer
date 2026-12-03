@@ -22,11 +22,6 @@ from necromancer_worker.scheduler.adapters.target_reader import PgTargetReader
 
 Conn = psycopg.Connection[Any]
 
-_MATCHES_POLICY = (
-    "CREATE POLICY resolver_read ON public.subunit_author_matches FOR SELECT "
-    "TO necro_resolver USING (true)"
-)
-
 OWNER = uuid4()
 DECIDER = uuid4()
 
@@ -52,19 +47,16 @@ def _standins(conn: Conn) -> None:
 
 
 @contextmanager
-def _database(*, matches_policy: bool = True) -> Iterator[str]:
+def _database() -> Iterator[str]:
     """A migrated database with the stand-ins.
 
-    ``subunit_author_matches`` has row level security and no policy in the resolver migration, so
-    ``necro_resolver`` reads no row from it. ``matches_policy`` adds the select policy that is
-    still missing from the migrations (see the RLS test below).
+    ``subunit_author_matches`` is the resolver's own table: the engine RLS migration gives
+    ``necro_resolver`` its policies, so it reads the rows without further setup.
     """
     with fresh_database(os.environ["NECRO_TEST_DATABASE_URL"]) as url:
         with psycopg.connect(url) as conn:
             apply_migrations(conn)
             _standins(conn)
-            if matches_policy:
-                conn.execute(_MATCHES_POLICY)
         yield url
 
 
@@ -158,13 +150,14 @@ def test_approval_maps_decision_and_matched_authors() -> None:
 
 @pytest.mark.db
 def test_row_level_security_without_policy_hides_rows_from_the_resolver_role() -> None:
-    """The gap: web-panel enables RLS on its tables; the select grant alone shows no row.
+    """web-panel enables RLS on its tables; the select grant alone shows no row.
 
-    The resolver's own migration already enables RLS on ``subunit_author_matches`` with no
-    policy. The test then adds, one table at a time, the select policies that close the gap
-    (to be added in the migrations).
+    The engine RLS migration covers the resolver's own tables, ``subunit_author_matches``
+    included, so the matched authors are readable from the start. ``targets`` and
+    ``subunit_approvals`` are web-panel's: the test adds, one table at a time, the select
+    policies web-panel's migration owns.
     """
-    with _database(matches_policy=False) as url, psycopg.connect(url) as admin:
+    with _database() as url, psycopg.connect(url) as admin:
         target_id = _target(admin, "paper", "10.0000/synthetic-rls")
         admin.execute(
             "INSERT INTO public.subunit_approvals (target_id, decision, decided_by) "
@@ -190,14 +183,16 @@ def test_row_level_security_without_policy_hides_rows_from_the_resolver_role() -
         )
         admin.commit()
         with _resolver_reader(url) as reader:
-            # The approval is visible, the matched list is not.
-            assert reader.subunit_approval(target_id) == SubunitApproval(target_id, "approved")
+            # The approval is visible with its matched authors; the target row is still hidden.
+            assert reader.target(target_id) is None
+            assert reader.subunit_approval(target_id) == SubunitApproval(
+                target_id, "approved", ("A1",)
+            )
 
         admin.execute(
             "CREATE POLICY resolver_read ON public.targets FOR SELECT TO necro_resolver "
             "USING (true)"
         )
-        admin.execute(_MATCHES_POLICY)
         admin.commit()
         with _resolver_reader(url) as reader:
             assert reader.target(target_id) == TargetRef(

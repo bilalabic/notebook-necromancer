@@ -25,6 +25,7 @@ from necromancer_worker.code_pulse.ports import FetchedCode
 from necromancer_worker.code_pulse.snapshot import INTAKE_PREFIX, SnapshotNetworkError
 from necromancer_worker.code_pulse.types import Artifact, Commit
 from necromancer_worker.core.blobstore import BlobStore
+from necromancer_worker.mcp_sources.hosts import is_software_heritage_url
 from necromancer_worker.resolver.adapters.colab import ColabError, drive_file_id
 from necromancer_worker.resolver.adapters.git import GitRunner, GitRunnerError
 from necromancer_worker.resolver.adapters.kaggle import KaggleError, KaggleNotebook
@@ -38,7 +39,6 @@ _log = logging.getLogger(__name__)
 DEFAULT_PROTOCOLS: tuple[str, ...] = ("https", "http", "git")
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
 _INTAKE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-_SWH_HOST = "archive.softwareheritage.org"
 _KAGGLE_HOSTS = frozenset({"kaggle.com", "www.kaggle.com"})
 _COLAB_NOTEBOOK = "notebook.ipynb"
 
@@ -119,7 +119,7 @@ def _kaggle_ref(address: str) -> str | None:
 def _is_swh(address: str) -> bool:
     if address.startswith("swh:"):
         return True
-    return (urlsplit(address).hostname or "").lower() == _SWH_HOST
+    return is_software_heritage_url(address)
 
 
 class ResolverCodeSource:
