@@ -112,3 +112,18 @@ critical-cell honesty rule, or failing tests or CI; everything else is listed he
   land as one squash commit on top of main, so their PRs do not carry that file.
 - `.env.example` is closed to agents by the local permission rule `**/.env.*`; new settings go
   through `C:/Users/bilal/projects/KiroWeen/.env-additions.txt` and one command the owner runs.
+
+## necromancer-mcp (part 2: worker adapter)
+
+- `mcp_sources/resolver.py` `_work` leaves `ror_id` and supplementary URLs empty and sets
+  `publication_date_precision=None`, because the library does not return them yet. The
+  resolver's affiliation and supplementary-link steps get less data until it does.
+- `McpOpenAlexSource.work` falls back from DOI to arXiv id to OpenAlex id on `NotFound`: up to
+  three calls per work. Note this in the resolver design.
+- `_collect_works` reports a `NotFound` page as `SourceUnavailable("page_not_found")`. Check the
+  resolver design does not expect "author has no works" as an empty list.
+- `test_mcp_sources_boundaries.py` allow-lists `link_pulse.mcp_adapter`, `scheduler.wiring` and
+  `link_pulse.wiring`, which do not exist yet; those checks pass trivially until link-pulse and
+  scheduler-events land. Re-run them then.
+- The host-string scan checks string constants only; hosts built by concatenation or f-strings
+  are not caught.
