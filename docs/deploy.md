@@ -47,17 +47,66 @@ The first migration creates seven login roles without passwords (`necro_resolver
 alter role necro_resolver password '<new password>';
 ```
 
-The worker reads one connection string per role from `NECRO_DB_URL_RESOLVER`, `_LINK_PULSE`, `_CODE_PULSE`, `_REPAIRER`, `_VERIFIER`, `_REPORTER`, `_SCHEDULER`. Form (percent-encode special characters in the password):
+The worker reads one connection string per role from `NECRO_DB_URL_RESOLVER`, `_LINK_PULSE`, `_CODE_PULSE`, `_REPAIRER`, `_VERIFIER`, `_REPORTER`, `_SCHEDULER`.
+
+**Decision (2026-12-03): the engine connects through the Supavisor shared pooler in session mode.** It is reachable over IPv4 on the free plan, so the EC2 instance needs no IPv6 and the project needs no IPv4 add-on. Session mode (port 5432 on the pooler host) keeps one Postgres session per client connection, which the queue's `FOR UPDATE SKIP LOCKED` claims and per-session settings need. Never use transaction mode (port 6543). Form, with the user `<role>.<project-ref>` that the shared pooler requires for a custom role (percent-encode special characters in the password):
 
 ```
-postgresql://necro_resolver:<password>@db.gnwommlromhbsvigidej.supabase.co:5432/postgres?sslmode=require
+postgresql://necro_resolver.gnwommlromhbsvigidej:<password>@<pooler-host>:5432/postgres?sslmode=require
 ```
 
-The user must be the bare role name: `core.db.connect` refuses a DSN whose user differs from the role, and it sets `options` at connect time. That rules out the Supabase pooler (user `role.<project-ref>`, no `options` parameter), so the engine uses the direct host. That host resolves to IPv6 only unless the IPv4 add-on is bought (Supabase docs: [IPv4 and IPv6 compatibility](https://supabase.com/docs/guides/troubleshooting/supabase--your-network-ipv4-and-ipv6-compatibility-cHe3BP)). Step 4 therefore gives the EC2 instance an IPv6 address. Test it from the server: `getent ahostsv6 db.gnwommlromhbsvigidej.supabase.co` must print an address, and `psql` with one role's URL must connect (`select current_user;`).
+**[HUMAN]** Copy `<pooler-host>` (`aws-<index>-<region>.pooler.supabase.com`) from the dashboard: **Connect**, **Session pooler**. It cannot be derived from the region. Sources: Supabase docs, [Connect to your database](https://supabase.com/docs/guides/database/connecting-to-postgres) ("Shared pooler, session mode" and "Endpoints and IP versions").
+
+**Blocker until the worker accepts it.** `core.db.connect` on `main` refuses a DSN whose user is not exactly the role name, and it sends `TimeZone` and `statement_timeout` as the `options` startup parameter, which connection poolers commonly reject. Before the engine can start on EC2, `services/worker` needs one change, routed to the orchestrator session that owns it (section 8): accept the user `<role>` or `<role>.<20-letter project ref>`, and apply the time zone and statement timeout with `SET` statements after connecting instead of through `options`. Until then, use the pooler URLs only to test the roles with `psql`.
+
+Test from the server: `psql` with one role's URL must connect and `select current_user;` must print the bare role name.
 
 ### 1b. Storage buckets
 
-**[HUMAN]** Storage: create two private buckets, `main` and `reports`. Storage, S3 connection: create an S3 access key. The page shows the endpoint and region for `NECRO_BLOB_MAIN_S3_ENDPOINT`, `NECRO_BLOB_MAIN_S3_REGION`, `NECRO_BLOB_REPORTS_*`; set `NECRO_BLOB_MAIN_BACKEND=s3` and `NECRO_BLOB_REPORTS_BACKEND=s3`, buckets `main` and `reports`. Open question: worker-foundation wants separate credentials per store, and a Supabase project has one S3 key scope for all buckets. The `paper_texts` store (target numbers) needs credentials that the repairer never holds, so it should live in a separate AWS S3 bucket with its own IAM user, not in Supabase Storage.
+**[HUMAN]** Supabase Storage: create two private buckets, `main` and `reports`. Storage, S3 connection: create **two** S3 access keys, one for each store. `core.settings` refuses two stores that share an access key id, so one key for both makes the worker stop at start. The page shows the endpoint and region for `NECRO_BLOB_MAIN_S3_ENDPOINT`, `NECRO_BLOB_MAIN_S3_REGION` and `NECRO_BLOB_REPORTS_*`; set `NECRO_BLOB_MAIN_BACKEND=s3` and `NECRO_BLOB_REPORTS_BACKEND=s3`, buckets `main` and `reports`.
+
+Limit: every Supabase Storage key reaches every bucket of the project. The `main` key, which the repairer holds, can therefore also read `reports`, while the reports design (R18.3) keeps the repairer away from the resurrection documents. Moving `reports` to its own AWS S3 bucket with the same recipe as 1c closes that gap; until you decide, it is an open item (section 8).
+
+### 1c. The `paper_texts` store: a separate AWS S3 bucket
+
+**Decision (2026-12-03): `paper_texts` lives in its own private AWS S3 bucket** with its own IAM user, lifecycle and deletion policy, not in Supabase Storage. The store holds paper texts and confidential manuscripts, which can carry target numbers; only the resolver, the verifier and the intake may hold its credentials, never the repairer (resolver R10.4, R10.5).
+
+`scripts/deploy/aws_paper_texts.py` prints the documents for one bucket. It calls no AWS API:
+
+```powershell
+python scripts/deploy/aws_paper_texts.py --bucket <bucket-name> --account-id <12-digit id> --out-dir paper-texts-aws
+```
+
+| File | What it sets |
+| --- | --- |
+| `bucket-policy.json` | refuses any request that is not over TLS, and any `PutObject` that names a server-side encryption other than SSE-S3 |
+| `lifecycle.json` | `intake/` objects (confidential manuscripts) expire after 7 days as a backstop: the confidential cleanup job deletes them right after the run (scheduler-events R16.8, R20), and this rule catches a cleanup that failed. Incomplete multipart uploads are aborted after 1 day. Paper texts under `<paper_id>/` do not expire: the verifier reads them again on a later check |
+| `iam-policy.json` | the store's IAM user may list this bucket and get, put and delete its objects, nothing else |
+
+Deletion policy: versioning stays **off**, so a delete removes the only copy. That is what makes the confidential deletion real; with versioning on, a deleted manuscript would survive as a noncurrent version. Default encryption is SSE-S3. Block Public Access is on for all four settings, and ACLs are disabled (bucket owner enforced).
+
+**[HUMAN]** In AWS CloudShell (same region as the EC2 instance), after uploading the three files:
+
+```bash
+B=<bucket-name>; R=<region>
+aws s3api create-bucket --bucket "$B" --region "$R" --create-bucket-configuration LocationConstraint="$R"
+aws s3api put-public-access-block --bucket "$B" --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-ownership-controls --bucket "$B" --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerEnforced}]'
+aws s3api put-bucket-encryption --bucket "$B" --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+aws s3api put-bucket-policy --bucket "$B" --policy file://bucket-policy.json
+aws s3api put-bucket-lifecycle-configuration --bucket "$B" --lifecycle-configuration file://lifecycle.json
+aws iam create-user --user-name necro-paper-texts
+aws iam put-user-policy --user-name necro-paper-texts --policy-name necro-paper-texts-bucket --policy-document file://iam-policy.json
+aws iam create-access-key --user-name necro-paper-texts
+```
+
+In `us-east-1`, leave out `--create-bucket-configuration`. Put the access key straight into the server's `.env` (or SSM) and nowhere else; CloudShell shows it once.
+
+Worker settings: `NECRO_BLOB_STORES=main,reports,paper_texts`, `NECRO_BLOB_PAPER_TEXTS_BACKEND=s3`, `NECRO_BLOB_PAPER_TEXTS_S3_ENDPOINT=https://s3.<region>.amazonaws.com`, `NECRO_BLOB_PAPER_TEXTS_S3_REGION=<region>`, `NECRO_BLOB_PAPER_TEXTS_S3_BUCKET=<bucket-name>`, `NECRO_BLOB_PAPER_TEXTS_S3_ACCESS_KEY_ID`, `NECRO_BLOB_PAPER_TEXTS_S3_SECRET_ACCESS_KEY`. Only the general and verifier pools may receive the last two (scheduler-events pool table); the repairer pool never does.
+
+Verify: `aws s3api get-bucket-versioning --bucket "$B"` prints nothing (never enabled); `aws s3api get-public-access-block --bucket "$B"` shows four `true`; an unsigned `curl https://$B.s3.$R.amazonaws.com/` returns `AccessDenied`.
+
+Undo: `aws s3 rb s3://$B --force` deletes the bucket and every object in it, for good; `aws iam delete-access-key`, `delete-user-policy`, `delete-user` remove the user.
 
 ## 2. Supabase Auth
 
@@ -111,7 +160,7 @@ Verify: the production URL loads `/explore`; `/p/<unknown id>` returns 404. Roll
 | Type | t4g.large (2 vCPU, 8 GB, arm64) |
 | Root volume | 40 GiB gp3, encrypted (Docker images, the `necro_envs` and `necro_runs` volumes, and build cache; raise it if `df -h /` passes 70%) |
 | Key pair | an ed25519 key pair you hold |
-| Network | a subnet with an IPv6 CIDR: VPC, Actions, Edit CIDRs, add IPv6; subnet, edit IPv6 CIDRs; route table, add `::/0` to the internet gateway; instance, auto-assign IPv6 on. Keep auto-assign public IPv4 on (GitHub, PyPI and OpenAI are reached over IPv4) |
+| Network | the default VPC and subnet, auto-assign public IPv4 on. No IPv6 is needed: the engine reaches Supabase through the session pooler over IPv4 (1a) |
 | Security group | inbound: SSH (TCP 22) from your IP as `/32`, nothing else. Outbound: allow all |
 | IAM instance profile | only when using SSM for the `.env`: the policy below |
 
@@ -173,10 +222,10 @@ python scripts/deploy/seed/reports_seed.py import --file reports-export.json    
 python scripts/deploy/seed/reports_seed.py import --file reports-export.json --apply
 ```
 
-**2. Demo paper metadata** (`scripts/deploy/seed/demo_papers.json`): title, DOI, arXiv id and publication date of the nine papers in `docs/demo-papers.md`. Papers already loaded by step 1 are left as they are. The others have no run and no report, so the panel's `paper_status` shows them as "Not checked yet" until the engine runs them. A file of this kind can only contain the `papers` table; the importer refuses anything else. Repositories and venues are kept in the file's `reference` list only, because `papers` has no such columns and the resolver discovers the code link itself. The roadmap speaks of 30 demo papers; `docs/demo-papers.md` lists nine.
+**2. Demo paper metadata** (`scripts/deploy/seed/demo_papers.json`): title, DOI, arXiv id and publication date of the nine papers in `docs/demo-papers.md`. Papers already loaded by step 1 are left as they are. The others have no run and no report, so the panel's `paper_status` shows them as "Not checked yet" until the engine runs them. A file of this kind can only contain the `papers` table; the importer refuses anything else. Repositories and venues are kept in the file's `reference` list only, because `papers` has no such columns and the resolver discovers the code link itself. Decision (2026-12-03): the board starts with these nine curated papers; more are added only if time allows after the E2E pass.
 
 ```powershell
-# SEED_TARGET_DB_URL: the project's direct URL as the postgres user (psql runs from your machine, so it needs IPv6 or the IPv4 add-on; otherwise run it on the EC2 box)
+# SEED_TARGET_DB_URL: the session pooler URL as the postgres user, postgresql://postgres.gnwommlromhbsvigidej:<password>@<pooler-host>:5432/postgres (IPv4, works from your machine)
 python scripts/deploy/seed/reports_seed.py import --demo-papers            # dry run
 python scripts/deploy/seed/reports_seed.py import --demo-papers --apply
 ```
@@ -191,12 +240,14 @@ Undo: the demo papers are removable with `delete from public.papers where doi in
 | --- | --- | --- |
 | 1 | Supabase | access token, `postgres` password |
 | 2 | Supabase SQL editor | `alter role ... password` for seven roles (1a) |
-| 3 | Supabase Storage | buckets `main`, `reports`; S3 key (1b); decision on `paper_texts` |
+| 3 | Supabase Storage, AWS | buckets `main`, `reports` and two S3 keys (1b); the `paper_texts` bucket and IAM user in AWS CloudShell (1c); copy the session pooler host (1a) |
 | 4 | Supabase Auth | site URL, redirect URLs, GitHub and Google OAuth apps, SMTP (2) |
 | 5 | ORCID | public API client with the redirect URI (2) |
 | 6 | Vercel | token; GitHub app for the repository; first production deploy (3) |
-| 7 | AWS | launch the instance with IPv6, security group, key pair; optional IAM role for SSM; the 150 USD budget alert (4) |
+| 7 | AWS | launch the instance (default VPC, IPv4), security group, key pair; optional IAM role for SSM; the 150 USD budget alert (4) |
 | 8 | Your shell | export the variables named in each step; nothing is stored in the repository |
+
+None of these steps blocks tonight's work: the plans are built and tested against local databases, and the E2E job runs in GitHub Actions. They are needed only for the deploy itself.
 
 ## 7. Secrets and where each lives
 
@@ -207,11 +258,12 @@ Undo: the demo papers are removable with `delete from public.papers where doi in
 | `SUPABASE_SERVICE_ROLE_KEY`, `ORCID_CLIENT_SECRET`, `REMOVAL_IP_SALT` | panel, server only | Vercel (sensitive) |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL` | panel, browser | Vercel (plain) |
 | `NECRO_DB_URL_*`, `NECRO_BLOB_*`, `OPENAI_*`, `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, notification secrets | worker | server `.env` (mode 600) or SSM |
+| `NECRO_BLOB_PAPER_TEXTS_S3_ACCESS_KEY_ID`, `NECRO_BLOB_PAPER_TEXTS_S3_SECRET_ACCESS_KEY` | general and verifier pools, never the repairer | server `.env` (mode 600) or SSM |
 | `SEED_SOURCE_DB_URL`, `SEED_TARGET_DB_URL` | `reports_seed.py` | your shell |
 
 ## 8. Open items
 
-- `core.db` rejects pooler logins, so the engine needs IPv6 or the paid IPv4 add-on (1a). Allowing the Supavisor session pooler needs a change in `services/worker` (accept `role.<ref>` users, drop `options` from the connection) and is not part of this plan.
-- The Supabase Storage S3 key cannot separate `paper_texts` from `main` and `reports` (1b).
+- **For the orchestrator session (worker-foundation owner), blocks starting the engine on EC2:** `core.db.connect` must accept the Supavisor session pooler (1a). Change: accept a DSN user of `<role>` or `<role>.<project ref>` (20 lowercase letters), and set `TimeZone` and `statement_timeout` with `SET` after connecting instead of the `options` startup parameter. Covers worker-foundation's DSN-per-role rule unchanged: the role is still checked, only the pooler's suffix is allowed.
+- `reports` shares Supabase Storage with `main`, so the repairer's `main` key can read it (1b). Decide whether `reports` moves to its own AWS S3 bucket with the 1c recipe.
 - The worker and pool services (scheduler-events) and the gate and egress services (PR #7) are not on `main`; the unit and override were validated against PR #7's compose file, not run.
 - None of the scripts has talked to the live Supabase project, Vercel or AWS; the Vercel REST calls and the Supabase CLI flags follow the vendors' current documentation and `--help` output.
