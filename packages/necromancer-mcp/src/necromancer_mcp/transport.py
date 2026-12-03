@@ -287,6 +287,18 @@ class Fetcher:
         """GET and decode JSON; a body that is not JSON is `unexpected_response` (R9.1)."""
         return self._run(source, "GET", url, params, headers, self._policy.timeout_s, _read_json)
 
+    def get_json_linked(
+        self,
+        source: str,
+        url: str,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> FetchOutcome[tuple[JsonValue, str | None]]:
+        """GET JSON and also return the `rel="next"` URL of the Link header, if any."""
+        return self._run(
+            source, "GET", url, params, headers, self._policy.timeout_s, _read_json_linked
+        )
+
     def get_text(
         self, source: str, url: str, params: Mapping[str, str] | None = None
     ) -> FetchOutcome[str]:
@@ -328,6 +340,12 @@ class Fetcher:
 def _read_json(response: httpx.Response) -> JsonValue:
     result: JsonValue = json.loads(response.read())
     return result
+
+
+def _read_json_linked(response: httpx.Response) -> tuple[JsonValue, str | None]:
+    value: JsonValue = json.loads(response.read())
+    nxt = response.links.get("next")
+    return value, (nxt.get("url") if nxt else None)
 
 
 def _read_text(response: httpx.Response) -> str:
