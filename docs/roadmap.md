@@ -184,7 +184,7 @@ Crew skills live under `~/.kiro/crew/skills/<name>/SKILL.md`; the front matter h
 | `paper-scout` | On demand | Demo paper selection criteria and the candidate table format |
 | `spec-to-issues` | On demand | Turning spec tasks into labeled GitHub issues |
 | `report-voice` | On demand | Report tone: no blame, evidence first, short |
-| `kiroween-submit` | Triggered (`submit`, `devpost`) | The submission checklist |
+| `kiroween-submission` | Triggered (`submit`, `devpost`) | The submission checklist |
 
 ### MCP
 
@@ -467,7 +467,7 @@ Two lanes: the **Human** decides, writes specs and reviews; **Crew** executes an
 | **13:00–15:00** | **Video:** script and voice-over | Keeps the demo environment stable; heartbeats watch | Script ready |
 | **15:00–16:00** | Move the engine to AWS EC2 | — | Live engine on the server |
 | **16:00–18:00** | **Video:** recording and editing | — | 3-minute video |
-| **18:00–20:00** | Devpost text, blog post, social post, screenshots | Runs the `kiroween-submit` checklist | Everything drafted |
+| **18:00–20:00** | Devpost text, blog post, social post, screenshots | Runs the `kiroween-submission` checklist | Everything drafted |
 | **20:00–23:00** | Final pass: live URL, credentials, licenses, `/.kiro` check; **submit** | Final health check | **Submitted** |
 | **23:00–01:00** | Buffer: fix and resubmit if anything goes wrong | — | — |
 
