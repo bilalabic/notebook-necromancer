@@ -1,14 +1,21 @@
-"""Report sections. Covers reports R1, R2.
+"""Report sections. Covers reports R1, R2, R6, R7.
 
-``summary`` is pure: it reads only ``ReportInputs`` and uses ``labels.py`` for all
-paper-state wording.
+The builders are pure: ``summary`` reads only ``ReportInputs`` and uses ``labels.py`` for all
+paper-state wording; ``environment_section`` and ``links_section`` read only their arguments.
+Every free-text field that can carry a notebook value is masked with ``masking.mask_text``.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from necromancer_worker.core.stage import JsonValue
 from necromancer_worker.reports.labels import level_label, public_label, status_text
+from necromancer_worker.reports.masking import mask_text
 from necromancer_worker.reports.types import (
+    EnvironmentView,
+    LinkState,
+    LinkView,
     OverallStatus,
     ReportInputs,
     RunOutcome,
@@ -112,4 +119,89 @@ def _latest_code_pulse(previous: StoredReport | None) -> JsonValue:
         "public_label": previous.public_label or public_label(None),
         "reason_code": previous.reason_code,
         "checked_at": previous.checked_at.isoformat(),
+    }
+
+
+NO_VERIFIED_ENVIRONMENT = "no verified environment"
+CODE_LINK_NOT_FOUND_TEXT = "code link not found"
+INSTALL_PATHS = ("pinned_to_publication_date", "unpinned", "repaired")
+RECOVERY_SOURCES = ("wayback", "zenodo", "figshare", "software_heritage")
+_LINK_GROUP_ORDER = (
+    LinkState.ALIVE,
+    LinkState.RECOVERED,
+    LinkState.DEAD,
+    LinkState.COULD_NOT_CHECK,
+)
+
+
+def environment_section(env: EnvironmentView | None, achieved: int | None) -> JsonValue:
+    """Build the Environment section (R6).
+
+    Packages are listed only when the run executed at level 1 or higher; below that the
+    section states "no verified environment" and lists no package as working.
+    """
+    if env is None or achieved is None or achieved < 1:
+        return {
+            "verified": False,
+            "note": NO_VERIFIED_ENVIRONMENT,
+            "packages": [],
+            "packages_text": "",
+        }
+    if env.install_path is not None and env.install_path not in INSTALL_PATHS:
+        raise ValueError(f"unknown install path: {env.install_path}")
+    pairs = [
+        (mask_text(name), mask_text(version)) for name, version in sorted(env.packages.items())
+    ]
+    packages: list[JsonValue] = [{"name": n, "version": v} for n, v in pairs]
+    result: dict[str, JsonValue] = {
+        "verified": True,
+        "packages": packages,
+        "packages_text": "\n".join(f"{n}=={v}" for n, v in pairs),
+        "note": None,
+    }
+    if env.python_version is not None:
+        result["python_version"] = mask_text(env.python_version)
+    if env.install_path is not None:
+        result["install_path"] = env.install_path
+    return result
+
+
+def _link_entry(link: LinkView) -> dict[str, JsonValue]:
+    entry: dict[str, JsonValue] = {
+        "url": mask_text(link.url),
+        "state": link.state.value,
+        "kind": link.kind,
+    }
+    if link.state is LinkState.RECOVERED:
+        if not link.recovered_url or link.recovery_source not in RECOVERY_SOURCES:
+            raise ValueError("a recovered link needs its new address and a known source")
+        entry["recovered_address"] = mask_text(link.recovered_url)
+        entry["recovery_source"] = link.recovery_source
+    elif link.state is LinkState.COULD_NOT_CHECK:
+        entry["outage_service"] = mask_text(link.outage_service) if link.outage_service else None
+        entry["outage_time"] = link.outage_at.isoformat() if link.outage_at else None
+    elif link.outage_service:
+        raise ValueError("an outage of an external service is never reported as another state")
+    return entry
+
+
+def links_section(links: Sequence[LinkView], code_link_not_found: bool) -> JsonValue:
+    """Build the Links section (R7).
+
+    ``checked`` lists every link; ``groups`` keeps ``dead`` and ``could_not_check`` apart.
+    """
+    entries = sorted(
+        ((_LINK_GROUP_ORDER.index(link.state), _link_entry(link)) for link in links),
+        key=lambda pair: (pair[0], str(pair[1]["url"])),
+    )
+    checked: list[JsonValue] = [entry for _, entry in entries]
+    groups: dict[str, JsonValue] = {
+        state.value: [entry for rank, entry in entries if rank == index]
+        for index, state in enumerate(_LINK_GROUP_ORDER)
+    }
+    return {
+        "checked": checked,
+        "groups": groups,
+        "code_link_not_found": code_link_not_found,
+        "code_link_note": CODE_LINK_NOT_FOUND_TEXT if code_link_not_found else None,
     }
