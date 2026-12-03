@@ -153,6 +153,44 @@ def test_check_constraints_reject_bad_values(db_conn: psycopg.Connection[Any]) -
             )
 
 
+def test_repair_runs_outcome_columns(db_conn: psycopg.Connection[Any]) -> None:
+    """Covers repair-loop R1.8, R18.5: error_class, not_before and fix_attempt_ids exist."""
+    rows = db_conn.execute(
+        "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+        "WHERE table_schema = 'engine' AND table_name = 'repair_runs' "
+        "AND column_name IN ('error_class', 'not_before', 'fix_attempt_ids')"
+    ).fetchall()
+    assert {r[0]: (r[1], r[2]) for r in rows} == {
+        "error_class": ("text", "YES"),
+        "not_before": ("timestamp with time zone", "YES"),
+        "fix_attempt_ids": ("ARRAY", "NO"),
+    }
+    db_conn.execute(f"INSERT INTO engine.repair_runs (run_id) VALUES ('{RUN_ID}')")
+    row = db_conn.execute("SELECT fix_attempt_ids FROM engine.repair_runs").fetchone()
+    assert row == ([],)
+    with as_role(db_conn, "necro_repairer"):
+        db_conn.execute(
+            "UPDATE engine.repair_runs SET outcome = 'failed', error_class = 'infrastructure'"
+        )
+        db_conn.execute(
+            "UPDATE engine.repair_runs SET outcome = 'deferred', error_class = NULL, "
+            "not_before = now()"
+        )
+
+
+def test_repair_runs_outcome_columns_are_checked(db_conn: psycopg.Connection[Any]) -> None:
+    """Covers repair-loop R1.8: error_class is one of the four classes and only on failed."""
+    db_conn.execute(f"INSERT INTO engine.repair_runs (run_id) VALUES ('{RUN_ID}')")
+    for statement in (
+        "UPDATE engine.repair_runs SET outcome = 'failed', error_class = 'other'",
+        "UPDATE engine.repair_runs SET outcome = 'repaired', error_class = 'code'",
+        "UPDATE engine.repair_runs SET outcome = 'repaired', not_before = now()",
+        "UPDATE engine.repair_runs SET error_class = 'code'",
+    ):
+        with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
+            db_conn.execute(statement)
+
+
 def test_works_in_sandbox_requires_execution_id(db_conn: psycopg.Connection[Any]) -> None:
     """Covers repair-loop R9.3."""
     with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():

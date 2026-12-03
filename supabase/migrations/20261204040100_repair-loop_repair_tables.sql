@@ -50,8 +50,18 @@ create table engine.repair_runs (
     outcome text,
     reason_code text,
     limit_hit text,
+    -- The rest of the stage result: why a failed run failed, when a deferred run may start
+    -- again, and the attempts that fixed a repaired run (RepairOutcome).
+    error_class text check (error_class in (
+        'network_external', 'environment', 'code', 'infrastructure'
+    )),
+    not_before timestamptz,
+    fix_attempt_ids uuid[] not null default '{}'::uuid[],
     deletion_state text not null default 'none' check (deletion_state in ('none', 'pending', 'done')),
-    deleted_at timestamptz
+    deleted_at timestamptz,
+    -- Only a failed run carries an error class and only a deferred run carries not_before.
+    check (error_class is null or outcome is not distinct from 'failed'),
+    check (not_before is null or outcome is not distinct from 'deferred')
 );
 
 create table engine.repair_attempts (

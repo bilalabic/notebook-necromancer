@@ -20,6 +20,7 @@ from necromancer_worker.core.migrate import (
     apply_migrations,
     fresh_database,
 )
+from necromancer_worker.core.stage import ErrorClass
 from necromancer_worker.repair import pg_store as pg_store_module
 from necromancer_worker.repair.pg_store import PgRecipeStore, PgRepairStore
 from necromancer_worker.repair.ports import RecipeStore, RepairStore
@@ -310,6 +311,63 @@ def test_run_record_start_resume_finish(repair: PgRepairStore, clock: FakeClock)
     assert done.outcome == outcome
     with pytest.raises(KeyError):
         repair.finish_run(_rid(), outcome)
+
+
+@pytest.mark.db
+def test_run_record_round_trips_failed_deferred_and_repaired(
+    repair: PgRepairStore, clock: FakeClock
+) -> None:
+    """Covers repair-loop R1.8, R18.5: every outcome field reads back, so a failed or deferred
+    run does not look like a run without an outcome."""
+    not_before = datetime(2026, 1, 2, tzinfo=UTC)
+    run_a, run_b, run_c, run_d, run_e = (_rid() for _ in range(5))
+    attempt_ids = (_rid(), _rid())
+    outcomes = {
+        run_a: RepairOutcome(
+            OutcomeKind.FAILED, rounds_used=2, error_class=ErrorClass.NETWORK_EXTERNAL
+        ),
+        run_b: RepairOutcome(OutcomeKind.FAILED, error_class=ErrorClass.INFRASTRUCTURE),
+        run_c: RepairOutcome(OutcomeKind.DEFERRED, not_before=not_before),
+        run_d: RepairOutcome(
+            OutcomeKind.REPAIRED,
+            ReasonCode.FIX_TESTED,
+            rounds_used=3,
+            fix_attempt_ids=attempt_ids,
+        ),
+        run_e: RepairOutcome(OutcomeKind.DATA_MISSING, ReasonCode.DATA_UNAVAILABLE),
+    }
+    for run, outcome in outcomes.items():
+        repair.start_run(run, T0)
+        repair.finish_run(run, outcome)
+    for run, outcome in outcomes.items():
+        row = repair.start_run(run, T0)
+        assert row.outcome == outcome
+        assert row.ended_at == clock.now()
+        assert row.started_at == T0
+    failed = repair.start_run(run_a, T0).outcome
+    assert failed is not None and failed.error_class is ErrorClass.NETWORK_EXTERNAL
+    deferred = repair.start_run(run_c, T0).outcome
+    assert deferred is not None and deferred.not_before == not_before
+    repaired = repair.start_run(run_d, T0).outcome
+    assert repaired is not None and repaired.fix_attempt_ids == attempt_ids
+    # A run that has not finished has no outcome.
+    assert repair.start_run(_rid(), T0).outcome is None
+
+
+@pytest.mark.db
+def test_finish_run_replaces_the_previous_outcome_columns(repair: PgRepairStore) -> None:
+    """Covers repair-loop R1.8: a later outcome leaves nothing of an earlier one behind."""
+    run = _rid()
+    repair.start_run(run, T0)
+    repair.finish_run(run, RepairOutcome(OutcomeKind.DEFERRED, not_before=T0))
+    repaired = RepairOutcome(
+        OutcomeKind.REPAIRED, ReasonCode.FIX_TESTED, rounds_used=1, fix_attempt_ids=(_rid(),)
+    )
+    repair.finish_run(run, repaired)
+    assert repair.start_run(run, T0).outcome == repaired
+    failed = RepairOutcome(OutcomeKind.FAILED, error_class=ErrorClass.CODE)
+    repair.finish_run(run, failed)
+    assert repair.start_run(run, T0).outcome == failed
 
 
 @pytest.mark.db

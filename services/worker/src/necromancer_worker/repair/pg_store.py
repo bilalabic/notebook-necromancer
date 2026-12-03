@@ -26,6 +26,7 @@ import psycopg
 
 from necromancer_worker.core.clock import Clock, SystemClock
 from necromancer_worker.core.db import DbRole, connect
+from necromancer_worker.core.stage import ErrorClass
 from necromancer_worker.repair.ports import RepairRunRow
 from necromancer_worker.repair.types import (
     Attempt,
@@ -124,25 +125,42 @@ def _attempt_from_row(row: Sequence[Any]) -> Attempt:
     )
 
 
-def _outcome_from_columns(
-    kind: str | None, reason: str | None, rounds_used: int, limit_hit: str | None
-) -> RepairOutcome | None:
-    """Rebuild the stored part of an outcome.
+_RUN_COLUMNS = (
+    "run_id::text, started_at, ended_at, outcome, reason_code, rounds_used, limit_hit, "
+    "error_class, not_before, fix_attempt_ids::text[]"
+)
 
-    ``error_class``, ``not_before`` and ``fix_attempt_ids`` have no column, so a ``failed`` or
-    ``deferred`` outcome cannot be rebuilt and reads back as ``None`` (the row's ``ended_at``
-    still says that the repair ended).
-    """
+
+def _run_from_row(row: Sequence[Any]) -> RepairRunRow:
+    """Rebuild a ``RepairRunRow`` from the columns of ``_RUN_COLUMNS``."""
+    return RepairRunRow(
+        run_id=row[0],
+        started_at=row[1],
+        ended_at=row[2],
+        outcome=_outcome_from_columns(*row[3:]),
+    )
+
+
+def _outcome_from_columns(
+    kind: str | None,
+    reason: str | None,
+    rounds_used: int,
+    limit_hit: str | None,
+    error_class: str | None,
+    not_before: datetime | None,
+    fix_attempt_ids: Sequence[str] | None,
+) -> RepairOutcome | None:
+    """Rebuild the stored outcome of a run; ``None`` while the run has no outcome yet."""
     if kind is None:
         return None
-    outcome_kind = OutcomeKind(kind)
-    if outcome_kind in (OutcomeKind.FAILED, OutcomeKind.DEFERRED):
-        return None
     return RepairOutcome(
-        kind=outcome_kind,
+        kind=OutcomeKind(kind),
         reason_code=ReasonCode(reason) if reason is not None else None,
         rounds_used=rounds_used,
         limit_hit=LimitHit(limit_hit) if limit_hit is not None else None,
+        error_class=ErrorClass(error_class) if error_class is not None else None,
+        not_before=not_before,
+        fix_attempt_ids=tuple(fix_attempt_ids or ()),
     )
 
 
@@ -287,31 +305,29 @@ class PgRepairStore(_PgStore):
                 (run_id, started_at),
             )
             row = conn.execute(
-                "select run_id::text, started_at, ended_at, outcome, reason_code, rounds_used, "
-                "limit_hit from engine.repair_runs where run_id = %s::uuid",
+                f"select {_RUN_COLUMNS} from engine.repair_runs where run_id = %s::uuid",
                 (run_id,),
             ).fetchone()
         if row is None:
             raise RuntimeError("repair run row vanished")
-        return RepairRunRow(
-            run_id=row[0],
-            started_at=row[1],
-            ended_at=row[2],
-            outcome=_outcome_from_columns(row[3], row[4], row[5], row[6]),
-        )
+        return _run_from_row(row)
 
     def finish_run(self, run_id: str, outcome: RepairOutcome) -> None:
         """Record the outcome and the end time; ``KeyError`` for an unknown run."""
         with self._tx() as conn:
             cur = conn.execute(
                 "update engine.repair_runs set ended_at = %s, outcome = %s, reason_code = %s, "
-                "rounds_used = %s, limit_hit = %s where run_id = %s::uuid",
+                "rounds_used = %s, limit_hit = %s, error_class = %s, not_before = %s, "
+                "fix_attempt_ids = %s::uuid[] where run_id = %s::uuid",
                 (
                     self._clock.now(),
                     outcome.kind.value,
                     outcome.reason_code.value if outcome.reason_code is not None else None,
                     outcome.rounds_used,
                     outcome.limit_hit.value if outcome.limit_hit is not None else None,
+                    outcome.error_class.value if outcome.error_class is not None else None,
+                    outcome.not_before,
+                    list(outcome.fix_attempt_ids),
                     run_id,
                 ),
             )
