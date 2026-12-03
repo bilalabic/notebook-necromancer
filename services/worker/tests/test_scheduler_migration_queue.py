@@ -469,13 +469,13 @@ def test_authenticated_can_select_but_not_write(db_conn: Conn) -> None:
 
 
 def test_no_foreign_key_to_other_specs(db_conn: Conn) -> None:
-    """Covers scheduler-events R1.1."""
+    """Covers scheduler-events R1.1. Only run_stages -> runs and jobs.parent_job_id -> jobs."""
     rows = db_conn.execute(
         "SELECT conrelid::regclass::text, confrelid::regclass::text FROM pg_constraint "
         "WHERE contype = 'f' AND conrelid = ANY(%s::regclass[])",
         ([f"public.{t}" for t in PUBLIC_TABLES] + [f"engine.{t}" for t in ENGINE_TABLES],),
     ).fetchall()
-    assert [(str(a), str(b)) for a, b in rows] == [("run_stages", "runs")]
+    assert sorted((str(a), str(b)) for a, b in rows) == [("jobs", "jobs"), ("run_stages", "runs")]
 
 
 def _seed(conn: Conn) -> tuple[str, str]:

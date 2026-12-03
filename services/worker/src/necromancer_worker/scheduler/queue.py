@@ -46,7 +46,7 @@ JOB_COLUMNS: Final = (
     "id::text, kind, phase, status, request_source, requested_level, confidential, "
     "available_at, attempt_count, target_id::text, paper_id::text, run_id::text, "
     "requesting_account::text, journal_space_id::text, dedupe_key, payload, event_ids::text[], "
-    "lease_owner, lease_expires_at, first_claimed_at"
+    "lease_owner, lease_expires_at, first_claimed_at, parent_job_id::text"
 )
 
 # ``jobs.request_source`` is empty on run-derived jobs; the in-memory store calls them events.
@@ -80,6 +80,7 @@ def job_from_row(row: Sequence[Any]) -> Job:
         lease_owner,
         lease_expires_at,
         first_claimed_at,
+        parent_job_id,
     ) = row
     body: dict[str, JsonValue] = dict(payload) if isinstance(payload, dict) else {}
     if event_ids:
@@ -104,6 +105,7 @@ def job_from_row(row: Sequence[Any]) -> Job:
         lease_owner=lease_owner,
         lease_expires_at=lease_expires_at,
         first_claimed_at=first_claimed_at,
+        parent_job_id=parent_job_id,
     )
 
 
@@ -261,7 +263,8 @@ class QueueClient:
         """
         with self._conn.transaction():
             row = self._conn.execute(
-                "SELECT public.enqueue_job(%s, %s::uuid, %s::uuid, %s::int, %s, %s, %s, %s::uuid)",
+                "SELECT public.enqueue_job("
+                "%s, %s::uuid, %s::uuid, %s::int, %s, %s, %s, %s::uuid, %s::uuid)",
                 (
                     req.kind.value,
                     req.target_id,
@@ -271,6 +274,7 @@ class QueueClient:
                     req.confidential,
                     Jsonb(dict(req.payload)),
                     req.account_id,
+                    req.parent_job_id,
                 ),
             ).fetchone()
         if row is None or not isinstance(row[0], dict):

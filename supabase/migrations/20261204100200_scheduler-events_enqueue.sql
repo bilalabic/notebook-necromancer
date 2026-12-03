@@ -15,7 +15,8 @@ CREATE FUNCTION public.enqueue_job(
   p_source text DEFAULT 'panel',
   p_confidential boolean DEFAULT false,
   p_payload jsonb DEFAULT '{}',
-  p_requesting_account uuid DEFAULT NULL
+  p_requesting_account uuid DEFAULT NULL,
+  p_parent_job_id uuid DEFAULT NULL
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -49,6 +50,7 @@ DECLARE
   v_existing public.jobs;
   v_id uuid;
   v_phase text;
+  v_parent uuid;
 BEGIN
   -- Step 1: the caller. A subject in the JWT claims makes a signed-in (jwt) caller; without one
   -- the caller must be the engine's own role (R3.9).
@@ -150,6 +152,16 @@ BEGIN
     END IF;
   ELSIF p_target_id IS NULL AND p_paper_id IS NULL THEN
     RETURN jsonb_build_object('error', 'validation', 'field', 'target_id');
+  END IF;
+
+  -- A parent job (the job that enqueues this one, R3.6) is set by the engine only: a signed-in
+  -- caller's value is dropped, and an engine caller must name a job that exists.
+  IF NOT v_jwt THEN
+    v_parent := p_parent_job_id;
+    IF v_parent IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM public.jobs AS pj WHERE pj.id = v_parent) THEN
+      RETURN jsonb_build_object('error', 'validation', 'field', 'parent_job_id');
+    END IF;
   END IF;
 
   -- Step 3: ownership. A signed-in caller must own the target, and a paper must be linked to a
@@ -274,11 +286,11 @@ BEGIN
   END;
 
   INSERT INTO public.jobs (
-    kind, phase, status, target_id, paper_id, journal_space_id, request_source, requested_level,
-    confidential, requesting_account, priority, dedupe_key, available_at, reason,
+    kind, phase, status, target_id, paper_id, parent_job_id, journal_space_id, request_source,
+    requested_level, confidential, requesting_account, priority, dedupe_key, available_at, reason,
     earliest_run_at, event_ids, payload
   ) VALUES (
-    v_kind, v_phase, 'queued', p_target_id, p_paper_id, v_space, v_source, v_level,
+    v_kind, v_phase, 'queued', p_target_id, p_paper_id, v_parent, v_space, v_source, v_level,
     v_confidential, v_account, engine.job_priority(v_kind), v_key,
     COALESCE(v_earliest, v_now),
     CASE WHEN v_held THEN 'daily_limit' END,
@@ -304,8 +316,43 @@ END;
 $$;
 
 REVOKE EXECUTE ON FUNCTION
-  public.enqueue_job(text, uuid, uuid, int, text, boolean, jsonb, uuid)
+  public.enqueue_job(text, uuid, uuid, int, text, boolean, jsonb, uuid, uuid)
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION
-  public.enqueue_job(text, uuid, uuid, int, text, boolean, jsonb, uuid)
+  public.enqueue_job(text, uuid, uuid, int, text, boolean, jsonb, uuid, uuid)
   TO authenticated, necro_scheduler;
+
+-- ---------------------------------------------------------------------------------------------
+-- schedule catalog read
+-- ---------------------------------------------------------------------------------------------
+
+-- The schedule tick reads web-panel's public.targets, on which necro_scheduler has neither a
+-- grant nor a row level security policy. The rows reach it through this definer function instead
+-- of a wider table access: every target that is not a journal submission target (R22.4), with
+-- the active flag, both frequencies and whether the resolver awaits a sub-unit approval (R9.3).
+-- It is LANGUAGE plpgsql for the same reason as enqueue_job: public.targets is created by a later
+-- migration.
+CREATE FUNCTION engine.catalog_targets() RETURNS TABLE (
+  target_id uuid,
+  active boolean,
+  link_frequency text,
+  code_frequency text,
+  awaiting_approval boolean
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, engine
+AS $$
+BEGIN
+  RETURN QUERY
+  SELECT t.id, t.active, t.link_frequency, t.code_frequency,
+         COALESCE(r.awaiting_approval, false)
+  FROM public.targets AS t
+  LEFT JOIN public.target_resolutions AS r ON r.target_id = t.id
+  WHERE t.journal_space_id IS NULL;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION engine.catalog_targets() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION engine.catalog_targets() TO necro_scheduler;

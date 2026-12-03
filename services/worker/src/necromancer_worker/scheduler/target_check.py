@@ -6,9 +6,9 @@ A due target is refreshed through an injected callable (the resolver's ``refresh
 production, adapted at wiring time), then one run job of the due type (``link_pulse`` or
 ``code_pulse``, from the job payload ``run_type``) is enqueued for every linked paper whose
 ``papers.confidential`` flag is false. A confidential paper never gets a scheduled run (R22.4).
-Every run job names the ``target_check`` job as its parent through the payload key
-``parent_job_id`` and goes through the one enqueue API, so an open job of the same paper is
-reused instead of duplicated (R3.3).
+Every run job names the ``target_check`` job as its parent through the ``parent_job_id``
+field of the request (the ``jobs.parent_job_id`` column) and goes through the one enqueue API,
+so an open job of the same paper is reused instead of duplicated (R3.3).
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from necromancer_worker.scheduler.types import EnqueueRequest, JobKind, RequestS
 
 _log = logging.getLogger(__name__)
 
-PARENT_KEY: Final = "parent_job_id"
 _RUN_KINDS: Final[Mapping[str, JobKind]] = {
     "link_pulse": JobKind.LINK_PULSE,
     "code_pulse": JobKind.CODE_PULSE,
@@ -139,7 +138,7 @@ def make_target_check_handler(
                     source=RequestSource.SCHEDULE,
                     target_id=target_id,
                     paper_id=paper.paper_id,
-                    payload={PARENT_KEY: ctx.job_id},
+                    parent_job_id=ctx.job_id,
                 ),
                 now,
             )

@@ -203,6 +203,7 @@ class Job:
     lease_owner: str | None = None
     lease_expires_at: datetime | None = None
     first_claimed_at: datetime | None = None
+    parent_job_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +274,7 @@ class EnqueueRequest:
     run_id: str | None = None
     account_id: str | None = None
     journal_space_id: str | None = None
+    parent_job_id: str | None = None
     payload: Mapping[str, JsonValue] = field(default_factory=dict)
 
 

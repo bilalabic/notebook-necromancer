@@ -146,7 +146,8 @@ def validate_request(req: EnqueueRequest, caller: Caller) -> EnqueueRequest | Va
 
     A ``jwt`` caller (a signed-in user) may enqueue only ``CLIENT_KINDS``, only from the
     sources panel and crew, and only the payload of ``institution_search``; its requesting
-    account and journal space are dropped because the database derives them (R3.9). Run-derived
+    account, journal space and parent job are dropped because the database derives them or only
+    the engine sets them (R3.9). Run-derived
     kinds are refused for every caller (they go through the follow-up path).
     """
     try:
@@ -166,7 +167,7 @@ def validate_request(req: EnqueueRequest, caller: Caller) -> EnqueueRequest | Va
             return ValidationError("source", "a signed-in caller uses source panel or crew")
     current = replace(req, kind=kind, source=source)
     if caller == "jwt":
-        current = replace(current, account_id=None, journal_space_id=None)
+        current = replace(current, account_id=None, journal_space_id=None, parent_job_id=None)
     payload_error = _validate_payload(current, caller)
     if payload_error is not None:
         return payload_error

@@ -1,7 +1,9 @@
 -- scheduler-events queue tables (owner: scheduler-events spec).
 -- Row level security is on for the four public tables. The engine roles get policies that match
 -- their grants; web-panel adds the policies for anon and authenticated. target_id, paper_id and journal_space_id carry no foreign key: web-panel's tables
--- come later. Schema `engine` and the necro_* roles come from worker-foundation's first migration.
+-- come later. jobs.parent_job_id names the job that enqueued a job (a target_check job for the run
+-- jobs it creates, R3.6); it references public.jobs itself and is cleared when the parent is
+-- deleted. Schema `engine` and the necro_* roles come from worker-foundation's first migration.
 
 -- ---------------------------------------------------------------------------------------------
 -- public tables
@@ -21,7 +23,7 @@ CREATE TABLE public.jobs (
   target_id uuid,
   paper_id uuid,
   run_id uuid,
-  parent_job_id uuid,
+  parent_job_id uuid REFERENCES public.jobs (id) ON DELETE SET NULL,
   journal_space_id uuid,
   request_source text CHECK (request_source IN (
     'panel', 'schedule', 'event', 'catch_up', 'crew', 'submission'
@@ -43,7 +45,8 @@ CREATE TABLE public.jobs (
   payload jsonb NOT NULL DEFAULT '{}',
   result jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT jobs_not_own_parent CHECK (parent_job_id IS DISTINCT FROM id)
 );
 
 CREATE TABLE public.runs (

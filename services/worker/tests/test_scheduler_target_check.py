@@ -18,19 +18,26 @@ from necromancer_worker.scheduler.target_check import (
     PgTargetPapers,
     make_target_check_handler,
 )
-from necromancer_worker.scheduler.types import JobKind, JobStatus
+from necromancer_worker.scheduler.types import (
+    EnqueueRequest,
+    Job,
+    JobKind,
+    JobStatus,
+    RequestSource,
+)
 
 NOW = datetime(2026, 12, 3, 5, 0, tzinfo=UTC)
 TARGET = "target-1"
-JOB_ID = "job-parent"
 
 
-def make_ctx(run_type: object = "link_pulse", target_id: str | None = TARGET) -> StageContext:
+def make_ctx(
+    run_type: object = "link_pulse", target_id: str | None = TARGET, job_id: str = "job-1"
+) -> StageContext:
     payload: dict[str, JsonValue] = {} if run_type is None else {"run_type": str(run_type)}
     return StageContext(
         run_id="",
         paper_id="",
-        job_id=JOB_ID,
+        job_id=job_id,
         stage="queued",
         confidential=False,
         requested_level=1,
@@ -56,6 +63,25 @@ class Setup:
         self.papers = InMemoryTargetPapers()
         self.refreshed: list[str] = []
         self.handler = make_target_check_handler(self.refreshed.append, self.papers, self.store)
+        # The running target_check job, which every run job names as its parent.
+        parent = self.store.enqueue(
+            EnqueueRequest(
+                kind=JobKind.TARGET_CHECK,
+                source=RequestSource.SCHEDULE,
+                target_id=TARGET,
+                payload={"run_type": "link_pulse"},
+            ),
+            NOW,
+        )
+        assert parent.job_id is not None
+        self.parent_id = parent.job_id
+
+    def ctx(self, run_type: object = "link_pulse", target_id: str | None = TARGET) -> StageContext:
+        return make_ctx(run_type, target_id, job_id=self.parent_id)
+
+    def runs(self) -> tuple[Job, ...]:
+        """The run jobs the handler enqueued (every job but the parent)."""
+        return tuple(j for j in self.store.jobs() if j.id != self.parent_id)
 
 
 def test_one_job_per_public_paper_with_parent() -> None:
@@ -63,14 +89,26 @@ def test_one_job_per_public_paper_with_parent() -> None:
     s = Setup()
     s.papers.link(TARGET, "paper-a")
     s.papers.link(TARGET, "paper-b")
-    result = s.handler(make_ctx("link_pulse"))
+    result = s.handler(s.ctx("link_pulse"))
     assert result.outcome == "done"
     assert s.refreshed == [TARGET]
-    jobs = s.store.jobs()
+    jobs = s.runs()
     assert sorted(j.paper_id or "" for j in jobs) == ["paper-a", "paper-b"]
     assert all(j.kind is JobKind.LINK_PULSE for j in jobs)
-    assert all(j.payload.get("parent_job_id") == JOB_ID for j in jobs)
+    assert all(j.parent_job_id == s.parent_id for j in jobs)
+    # The parent is a column of the job, not a payload key.
+    assert all("parent_job_id" not in j.payload for j in jobs)
     assert result.details["enqueued"] == 2
+
+
+def test_a_parent_job_that_does_not_exist_is_refused() -> None:
+    """R3.5: the enqueue API refuses an unknown parent and the handler counts the refusal."""
+    s = Setup()
+    s.papers.link(TARGET, "paper-a")
+    result = s.handler(make_ctx("link_pulse", job_id="no-such-job"))
+    assert result.details["enqueued"] == 0
+    assert result.details["refused"] == 1
+    assert s.runs() == ()
 
 
 def test_no_job_for_a_confidential_paper() -> None:
@@ -78,8 +116,8 @@ def test_no_job_for_a_confidential_paper() -> None:
     s = Setup()
     s.papers.link(TARGET, "paper-public")
     s.papers.link(TARGET, "paper-secret", confidential=True)
-    result = s.handler(make_ctx("code_pulse"))
-    jobs = s.store.jobs()
+    result = s.handler(s.ctx("code_pulse"))
+    jobs = s.runs()
     assert [j.paper_id for j in jobs] == ["paper-public"]
     assert jobs[0].kind is JobKind.CODE_PULSE
     assert result.details["skipped_confidential"] == 1
@@ -89,9 +127,9 @@ def test_open_job_is_reused() -> None:
     """R3.3: a second check reuses the open run job of the paper."""
     s = Setup()
     s.papers.link(TARGET, "paper-a")
-    s.handler(make_ctx())
-    s.handler(make_ctx())
-    jobs = s.store.jobs()
+    s.handler(s.ctx())
+    s.handler(s.ctx())
+    jobs = s.runs()
     assert len(jobs) == 1
     assert jobs[0].status is JobStatus.QUEUED
 
@@ -99,14 +137,14 @@ def test_open_job_is_reused() -> None:
 def test_invalid_run_type_or_missing_target_does_nothing() -> None:
     s = Setup()
     s.papers.link(TARGET, "paper-a")
-    bad = s.handler(make_ctx("full_replication"))
-    none = s.handler(make_ctx(None))
-    missing = s.handler(make_ctx(target_id=None))
+    bad = s.handler(s.ctx("full_replication"))
+    none = s.handler(s.ctx(None))
+    missing = s.handler(s.ctx(target_id=None))
     assert bad.reason_code == "run_type_invalid"
     assert none.reason_code == "run_type_invalid"
     assert missing.reason_code == "target_missing"
     assert s.refreshed == []
-    assert s.store.jobs() == ()
+    assert s.runs() == ()
 
 
 def test_refresh_failure_enqueues_nothing() -> None:

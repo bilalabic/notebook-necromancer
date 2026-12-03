@@ -272,6 +272,8 @@ class InMemorySchedulerStore:
         if isinstance(checked, ValidationError):
             return EnqueueResult(status="refused", reason=f"validation:{checked.field}")
         req = checked
+        if req.parent_job_id is not None and req.parent_job_id not in self._jobs:
+            return EnqueueResult(status="refused", reason="validation:parent_job_id")
         target_space = self._target_space.get(req.target_id) if req.target_id else None
         space = target_space or req.journal_space_id
         paper_flag = self._paper_confidential.get(req.paper_id) if req.paper_id else None
@@ -312,6 +314,7 @@ class InMemorySchedulerStore:
             journal_space_id=space,
             dedupe_key=key,
             payload=dict(req.payload),
+            parent_job_id=req.parent_job_id,
         )
         self._jobs[job.id] = job
         return EnqueueResult(

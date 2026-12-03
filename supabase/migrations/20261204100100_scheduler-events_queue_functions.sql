@@ -377,7 +377,7 @@ BEGIN
     kind, phase, status, target_id, paper_id, run_id, parent_job_id, journal_space_id,
     requested_level, confidential, requesting_account, priority, dedupe_key, payload
   ) VALUES (
-    p_kind, v_phase, 'queued', v_run.target_id, v_run.paper_id, p_run_id, v_run.job_id,
+    p_kind, v_phase, 'queued', v_run.target_id, v_run.paper_id, p_run_id, v_parent.id,
     v_run.journal_space_id, v_run.requested_level, COALESCE(v_run.confidential, false),
     v_parent.requesting_account, engine.job_priority(p_kind), v_key,
     COALESCE(p_payload, '{}'::jsonb)

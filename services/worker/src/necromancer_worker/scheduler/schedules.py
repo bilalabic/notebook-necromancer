@@ -446,7 +446,11 @@ _LOCK_KEYS: Final[Mapping[str, int]] = {
 
 
 class PgTargetCatalog:
-    """``TargetCatalog`` over ``public.targets`` and ``public.target_resolutions`` (R9.3, R22.4)."""
+    """``TargetCatalog`` over ``engine.catalog_targets()`` (R9.3, R22.4).
+
+    The function is ``SECURITY DEFINER`` and reads ``public.targets`` and
+    ``public.target_resolutions`` for ``necro_scheduler``, which cannot read the tables.
+    """
 
     def __init__(self, conn: psycopg.Connection[Any]) -> None:
         self._conn = conn
@@ -455,11 +459,8 @@ class PgTargetCatalog:
         """Read every non-submission target in a short transaction."""
         with transaction(self._conn), self._conn.cursor() as cur:
             cur.execute(
-                "SELECT t.id::text, t.active, t.link_frequency, t.code_frequency, "
-                "COALESCE(r.awaiting_approval, false) "
-                "FROM public.targets t "
-                "LEFT JOIN public.target_resolutions r ON r.target_id = t.id "
-                "WHERE t.journal_space_id IS NULL"
+                "SELECT target_id::text, active, link_frequency, code_frequency, "
+                "awaiting_approval FROM engine.catalog_targets()"
             )
             return {
                 str(row[0]): TargetFacts(str(row[0]), bool(row[1]), row[2], row[3], bool(row[4]))

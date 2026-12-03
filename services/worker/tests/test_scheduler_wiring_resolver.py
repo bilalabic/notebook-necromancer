@@ -37,11 +37,19 @@ from necromancer_worker.resolver.store import StoredText
 from necromancer_worker.resolver.targets import TargetRef
 from necromancer_worker.scheduler.adapters.target_reader import PgTargetReader
 from necromancer_worker.scheduler.config import ClaimConfig
+from necromancer_worker.scheduler.enqueue import enqueue
 from necromancer_worker.scheduler.registry import Registry
 from necromancer_worker.scheduler.schedules import InMemoryScheduleStore
 from necromancer_worker.scheduler.store import InMemorySchedulerStore
 from necromancer_worker.scheduler.target_check import InMemoryTargetPapers
-from necromancer_worker.scheduler.types import CleanupTarget, JobKind, Pool, RunType
+from necromancer_worker.scheduler.types import (
+    CleanupTarget,
+    EnqueueRequest,
+    JobKind,
+    Pool,
+    RequestSource,
+    RunType,
+)
 from necromancer_worker.scheduler.wiring import resolver as wiring
 from necromancer_worker.scheduler.wiring.resolver import (
     RefreshError,
@@ -59,11 +67,12 @@ _RESOLVER_JOBS = (JobKind.RESOLVE_TARGET, JobKind.INSTITUTION_SEARCH, JobKind.TA
 def make_ctx(
     target_id: str | None = TARGET_ID,
     payload: Mapping[str, JsonValue] | None = None,
+    job_id: str | None = None,
 ) -> StageContext:
     return StageContext(
         run_id="",
         paper_id="",
-        job_id=str(uuid4()),
+        job_id=job_id or str(uuid4()),
         stage="queued",
         confidential=False,
         requested_level=1,
@@ -287,10 +296,23 @@ def test_target_check_refreshes_through_the_resolver(monkeypatch: pytest.MonkeyP
     )
     handler = registry.handler(Pool.GENERAL, JobKind.TARGET_CHECK, "general")
     assert handler is not None
-    result = handler(make_ctx(payload={"run_type": "link_pulse"}))
+    parent = enqueue(
+        jobs,
+        EnqueueRequest(
+            kind=JobKind.TARGET_CHECK,
+            source=RequestSource.SCHEDULE,
+            target_id=TARGET_ID,
+            payload={"run_type": "link_pulse"},
+        ),
+        NOW,
+    )
+    assert parent.job_id is not None
+    result = handler(make_ctx(payload={"run_type": "link_pulse"}, job_id=parent.job_id))
     assert result.outcome == "done"
     assert seen == [target]
-    assert [job.paper_id for job in jobs.jobs()] == ["paper-a"]
+    runs = [job for job in jobs.jobs() if job.kind is JobKind.LINK_PULSE]
+    assert [job.paper_id for job in runs] == ["paper-a"]
+    assert [job.parent_job_id for job in runs] == [parent.job_id]
 
 
 def test_refresh_raises_when_sources_are_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -23,7 +23,7 @@ pytestmark = pytest.mark.db
 Conn = psycopg.Connection[Any]
 Result = dict[str, Any]
 
-SIGNATURE = "public.enqueue_job(text, uuid, uuid, int, text, boolean, jsonb, uuid)"
+SIGNATURE = "public.enqueue_job(text, uuid, uuid, int, text, boolean, jsonb, uuid, uuid)"
 
 
 @contextmanager
@@ -58,11 +58,23 @@ def _enqueue(
     confidential: bool = False,
     payload: dict[str, Any] | None = None,
     account: str | None = None,
+    parent: str | None = None,
 ) -> Result:
     with _as(conn, role, sub):
         row = conn.execute(
-            "SELECT public.enqueue_job(%s, %s::uuid, %s::uuid, %s::int, %s, %s, %s, %s::uuid)",
-            (kind, target, paper, level, source, confidential, Jsonb(payload or {}), account),
+            "SELECT public.enqueue_job("
+            "%s, %s::uuid, %s::uuid, %s::int, %s, %s, %s, %s::uuid, %s::uuid)",
+            (
+                kind,
+                target,
+                paper,
+                level,
+                source,
+                confidential,
+                Jsonb(payload or {}),
+                account,
+                parent,
+            ),
         ).fetchone()
     assert row is not None
     result: Result = row[0]
@@ -622,3 +634,81 @@ def test_event_requests_append_their_event_ids_to_the_open_job(db_conn: Conn) ->
     assert second["job_id"] == first["job_id"]
     assert sorted(_job(db_conn, _job_id(first))["events"]) == sorted([first_event, second_event])
     assert _count_jobs(db_conn) == 1
+
+
+def _parent_of(conn: Conn, job_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT parent_job_id::text FROM public.jobs WHERE id = %s", (job_id,)
+    ).fetchone()
+    assert row is not None
+    return None if row[0] is None else str(row[0])
+
+
+def test_an_engine_job_stores_its_parent_in_the_column(db_conn: Conn) -> None:
+    """Covers scheduler-events R3.6. parent_job_id is a column, not a payload key."""
+    _standins(db_conn)
+    owner = _uuid()
+    target = _target(db_conn, owner)
+    paper = _paper(db_conn, target=target)
+    parent = _job_id(
+        _enqueue(db_conn, "target_check", target=target, payload={"run_type": "link_pulse"})
+    )
+    child = _enqueue(
+        db_conn, "link_pulse", target=target, paper=paper, source="schedule", parent=parent
+    )
+    assert _parent_of(db_conn, _job_id(child)) == parent
+    payload = db_conn.execute(
+        "SELECT payload FROM public.jobs WHERE id = %s", (_job_id(child),)
+    ).fetchone()
+    assert payload == ({},)
+    # A job without a parent keeps the column empty.
+    assert _parent_of(db_conn, parent) is None
+    # A duplicate request returns the open job unchanged.
+    again = _enqueue(
+        db_conn, "link_pulse", target=target, paper=paper, source="schedule", parent=parent
+    )
+    assert again["job_id"] == child["job_id"]
+
+
+def test_a_parent_that_does_not_exist_is_a_validation_error(db_conn: Conn) -> None:
+    """Covers scheduler-events R3.5. An unknown parent creates no row."""
+    _standins(db_conn)
+    result = _enqueue(db_conn, "link_pulse", paper=_uuid(), source="schedule", parent=_uuid())
+    _expect_validation(result, "parent_job_id")
+    assert _count_jobs(db_conn) == 0
+
+
+def test_a_signed_in_caller_cannot_set_a_parent(db_conn: Conn) -> None:
+    """Covers scheduler-events R3.9. The parent of a jwt caller's job is dropped."""
+    _standins(db_conn)
+    user = _uuid()
+    target = _target(db_conn, user)
+    paper = _paper(db_conn, target=target)
+    other_job = _job_id(
+        _enqueue(db_conn, "target_check", target=target, payload={"run_type": "link_pulse"})
+    )
+    result = _as_user(db_conn, user, "link_pulse", paper=paper, parent=other_job)
+    assert _parent_of(db_conn, _job_id(result)) is None
+
+
+def test_a_job_is_not_its_own_parent_and_a_deleted_parent_clears_the_column(
+    db_conn: Conn,
+) -> None:
+    """The constraint and the foreign key of jobs.parent_job_id."""
+    _standins(db_conn)
+    target = _target(db_conn, _uuid())
+    paper = _paper(db_conn, target=target)
+    parent = _job_id(
+        _enqueue(db_conn, "target_check", target=target, payload={"run_type": "link_pulse"})
+    )
+    child = _job_id(
+        _enqueue(
+            db_conn, "link_pulse", target=target, paper=paper, source="schedule", parent=parent
+        )
+    )
+    with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
+        db_conn.execute("UPDATE public.jobs SET parent_job_id = id WHERE id = %s", (child,))
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), db_conn.transaction():
+        db_conn.execute("UPDATE public.jobs SET parent_job_id = %s WHERE id = %s", (_uuid(), child))
+    db_conn.execute("DELETE FROM public.jobs WHERE id = %s", (parent,))
+    assert _parent_of(db_conn, child) is None

@@ -438,3 +438,30 @@ def test_heartbeat_pool_comes_from_the_role(rig: Rig) -> None:
         "SELECT pool FROM public.worker_heartbeats WHERE worker_id = 'g9'"
     ).fetchone()
     assert row == ("general",)
+
+
+def test_parent_job_is_stored_and_read_back_like_the_in_memory_store(rig: Rig) -> None:
+    """Covers scheduler-events R3.6. The request field reaches jobs.parent_job_id."""
+    store = _store(rig)
+    check = store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.TARGET_CHECK,
+            source=RequestSource.SCHEDULE,
+            target_id=P_TARGET,
+            payload={"run_type": "link_pulse"},
+        ),
+        rig.now,
+    )
+    assert check.job_id is not None
+    child = store.enqueue(_link(parent_job_id=check.job_id), rig.now)
+    assert child.job_id is not None
+    assert store.job(child.job_id).parent_job_id == check.job_id
+    assert store.job(check.job_id).parent_job_id is None
+    unknown = store.enqueue(
+        _link("aaaaaaaa-0000-4000-8000-0000000000b2", parent_job_id=str(uuid.uuid4())), rig.now
+    )
+    assert (unknown.status, unknown.reason, unknown.job_id) == (
+        "refused",
+        "validation:parent_job_id",
+        None,
+    )
