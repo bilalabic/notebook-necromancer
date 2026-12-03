@@ -5,6 +5,7 @@ name: notebook-necromancer
 
 services:
   # Queue consumer: resolver, link pulse, code pulse, repairer, verifier, reporter.
+  # The worker never mounts the Docker socket: it starts sandbox containers through `gate`.
   worker:
     build:
       context: ./services/worker
@@ -12,13 +13,55 @@ services:
     env_file:
       - path: .env
         required: false
+    environment:
+      NECRO_GATE_URL: http://gate:2375
+      NECRO_EGRESS_URL: http://egress:3128
     depends_on:
       sandbox:
         condition: service_completed_successfully
+      gate:
+        condition: service_started
+      egress:
+        condition: service_started
+    networks:
+      - necro_control
+      - default
+    volumes:
+      - necro_runs:/runs
+      - necro_envs:/envs
+      - necro_data:/data
     restart: unless-stopped
-    # Open decision for the code-pulse design: how the worker starts sandbox containers.
-    # Preference: no raw Docker socket in the worker; a restricted socket proxy that only
-    # allows container create/start/wait/logs/remove. Nothing is mounted until decided.
+    # How the worker starts sandbox containers: code-pulse design.md Decision 1
+    # (restricted gate; only the gate mounts the socket).
+
+  # Restricted Docker socket proxy: allows only container create/start/wait/logs/remove with
+  # the sandbox policy (services/sandbox/gate/policy.py). The only service that mounts the socket.
+  gate:
+    build:
+      context: ./services/sandbox
+      dockerfile: gate.Dockerfile
+    image: notebook-necromancer/gate:local
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - necro_control
+    restart: unless-stopped
+
+  # Allow-listing CONNECT proxy for install containers: package index hosts only.
+  egress:
+    build:
+      context: ./services/sandbox
+    image: notebook-necromancer/sandbox:local
+    entrypoint: ["/opt/necro/bin/python", "/opt/egress/necro_egress.py"]
+    environment:
+      NECRO_EGRESS_ALLOWED_HOSTS: pypi.org,files.pythonhosted.org
+    volumes:
+      - ./services/sandbox/egress:/opt/egress:ro
+    networks:
+      - necro_index
+      - default
+    read_only: true
+    restart: unless-stopped
 
   # Build-only: `docker compose up` builds the sandbox image, then this container exits.
   # The worker runs one short-lived container per notebook run from this image, with networking
@@ -27,8 +70,29 @@ services:
   sandbox:
     build:
       context: ./services/sandbox
-    image: notebook-necromancer/sandbox:local
+      args:
+        PAPER_PYTHON: "3.12"
+      platforms:
+        - linux/amd64
+        - linux/arm64
+    image: notebook-necromancer/sandbox:py3.12
     entrypoint: ["python", "-c", "pass"]
     network_mode: none
     read_only: true
     restart: "no"
+
+networks:
+  necro_control:
+    name: necro_control
+    internal: true
+  necro_index:
+    name: necro_index
+    internal: true
+
+volumes:
+  necro_runs:
+    name: necro_runs
+  necro_envs:
+    name: necro_envs
+  necro_data:
+    name: necro_data
