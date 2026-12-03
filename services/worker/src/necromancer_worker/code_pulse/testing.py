@@ -217,6 +217,7 @@ class FakeCodePulseStore:
         self.extras: dict[str, dict[str, object]] = {}
         self.environments: dict[str, EnvironmentRecord] = {}
         self.executions: dict[str, list[ExecutionResult]] = {}
+        self.execution_kinds: dict[str, str] = {}
         self._claims: dict[str, str] = {}
 
     def put_cells(
@@ -270,8 +271,9 @@ class FakeCodePulseStore:
     def save_environment(self, env: EnvironmentRecord) -> None:
         self.environments[env.lock_hash] = env
 
-    def put_execution(self, result: ExecutionResult, run_id: str) -> None:
+    def put_execution(self, result: ExecutionResult, run_id: str, *, kind: str = "level") -> None:
         self.executions.setdefault(run_id, []).append(result)
+        self.execution_kinds[result.execution_id] = kind
 
     def delete_run_rows(self, run_id: str) -> int:
         removed = 0
