@@ -404,12 +404,13 @@ def test_same_inputs_give_the_same_result() -> None:
     assert one.recovery_ref == "z7"
 
 
-def test_other_kinds_search_nothing_in_this_step() -> None:
-    """Covers link-pulse R6.2: a kind this step does not search is never reported not_found."""
+def test_unknown_kind_searches_nothing() -> None:
+    """Covers link-pulse R6.2: a kind no archive applies to is not searched and not_found is not
+    reported for it (code and notebook links are covered by test_link_pulse_recovery_code)."""
     rig = _Harness()
-    result = recover(_artifact(kind="code"), rig.sources, NOW, fresh=False)
+    result = recover(_artifact(kind="other"), rig.sources, NOW, fresh=False)
     assert result.per_source == {}
-    assert result.overall is OverallRecovery.COULD_NOT_CHECK
+    assert result.overall is OverallRecovery.NO_ARCHIVE_SOURCE
     assert rig.wayback.calls == []
 
 

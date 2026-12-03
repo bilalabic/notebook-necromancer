@@ -1,17 +1,21 @@
-"""Recovery search for dead data and supplementary links of link-pulse.
+"""Recovery search for dead data, supplementary, code and notebook links of link-pulse.
 
-Covers link-pulse R4.1, R4.2, R4.5, R4.6, R4.8, R6.1 and R6.2. ``recover`` searches the
-applicable archives in order (Wayback, Zenodo, figshare and, for a URL into a code host, Software
-Heritage) and stops at the first source that yields a match. It records one status per searched
-source, the sources that could not be asked, and the overall status (``applicability``).
+Covers link-pulse R4.1, R4.2, R4.5, R4.6, R4.8, R5.1 to R5.6, R6.1 and R6.2. ``recover`` searches
+the applicable archives in order (Wayback, Zenodo, figshare and, for a URL into a code host,
+Software Heritage) and stops at the first source that yields a match. It records one status per
+searched source, the sources that could not be asked, and the overall status (``applicability``).
 
 Nothing is guessed. A record is a match only through ``matching.best_match``; a candidate that
 fails the proof rules is kept as rejected-candidate evidence and its source is ``not_found``; a
 match without a downloadable file is not a match. A source that could not be asked (an outage, or
 a data URL from which no repository path can be derived) is ``could_not_check`` and never
 ``not_found``, so a link is never reported lost on missing evidence. Every new address is a URL
-an HTTP client can download. This step handles ``data`` and ``supplementary`` links; other kinds
-are searched by the code and notebook step, and until then no source is searched for them.
+an HTTP client can download. A ``code`` link on a code host is looked up as a Software Heritage
+origin (it needs one visit); a ``code`` link elsewhere goes to Wayback by exact URL. A
+``notebook`` on GitHub, or a Colab notebook that opens a GitHub file, is a match only when its
+path exists in an archived snapshot. Kaggle and Drive-hosted Colab notebooks have no applicable
+source: nothing is asked and the overall status is ``no_archive_source``. An unknown kind is not
+searched.
 """
 
 from __future__ import annotations
@@ -23,7 +27,11 @@ from datetime import UTC, date, datetime, time
 from urllib.parse import unquote, urlsplit
 
 from necromancer_worker.core.stage import JsonValue
-from necromancer_worker.link_pulse.applicability import applicable_sources, overall_status
+from necromancer_worker.link_pulse.applicability import (
+    applicable_sources,
+    is_github_colab_url,
+    overall_status,
+)
 from necromancer_worker.link_pulse.matching import Match, Rejected, best_match, match_record
 from necromancer_worker.link_pulse.sources import (
     ArchiveRecord,
@@ -43,8 +51,11 @@ from necromancer_worker.link_pulse.types import (
 )
 
 _DATA_KINDS = frozenset({"data", "supplementary"})
+_SEARCHED_KINDS = _DATA_KINDS | {"code", "notebook"}
+_COLAB_GITHUB_SEGMENT = "github"
 _TIMESTAMP = re.compile(r"\d{14}")
 _NO_PATH = "no_file_path_in_url"
+_NO_REPOSITORY = "no_repository_in_url"
 
 
 @dataclass(frozen=True)
@@ -244,11 +255,89 @@ def code_host_origin_and_path(url: str) -> tuple[str, str] | None:
     return (origin, path) if path else None
 
 
+def colab_github_file_url(url: str) -> str | None:
+    """The GitHub file URL a Colab notebook opens, ``None`` for any other URL.
+
+    ``<colab>/github/<owner>/<repo>/blob/<ref>/<path>`` opens that file of that repository; the
+    result is the matching ``github.com/<owner>/<repo>/blob/<ref>/<path>`` URL. Drive-hosted and
+    gist Colab notebooks, and Colab URLs that are not a file of a ref, give ``None``.
+    """
+    if not is_github_colab_url(url):
+        return None
+    try:
+        path = urlsplit(url.strip()).path
+    except ValueError:
+        return None
+    segments = [s for s in path.split("/") if s]
+    # github, owner, repo, blob, ref and at least one path segment
+    if len(segments) < 6 or segments[0] != _COLAB_GITHUB_SEGMENT or segments[3] != "blob":
+        return None
+    return "https://github.com/" + "/".join(segments[1:])
+
+
+def code_host_repository(url: str) -> str | None:
+    """The repository origin URL a code link points to, ``None`` when it names none.
+
+    A GitHub or Bitbucket URL is cut to ``https://<host>/<owner>/<repo>`` (``raw.githubusercontent``
+    maps to github.com); a GitLab URL is cut at its ``/-/`` marker, so nested groups stay whole.
+    A trailing ``.git`` is dropped. Software Heritage knows origins by their repository URL, so a
+    link to a file or branch is looked up by its repository, never by the page URL.
+    """
+    try:
+        parts = urlsplit(url.strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    segments = [s for s in parts.path.split("/") if s]
+    if "-" in segments[2:]:
+        segments = segments[: segments.index("-", 2)]
+    if host == "raw.githubusercontent.com":
+        host = "github.com"
+    if host in {"github.com", "bitbucket.org"}:
+        segments = segments[:2]
+    elif host != "gitlab.com":
+        return None
+    if len(segments) < 2:
+        return None
+    repository = "/".join(segments)
+    repository = repository.removesuffix(".git")
+    return f"https://{host}/{repository}" if repository else None
+
+
+def _search_software_heritage_origin(
+    artifact: LinkArtifact, sources: ArchiveSources, *, fresh: bool
+) -> _Outcome:
+    """The repository as an origin with at least one visit; its latest snapshot (R5.1, R5.2)."""
+    origin = code_host_repository(artifact.url)
+    if origin is None:
+        return _could_not_check(_NO_REPOSITORY)
+    answer = sources.software_heritage.origin(origin, fresh=fresh)
+    if isinstance(answer, ArchiveUnavailable):
+        return _could_not_check(answer.reason)
+    if isinstance(answer, Missing):
+        return _not_found()
+    hit = answer.value
+    return _Outcome(
+        SourceStatus.FOUND,
+        new_address=hit.origin_url,
+        recovery_ref=hit.snapshot_swhid,
+        evidence={
+            "match": "software_heritage_origin",
+            "origin_url": hit.origin_url,
+            "snapshot_swhid": hit.snapshot_swhid,
+            "visit_date": hit.visit_date.isoformat(),
+        },
+    )
+
+
 def _search_software_heritage(
     artifact: LinkArtifact, sources: ArchiveSources, *, fresh: bool
 ) -> _Outcome:
-    """The file at the URL's path in an archived snapshot of the origin (R4.8)."""
-    split = code_host_origin_and_path(artifact.url)
+    """The file at the URL's path in an archived snapshot of the origin (R4.8, R5.4).
+
+    A Colab notebook that opens a GitHub file is looked up by that GitHub file URL.
+    """
+    split = code_host_origin_and_path(colab_github_file_url(artifact.url) or artifact.url)
     if split is None:
         return _could_not_check(_NO_PATH)
     origin, path = split
@@ -285,6 +374,8 @@ def _search(
         return _search_records(artifact, source, sources.zenodo, fresh=fresh)
     if source is SourceName.FIGSHARE:
         return _search_records(artifact, source, sources.figshare, fresh=fresh)
+    if artifact.kind == "code":
+        return _search_software_heritage_origin(artifact, sources, fresh=fresh)
     return _search_software_heritage(artifact, sources, fresh=fresh)
 
 
@@ -295,13 +386,14 @@ def recover(
     *,
     fresh: bool,
 ) -> RecoveryResult:
-    """Search the applicable archives for a dead data or supplementary link (R4, R6).
+    """Search the applicable archives for a dead link (R4, R5, R6).
 
     Sources are searched in the order of ``applicable_sources`` and the search stops at the first
     match. ``fresh`` reaches every source. The result holds one status per searched source, the
     sources that could not be asked, the overall status and, on a match, the downloadable new
     address, the source, the recovery reference and the evidence. Rejected candidates of every
-    searched source are kept. Only data and supplementary links are searched here.
+    searched source are kept. A link with no applicable source asks nothing and is
+    ``no_archive_source`` (R5.5).
     """
     applicable = applicable_sources(artifact)
     per_source: dict[SourceName, SourceStatus] = {}
@@ -310,7 +402,7 @@ def recover(
     rejected: list[Mapping[str, JsonValue]] = []
     found: tuple[SourceName, _Outcome] | None = None
 
-    if artifact.kind in _DATA_KINDS:
+    if artifact.kind in _SEARCHED_KINDS:
         for source in applicable:
             outcome = _search(source, artifact, sources, now, fresh=fresh)
             per_source[source] = outcome.status
