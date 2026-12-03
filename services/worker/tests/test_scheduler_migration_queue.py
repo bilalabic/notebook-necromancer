@@ -11,6 +11,7 @@ import psycopg
 import pytest
 
 from necromancer_worker.core.migrate import as_role
+from necromancer_worker.scheduler.claimability import POOL_PHASES, VERIFIER_ONLY_KINDS
 from necromancer_worker.scheduler.statemachine import RUN_STAGES, is_allowed
 
 pytestmark = pytest.mark.db
@@ -283,16 +284,16 @@ def test_pool_reference_data(db_conn: Conn) -> None:
     assert ("repairer", "code_pulse", "repairing") in phases
     assert ("verifier", "code_pulse", "verifying") in phases
     assert ("verifier", "link_pulse", "reported") in phases
-    repairer = {(k, f) for p, k, f in phases if p == "repairer"}
-    assert repairer == {
-        ("recipe_learning", "repairer"),
-        ("confidential_cleanup", "repairer"),
-        ("code_pulse", "repairing"),
-        ("full_replication", "repairing"),
+    # claimability.POOL_PHASES is the single source of truth: the table holds exactly its pairs.
+    assert phases == {
+        (pool.value, kind.value, phase)
+        for pool, pairs in POOL_PHASES.items()
+        for kind, phase in pairs
     }
-    assert not any(
-        k in ("claim_mapping", "notify", "render_pdf") for p, k, _ in phases if p != "verifier"
-    )
+    # Report and notification kinds stay with the verifier; the general pool routes the rest.
+    verifier_only = {kind.value for kind in VERIFIER_ONLY_KINDS}
+    assert not any(k in verifier_only for p, k, _ in phases if p != "verifier")
+    assert ("general", "claim_mapping", "route") in phases
 
 
 def test_row_level_security_enabled_with_engine_policies_only(db_conn: Conn) -> None:

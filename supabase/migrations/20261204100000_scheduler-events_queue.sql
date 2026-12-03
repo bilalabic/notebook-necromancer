@@ -224,8 +224,11 @@ CREATE TABLE engine.pool_phases (
   PRIMARY KEY (pool, kind, phase)
 );
 
--- Non-run jobs carry the phase of the pool that owns them; run jobs carry their stage name, or
--- `route` while the general pool applies the state machine.
+-- Mirrors claimability.POOL_PHASES, which is the single source of truth: each pool's (kind, phase)
+-- pairs. Non-run jobs carry the phase of the pool that owns them. A run job carries the name of
+-- its stage, or `route` while the general pool applies the state machine; `queued` and `general`
+-- are the phases of a new run job. The report and notification kinds are never routed by the
+-- general pool.
 INSERT INTO engine.pool_phases (pool, kind, phase) VALUES
   ('general', 'resolve_target', 'general'),
   ('general', 'institution_search', 'general'),
@@ -239,28 +242,32 @@ INSERT INTO engine.pool_phases (pool, kind, phase) VALUES
   ('verifier', 'check_failed_notice', 'verifier'),
   ('verifier', 'confidential_cleanup', 'verifier'),
   ('repairer', 'recipe_learning', 'repairer'),
-  ('repairer', 'confidential_cleanup', 'repairer'),
-  ('general', 'link_pulse', 'resolving'),
-  ('general', 'link_pulse', 'link_check'),
-  ('general', 'link_pulse', 'route'),
-  ('verifier', 'link_pulse', 'reported'),
-  ('general', 'code_pulse', 'resolving'),
-  ('general', 'code_pulse', 'link_check'),
-  ('general', 'code_pulse', 'building_environment'),
-  ('general', 'code_pulse', 'running'),
-  ('general', 'code_pulse', 'route'),
-  ('repairer', 'code_pulse', 'repairing'),
-  ('verifier', 'code_pulse', 'verifying'),
-  ('verifier', 'code_pulse', 'reported'),
-  ('general', 'full_replication', 'resolving'),
-  ('general', 'full_replication', 'link_check'),
-  ('general', 'full_replication', 'building_environment'),
-  ('general', 'full_replication', 'running'),
-  ('general', 'full_replication', 'route'),
-  ('repairer', 'full_replication', 'repairing'),
-  ('verifier', 'full_replication', 'verifying'),
-  ('verifier', 'full_replication', 'reported');
+  ('repairer', 'confidential_cleanup', 'repairer');
 
+-- The stages each pool owns, for every kind of run.
+INSERT INTO engine.pool_phases (pool, kind, phase)
+SELECT s.pool, k.kind, s.phase
+FROM (VALUES ('link_pulse'), ('code_pulse'), ('full_replication')) AS k (kind)
+CROSS JOIN (VALUES
+  ('general', 'queued'),
+  ('general', 'general'),
+  ('general', 'resolving'),
+  ('general', 'link_check'),
+  ('general', 'building_environment'),
+  ('general', 'running'),
+  ('verifier', 'verifying'),
+  ('verifier', 'reported'),
+  ('repairer', 'repairing')
+) AS s (pool, phase);
+
+-- Every job but the report and notification kinds is routed by the general pool.
+INSERT INTO engine.pool_phases (pool, kind, phase)
+SELECT 'general', k.kind, 'route'
+FROM (VALUES
+  ('resolve_target'), ('institution_search'), ('claim_mapping'), ('recipe_learning'),
+  ('confidential_cleanup'), ('target_check'), ('link_pulse'), ('ecosystem_scan'),
+  ('code_pulse'), ('full_replication')
+) AS k (kind);
 CREATE TABLE engine.allowed_transitions (
   run_type text NOT NULL CHECK (run_type IN ('link_pulse', 'code_pulse', 'full_replication')),
   from_stage text NOT NULL,
