@@ -89,20 +89,20 @@ const NAV: { id: string; label: string }[] = [
   { id: "motion", label: "Motion specification" },
 ];
 
-const TOKENS: { name: string; hex: string; swatch: string; use: string }[] = [
-  { name: "ground", hex: "#1a1e1f", swatch: "bg-ground", use: "Page ground" },
-  { name: "surface", hex: "#232829", swatch: "bg-surface", use: "Catalogue cards, table panels" },
-  { name: "raised", hex: "#2c3233", swatch: "bg-raised", use: "Menus, popovers, skeleton blocks" },
-  { name: "well", hex: "#121516", swatch: "bg-well", use: "Recessed: inputs, code, the chart paper" },
-  { name: "ink", hex: "#e9ebe6", swatch: "bg-ink", use: "Text, 14 to 1 on ground" },
-  { name: "ink-soft", hex: "#aab2ad", swatch: "bg-ink-soft", use: "Secondary text, 7.7 to 1 on ground" },
-  { name: "rule", hex: "#3a4244", swatch: "bg-rule", use: "Decorative rules and grid" },
-  { name: "rule-strong", hex: "#7c8886", swatch: "bg-rule-strong", use: "Control edges, 4.6 to 1 on ground" },
-  { name: "verdigris", hex: "#86cdb4", swatch: "bg-verdigris", use: "The beat, tested work, the focus ring, 9.1 to 1" },
-  { name: "gold", hex: "#d9b45f", swatch: "bg-gold", use: "The specimen tag only" },
-  { name: "gold-ink", hex: "#1d1708", swatch: "bg-gold-ink", use: "Text on the tag, 9.0 to 1 on gold" },
-  { name: "gold-ink-soft", hex: "#33290c", swatch: "bg-gold-ink-soft", use: "Field names on the tag, 7.3 to 1 on gold" },
-  { name: "rose", hex: "#eeaaa8", swatch: "bg-rose", use: "Removed diff lines and invalid fields, always with a sign or a message" },
+const TOKENS: { name: string; swatch: string; use: string }[] = [
+  { name: "ground", swatch: "bg-ground", use: "Page ground" },
+  { name: "surface", swatch: "bg-surface", use: "Catalogue cards, table panels" },
+  { name: "raised", swatch: "bg-raised", use: "Menus, popovers, skeleton blocks" },
+  { name: "well", swatch: "bg-well", use: "Recessed: inputs, code, the chart paper" },
+  { name: "ink", swatch: "bg-ink", use: "Text, 13.8 to 1 on ground" },
+  { name: "ink-soft", swatch: "bg-ink-soft", use: "Secondary text, 7.8 to 1 on ground" },
+  { name: "rule", swatch: "bg-rule", use: "Decorative rules and grid" },
+  { name: "rule-strong", swatch: "bg-rule-strong", use: "Control edges, 4.0 to 1 on ground" },
+  { name: "verdigris", swatch: "bg-verdigris", use: "The beat, tested work, the focus ring, 9.5 to 1" },
+  { name: "gold", swatch: "bg-gold", use: "The specimen tag only" },
+  { name: "gold-ink", swatch: "bg-gold-ink", use: "Text on the tag, 8.0 to 1 on gold" },
+  { name: "gold-ink-soft", swatch: "bg-gold-ink-soft", use: "Field names on the tag, 6.7 to 1 on gold" },
+  { name: "rose", swatch: "bg-rose", use: "Removed diff lines and invalid fields, 8.2 to 1 on ground, always with a sign or a message" },
 ];
 
 const TYPE_SCALE: { cls: string; name: string; use: string }[] = [
@@ -163,7 +163,6 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">Token</TableHead>
-                <TableHead scope="col">Value</TableHead>
                 <TableHead scope="col">Use</TableHead>
               </TableRow>
             </TableHeader>
@@ -179,9 +178,6 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
                       <code>{t.name}</code>
                     </span>
                   </TableHead>
-                  <TableCell className="py-2.5 whitespace-nowrap">
-                    <code>{t.hex}</code>
-                  </TableCell>
                   <TableCell className="py-2.5 whitespace-normal">{t.use}</TableCell>
                 </TableRow>
               ))}
@@ -365,7 +361,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
                       <span className="mt-1 block text-sm text-ink-soft">{c.used}</span>
                     </TableHead>
                     <TableCell className="py-3 align-top whitespace-nowrap">
-                      <code>{c.fg}</code> on <code>{c.bg}</code>
+                      <code>{c.text}</code> on <code>gold</code>
                     </TableCell>
                     <TableCell className="py-3 align-top whitespace-nowrap">{c.ratio}</TableCell>
                   </TableRow>

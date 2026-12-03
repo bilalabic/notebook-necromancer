@@ -197,7 +197,7 @@ export function ControlStates() {
 
       <Specimen
         title="Text input"
-        note="A recessed field with a 4.6 to 1 edge. Invalid shows a rose edge and a message with an icon; the message is the signal."
+        note="A recessed field with an edge at 4.0 to 1 on the ground and 4.3 to 1 on the well. Invalid shows a rose edge and a message with an icon; the message is the signal."
       >
         <Row title="States">
           <Cell caption="Rest">
