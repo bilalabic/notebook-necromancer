@@ -86,6 +86,7 @@ ERROR_INFRASTRUCTURE = "infrastructure"
 REASON_NO_ENVIRONMENT = "no_environment"
 REASON_NO_NOTEBOOK = "no_notebook"
 DEFAULT_RUNS_ROOT = "/var/necro/runs"
+DEFAULT_ENVS_ROOT = "/envs"
 DEFAULT_PROXY_URL = "http://egress:3128"
 PYPI_JSON_BASE = "https://pypi.org/pypi"
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -167,7 +168,8 @@ class TrialResult:
 class TrialDeps:
     """Everything a trial needs; no other spec's credentials.
 
-    `work_root` is the worker-side mount of the ``necro_runs`` volume. `writer` mirrors the
+    `work_root` is the worker-side mount of the ``necro_runs`` volume and `envs_root` that of
+    ``necro_envs`` (where a rebuild creates its environment directory). `writer` mirrors the
     achieved level to the scheduler (a no-op when unset). `http` serves predownload requests.
     """
 
@@ -181,6 +183,7 @@ class TrialDeps:
     writer: RunLevelWriter = field(default_factory=_NoopWriter)
     clock: _Clock = field(default_factory=_SystemClock)
     http: Any = None
+    envs_root: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,6 +352,7 @@ def _rebuild(
         mounts=mounts,
         index_url=plan.index_url,
         repaired=True,
+        envs_root=deps.envs_root,
     )
     ctx = _EnvCtx(run_id, plan.confidential, deps.clock, deps.blobs)
     primary_lock = deps.store.code_run(run_id).lock_hash
@@ -686,4 +690,5 @@ def trial_deps_from_env(env: Mapping[str, str], *, link_checker: LinkChecker) ->
         work_root=Path(env_str(env, "NECRO_RUNS_ROOT", DEFAULT_RUNS_ROOT)),
         clock=clock,
         http=http,
+        envs_root=Path(env_str(env, "NECRO_ENVS_ROOT", DEFAULT_ENVS_ROOT)),
     )

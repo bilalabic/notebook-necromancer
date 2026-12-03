@@ -116,6 +116,7 @@ def build_services(ctx: StageContext) -> StageServices:
         http=deps.http,
         writer=_NoopRunLevelWriter(),
         runs_root=deps.work_root,
+        envs_root=deps.envs_root,
         data_root=Path(env_str(env, "NECRO_DATA_ROOT", DEFAULT_DATA_ROOT)),
         python_images=_images(env),
         notebook_cap=int(cap) if cap and cap.strip().isdigit() else None,
