@@ -122,8 +122,28 @@ class CellRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class StoredFile:
+    """A file that left the sandbox and was stored under `key`."""
+
+    name: str
+    key: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class TruncatedFile:
+    """An allow-listed file that was not stored because it exceeded the size limit."""
+
+    name: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionResult:
-    """Outcome of one notebook execution."""
+    """Outcome of one notebook execution.
+
+    The trailing fields default to empty so callers that only need cell records can ignore them.
+    """
 
     execution_id: str
     role: RevisionRole
@@ -132,6 +152,10 @@ class ExecutionResult:
     failing_cell: str | None
     error_class: str | None
     stopped_by: str | None
+    notebook_key: str | None = None
+    log_key: str | None = None
+    files: tuple[StoredFile, ...] = ()
+    truncated_files: tuple[TruncatedFile, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

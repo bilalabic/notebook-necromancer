@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -13,11 +13,20 @@ from necromancer_worker.code_pulse.ports import (
     FetchedCode,
     Unavailable,
 )
-from necromancer_worker.code_pulse.sandbox.engine import WaitResult
+from necromancer_worker.code_pulse.sample import SampleResult
+from necromancer_worker.code_pulse.sandbox.engine import ImageMissing, WaitResult
+from necromancer_worker.code_pulse.sandbox.runner import (
+    InstallRequest,
+    InstallResult,
+    NotebookRequest,
+    SampleRequest,
+)
 from necromancer_worker.code_pulse.sandbox.spec import ContainerSpec
 from necromancer_worker.code_pulse.types import (
     Artifact,
     Cell,
+    CellRecord,
+    CellStatus,
     CodeRun,
     Commit,
     EnvironmentRecord,
@@ -277,17 +286,34 @@ class FakeContainerEngine:
         self._wait_results: list[WaitResult] = list(wait_results)
         self._logs: dict[str, str] = dict(logs or {})
         self.default_wait = WaitResult(exit_code=0)
+        self.missing_images: set[str] = set()
+        self.errors: dict[str, Exception] = {}  # operation name -> error to raise
+        self.on_start: Callable[[ContainerSpec], None] | None = None
+        self.wait_timeouts: list[float] = []
+        self._by_id: dict[str, ContainerSpec] = {}
 
     def create(self, spec: ContainerSpec) -> str:
+        if "create" in self.errors:
+            raise self.errors["create"]
+        if spec.image in self.missing_images:
+            raise ImageMissing("image not present on the host")
         self.specs.append(spec)
         container_id = f"fake-{len(self.specs)}"
+        self._by_id[container_id] = spec
         self.operations.append(("create", container_id))
         return container_id
 
     def start(self, container_id: str) -> None:
+        if "start" in self.errors:
+            raise self.errors["start"]
         self.operations.append(("start", container_id))
+        if self.on_start is not None:
+            self.on_start(self._by_id[container_id])
 
     def wait(self, container_id: str, timeout_s: float) -> WaitResult:
+        if "wait" in self.errors:
+            raise self.errors["wait"]
+        self.wait_timeouts.append(timeout_s)
         self.operations.append(("wait", container_id))
         if self._wait_results:
             return self._wait_results.pop(0)
@@ -299,3 +325,73 @@ class FakeContainerEngine:
 
     def remove(self, container_id: str) -> None:
         self.operations.append(("remove", container_id))
+
+
+class FakeSandboxRunner:
+    """Scripted SandboxRunner: results are popped in order, then the defaults apply.
+
+    With `unavailable=True` every run reports the container engine as unavailable
+    (error class `infrastructure`), like the real runner.
+    """
+
+    def __init__(
+        self,
+        install_results: Sequence[InstallResult] = (),
+        notebook_results: Sequence[ExecutionResult] = (),
+        sample_results: Sequence[SampleResult] = (),
+        images: Mapping[str, bool] | None = None,
+        unavailable: bool = False,
+    ) -> None:
+        self.install_results: list[InstallResult] = list(install_results)
+        self.notebook_results: list[ExecutionResult] = list(notebook_results)
+        self.sample_results: list[SampleResult] = list(sample_results)
+        self.images: dict[str, bool] = dict(images or {})
+        self.unavailable = unavailable
+        self.install_requests: list[InstallRequest] = []
+        self.notebook_requests: list[NotebookRequest] = []
+        self.until_requests: list[tuple[NotebookRequest, str]] = []
+        self.sample_requests: list[SampleRequest] = []
+
+    def run_install(self, req: InstallRequest) -> InstallResult:
+        self.install_requests.append(req)
+        if self.unavailable:
+            return InstallResult(False, None, "infrastructure", "engine_unavailable", None, None)
+        if self.install_results:
+            return self.install_results.pop(0)
+        return InstallResult(True, 0, None, None, f"installs/{req.run_id}/{req.name}.log", "")
+
+    def run_notebook(self, req: NotebookRequest) -> ExecutionResult:
+        self.notebook_requests.append(req)
+        if self.unavailable:
+            return ExecutionResult(
+                execution_id=req.execution_id,
+                role=req.role,
+                level=req.level,
+                records=(),
+                failing_cell=None,
+                error_class="infrastructure",
+                stopped_by="engine_unavailable",
+            )
+        if self.notebook_results:
+            return self.notebook_results.pop(0)
+        return ExecutionResult(req.execution_id, req.role, req.level, (), None, None, None)
+
+    def run_until(self, req: NotebookRequest, cell_id: str) -> CellRecord:
+        self.until_requests.append((req, cell_id))
+        if self.notebook_results:
+            for record in self.notebook_results.pop(0).records:
+                if record.cell_id == cell_id:
+                    return record
+        status = CellStatus.NOT_RUN if self.unavailable else CellStatus.OK
+        return CellRecord(cell_id, status, None, None, None, None, None)
+
+    def run_sample_helper(self, req: SampleRequest) -> SampleResult:
+        self.sample_requests.append(req)
+        if self.unavailable:
+            return SampleResult(False, 0)
+        if self.sample_results:
+            return self.sample_results.pop(0)
+        return SampleResult(True, req.n_records)
+
+    def probe_images(self, images: Sequence[str]) -> Mapping[str, bool]:
+        return {image: self.images.get(image, not self.unavailable) for image in images}

@@ -1,0 +1,596 @@
+"""SandboxRunner: runs install, notebook, cell-prefix and sample containers.
+
+This is the only module that starts containers (R12.6). It builds specs with
+``sandbox.spec``, drives a ``ContainerEngine`` (create, start, wait, logs, remove only),
+reads the run's ``/out`` directory, applies the size limits and the file allow-list
+(R13.3-R13.5), masks all stored text (R13.2) and uploads to the blob store.
+
+Failure classes (R14.6, R14.7): an unreachable engine or blob store gives
+``infrastructure``; a failing cell gives ``code``; a runner crash or a failed install gives
+``environment``; a wall-time overrun gives ``code`` with ``stopped_by="time_limit"``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import quote
+
+from necromancer_worker.code_pulse.sample import SampleResult
+from necromancer_worker.code_pulse.sandbox.engine import (
+    ERROR_CLASS_INFRASTRUCTURE,
+    ContainerEngine,
+    EngineError,
+    ImageMissing,
+)
+from necromancer_worker.code_pulse.sandbox.spec import (
+    DEFAULT_NOTEBOOK_CMD,
+    ContainerSpec,
+    Limits,
+    RunMounts,
+    install_spec,
+    notebook_spec,
+    probe_spec,
+    sample_spec,
+)
+from necromancer_worker.code_pulse.secrets_mask import mask, truncate
+from necromancer_worker.code_pulse.types import (
+    CellRecord,
+    CellStatus,
+    ExecutionResult,
+    RevisionRole,
+    StoredFile,
+    TruncatedFile,
+)
+
+if TYPE_CHECKING:
+    from necromancer_worker.core.blobstore import (  # type: ignore[import-not-found, unused-ignore]
+        BlobStore,
+    )
+
+log = logging.getLogger(__name__)
+
+ERROR_CLASS_CODE = "code"
+ERROR_CLASS_ENVIRONMENT = "environment"
+STOPPED_TIME_LIMIT = "time_limit"
+STOPPED_ENGINE = "engine_unavailable"
+
+EXECUTED_NAME = "executed.ipynb"
+CELLS_NAME = "cells.json"
+FILES_DIR = "files"
+_SAMPLE_PARQUET_CMD = ("python", "-m", "necro_sandbox.sample_parquet")
+_MAX_JSON_BYTES = 32 * 1024 * 1024
+_KB = 1024
+_MB = 1024 * 1024
+_GB_NANO = 1_000_000_000
+
+
+class Clock(Protocol):
+    """The part of ``core.clock.Clock`` the runner uses."""
+
+    def now(self) -> datetime: ...
+
+    def monotonic(self) -> float: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxSettings:
+    """Limits and paths for the runner; defaults are the CODE_PULSE_* proposals."""
+
+    cell_timeout_s: int = 600
+    cpus: int = 2
+    memory_mb: int = 4096
+    pids: int = 256
+    disk_mb: int = 10240
+    wall_s_l1: int = 900
+    wall_s_l2: int = 1800
+    wall_s_l3: int = 21600
+    install_wall_s: int = 1800
+    helper_wall_s: int = 300
+    probe_wall_s: int = 60
+    output_max_kb: int = 1024
+    file_max_mb: int = 20
+    file_types: tuple[str, ...] = ("png", "jpg", "svg", "pdf")
+    log_max_bytes: int = 4 * _MB
+    proxy_url: str = "http://egress:3128"
+
+    @property
+    def limits(self) -> Limits:
+        return Limits(
+            pids=self.pids,
+            nano_cpus=self.cpus * _GB_NANO,
+            memory_bytes=self.memory_mb * _MB,
+            disk_bytes=self.disk_mb * _MB,
+        )
+
+    def wall_s(self, level: int) -> int:
+        """Total wall time of one container for a verification level (1, 2 or 3)."""
+        return {1: self.wall_s_l1, 2: self.wall_s_l2, 3: self.wall_s_l3}.get(level, self.wall_s_l3)
+
+
+@dataclass(frozen=True, slots=True)
+class InstallRequest:
+    run_id: str
+    name: str
+    image: str
+    mounts: RunMounts
+    env: Mapping[str, str] = field(default_factory=dict)
+    cmd: Sequence[str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class InstallResult:
+    ok: bool
+    exit_code: int | None
+    error_class: str | None
+    stopped_by: str | None
+    log_key: str | None
+    log_excerpt: str | None
+    duration_s: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class NotebookRequest:
+    """One notebook container. `out_dir` is the worker-side path of the container's /out."""
+
+    run_id: str
+    execution_id: str
+    level: int
+    image: str
+    mounts: RunMounts
+    out_dir: Path
+    kernel_name: str = "python3"
+    role: RevisionRole = RevisionRole.PRIMARY
+    notebook: str | None = None
+    cell_ids: tuple[str, ...] = ()
+    until_cell: str | None = None
+    checkpoint: str | None = None
+    env: Mapping[str, str] = field(default_factory=dict)
+    extra_hosts: Mapping[str, str] = field(default_factory=dict)
+    cell_timeout_s: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SampleRequest:
+    """Parquet sample helper: container paths for source and destination."""
+
+    run_id: str
+    image: str
+    mounts: RunMounts
+    src: str
+    dest: str
+    n_records: int
+    env: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _Finished:
+    exit_code: int | None
+    timed_out: bool
+    logs: str
+
+
+class SandboxRunner:
+    """Runs containers through a ContainerEngine and collects what leaves them."""
+
+    def __init__(
+        self,
+        engine: ContainerEngine,
+        blob: BlobStore,
+        settings: SandboxSettings,
+        clock: Clock,
+    ) -> None:
+        self._engine = engine
+        self._blob = blob
+        self._settings = settings
+        self._clock = clock
+
+    # -- container lifecycle -------------------------------------------------
+
+    def _run_container(self, spec: ContainerSpec, wall_s: float) -> _Finished:
+        """Create, start, wait and read logs; the container is always removed."""
+        container_id: str | None = None
+        try:
+            container_id = self._engine.create(spec)
+            self._engine.start(container_id)
+            waited = self._engine.wait(container_id, wall_s)
+            logs = self._engine.logs(container_id, self._settings.log_max_bytes)
+            return _Finished(waited.exit_code, waited.timed_out, logs)
+        finally:
+            if container_id is not None:
+                try:
+                    self._engine.remove(container_id)
+                except EngineError:
+                    log.warning("container removal failed", exc_info=True)
+
+    def _store_log(self, key: str, text: str) -> tuple[str, str]:
+        masked = truncate(mask(text), self._settings.log_max_bytes).text
+        self._blob.put(key, masked.encode("utf-8"))
+        return key, masked
+
+    # -- install -------------------------------------------------------------
+
+    def run_install(self, req: InstallRequest) -> InstallResult:
+        started = self._clock.monotonic()
+        extra: dict[str, Any] = {}
+        if req.cmd is not None:
+            extra["cmd"] = tuple(req.cmd)
+        spec = install_spec(
+            req.image,
+            req.mounts,
+            self._settings.limits,
+            self._settings.proxy_url,
+            req.env,
+            **extra,
+        )
+        try:
+            done = self._run_container(spec, self._settings.install_wall_s)
+        except EngineError as exc:
+            log.warning("install container failed: %s", type(exc).__name__)
+            return InstallResult(
+                ok=False,
+                exit_code=None,
+                error_class=exc.error_class,
+                stopped_by=STOPPED_ENGINE,
+                log_key=None,
+                log_excerpt=None,
+                duration_s=self._since(started),
+            )
+        key = f"installs/{req.run_id}/{quote(req.name, safe='')}.log"
+        try:
+            log_key, masked = self._store_log(key, done.logs)
+        except Exception:
+            log.exception("storing the install log failed")
+            return InstallResult(
+                ok=False,
+                exit_code=done.exit_code,
+                error_class=ERROR_CLASS_INFRASTRUCTURE,
+                stopped_by=None,
+                log_key=None,
+                log_excerpt=None,
+                duration_s=self._since(started),
+            )
+        excerpt = truncate(masked, 4 * _KB).text
+        if done.timed_out:
+            return InstallResult(
+                ok=False,
+                exit_code=None,
+                error_class=ERROR_CLASS_ENVIRONMENT,
+                stopped_by=STOPPED_TIME_LIMIT,
+                log_key=log_key,
+                log_excerpt=excerpt,
+                duration_s=self._since(started),
+            )
+        ok = done.exit_code == 0
+        return InstallResult(
+            ok,
+            done.exit_code,
+            None if ok else ERROR_CLASS_ENVIRONMENT,
+            None,
+            log_key,
+            excerpt,
+            self._since(started),
+        )
+
+    def _since(self, started: float) -> float:
+        return max(self._clock.monotonic() - started, 0.0)
+
+    # -- notebook ------------------------------------------------------------
+
+    def run_notebook(self, req: NotebookRequest) -> ExecutionResult:
+        settings = self._settings
+        spec = notebook_spec(
+            req.image,
+            req.mounts,
+            settings.limits,
+            self._notebook_env(req),
+            req.extra_hosts,
+            cmd=(*DEFAULT_NOTEBOOK_CMD, *((req.notebook,) if req.notebook else ())),
+        )
+        try:
+            done = self._run_container(spec, settings.wall_s(req.level))
+        except EngineError as exc:
+            log.warning("notebook container failed: %s", type(exc).__name__)
+            return self._result(req, (), exc.error_class, STOPPED_ENGINE)
+        stopped_by = STOPPED_TIME_LIMIT if done.timed_out else None
+        try:
+            return self._collect(req, done, stopped_by)
+        except Exception:
+            log.exception("collecting run output failed")
+            return self._result(req, (), ERROR_CLASS_INFRASTRUCTURE, stopped_by)
+        finally:
+            shutil.rmtree(req.out_dir, ignore_errors=True)
+
+    def run_until(self, req: NotebookRequest, cell_id: str) -> CellRecord:
+        """Run the notebook up to and including `cell_id` and return that cell's record."""
+        bounded = NotebookRequest(
+            run_id=req.run_id,
+            execution_id=req.execution_id,
+            level=req.level,
+            image=req.image,
+            mounts=req.mounts,
+            out_dir=req.out_dir,
+            kernel_name=req.kernel_name,
+            role=req.role,
+            notebook=req.notebook,
+            cell_ids=req.cell_ids,
+            until_cell=cell_id,
+            checkpoint=req.checkpoint,
+            env=req.env,
+            extra_hosts=req.extra_hosts,
+            cell_timeout_s=req.cell_timeout_s,
+        )
+        result = self.run_notebook(bounded)
+        for record in result.records:
+            if record.cell_id == cell_id:
+                return record
+        return CellRecord(cell_id, CellStatus.NOT_RUN, None, None, None, None, None)
+
+    def _notebook_env(self, req: NotebookRequest) -> dict[str, str]:
+        s = self._settings
+        env = {"HOME": "/tmp", "LANG": "C.UTF-8", "PYTHONHASHSEED": "0"}
+        env.update(req.env)
+        env["NECRO_CELL_TIMEOUT_S"] = str(req.cell_timeout_s or s.cell_timeout_s)
+        env["NECRO_KERNEL_NAME"] = req.kernel_name
+        env["NECRO_LEVEL"] = str(req.level)
+        env["NECRO_OUT_MAX_BYTES"] = str(s.file_max_mb * _MB)
+        env["NECRO_FILE_TYPES"] = ",".join(s.file_types)
+        if req.cell_ids:
+            env["NECRO_CELL_IDS"] = ",".join(req.cell_ids)
+        if req.until_cell:
+            env["NECRO_UNTIL_CELL"] = req.until_cell
+        if req.checkpoint:
+            env["NECRO_CHECKPOINT"] = req.checkpoint
+        return env
+
+    def _result(
+        self,
+        req: NotebookRequest,
+        records: tuple[CellRecord, ...],
+        error_class: str | None,
+        stopped_by: str | None,
+        **extra: Any,
+    ) -> ExecutionResult:
+        failing = next(
+            (r.cell_id for r in records if r.status in (CellStatus.ERROR, CellStatus.TIMEOUT)),
+            None,
+        )
+        return ExecutionResult(
+            execution_id=req.execution_id,
+            role=req.role,
+            level=req.level,
+            records=records,
+            failing_cell=failing,
+            error_class=error_class,
+            stopped_by=stopped_by,
+            **extra,
+        )
+
+    def _collect(
+        self, req: NotebookRequest, done: _Finished, stopped_by: str | None
+    ) -> ExecutionResult:
+        out = req.out_dir
+        prefix = f"executions/{req.run_id}/{req.execution_id}"
+        log_key, _ = self._store_log(f"{prefix}/container.log", done.logs)
+        executed = _read_json(out / EXECUTED_NAME)
+        raw_records = _read_json(out / CELLS_NAME)
+        texts = _cell_output_texts(executed)
+        records = self._records(raw_records, texts, prefix)
+        notebook_key, truncated = self._store_notebook(out / EXECUTED_NAME, prefix)
+        files, over = self._store_files(out / FILES_DIR, prefix)
+        failed = any(r.status in (CellStatus.ERROR, CellStatus.TIMEOUT) for r in records)
+        if stopped_by == STOPPED_TIME_LIMIT:
+            error_class: str | None = ERROR_CLASS_CODE
+        elif done.exit_code == 0:
+            error_class = None
+        elif failed:
+            error_class = ERROR_CLASS_CODE
+        else:
+            error_class = ERROR_CLASS_ENVIRONMENT
+        return self._result(
+            req,
+            records,
+            error_class,
+            stopped_by,
+            notebook_key=notebook_key,
+            log_key=log_key,
+            files=tuple(files),
+            truncated_files=tuple(truncated + over),
+        )
+
+    def _records(
+        self, raw: Any, texts: Sequence[str | None], prefix: str
+    ) -> tuple[CellRecord, ...]:
+        if not isinstance(raw, list):
+            return ()
+        limit = self._settings.output_max_kb * _KB
+        paired = len(texts) == len(raw)
+        index: dict[str, dict[str, Any]] = {}
+        records: list[CellRecord] = []
+        for position, item in enumerate(raw):
+            if not isinstance(item, dict) or not isinstance(item.get("cell_id"), str):
+                continue
+            cell_id: str = item["cell_id"]
+            output_key: str | None = None
+            text = texts[position] if paired else None
+            if text:
+                cut = truncate(mask(text), limit)
+                output_key = f"{prefix}/outputs/{position:04d}-{quote(cell_id, safe='')}.txt"
+                self._blob.put(output_key, cut.text.encode("utf-8"))
+                index[cell_id] = {
+                    "key": output_key,
+                    "original_size": cut.original_size,
+                    "truncated": cut.truncated,
+                }
+            records.append(
+                CellRecord(
+                    cell_id=cell_id,
+                    status=_status(item.get("status")),
+                    duration_s=_number(item.get("duration_s")),
+                    error_type=_masked(item.get("error_type"), limit),
+                    error_message=_masked(item.get("error_message"), limit),
+                    traceback=_masked(item.get("traceback"), limit),
+                    output_key=output_key,
+                )
+            )
+        if index:
+            body = json.dumps(index, sort_keys=True).encode("utf-8")
+            self._blob.put(f"{prefix}/outputs/index.json", body)
+        return tuple(records)
+
+    def _store_notebook(self, path: Path, prefix: str) -> tuple[str | None, list[TruncatedFile]]:
+        limit = self._settings.file_max_mb * _MB
+        if not _is_regular(path, path.parent):
+            return None, []
+        size = path.stat().st_size
+        if size > limit:
+            return None, [TruncatedFile(path.name, size)]
+        text = mask(path.read_text(encoding="utf-8", errors="replace"))
+        key = f"{prefix}/{EXECUTED_NAME}"
+        self._blob.put(key, text.encode("utf-8"))
+        return key, []
+
+    def _store_files(
+        self, directory: Path, prefix: str
+    ) -> tuple[list[StoredFile], list[TruncatedFile]]:
+        s = self._settings
+        allowed = {t.lower().lstrip(".") for t in s.file_types}
+        limit = s.file_max_mb * _MB
+        stored: list[StoredFile] = []
+        over: list[TruncatedFile] = []
+        if not directory.is_dir() or directory.is_symlink():
+            return stored, over
+        for path in sorted(directory.rglob("*")):
+            if not _is_regular(path, directory):
+                continue
+            suffix = path.suffix.lower().lstrip(".")
+            if suffix not in allowed:
+                continue  # discarded with the container (R13.4)
+            rel = path.relative_to(directory).as_posix()
+            size = path.stat().st_size
+            if size > limit:
+                over.append(TruncatedFile(rel, size))
+                continue
+            data = path.read_bytes()
+            if suffix == "svg":
+                data = mask(data.decode("utf-8", errors="replace")).encode("utf-8")
+            key = f"{prefix}/files/{rel}"
+            self._blob.put(key, data)
+            stored.append(StoredFile(rel, key, len(data)))
+        return stored, over
+
+    # -- sample helper and probes -------------------------------------------
+
+    def run_sample_helper(self, req: SampleRequest) -> SampleResult:
+        """Run the Parquet sample helper; returns how many records were kept."""
+        s = self._settings
+        spec = sample_spec(
+            req.image,
+            req.mounts,
+            s.limits,
+            req.env,
+            cmd=(*_SAMPLE_PARQUET_CMD, req.src, req.dest, str(max(req.n_records, 0))),
+        )
+        try:
+            done = self._run_container(spec, s.helper_wall_s)
+        except EngineError as exc:
+            log.warning("sample helper failed: %s", type(exc).__name__)
+            return SampleResult(False, 0)
+        if done.timed_out or done.exit_code != 0:
+            return SampleResult(False, 0)
+        last = done.logs.strip().splitlines()[-1:] or [""]
+        try:
+            kept = int(last[0].strip())
+        except ValueError:
+            return SampleResult(False, 0)
+        return SampleResult(kept >= 0, max(kept, 0))
+
+    def probe_images(self, images: Sequence[str]) -> Mapping[str, bool]:
+        """Report which images exist, using create and remove only; nothing is pulled."""
+        present: dict[str, bool] = {}
+        for image in images:
+            try:
+                container_id = self._engine.create(probe_spec(image, self._settings.limits))
+            except ImageMissing:
+                present[image] = False
+                continue
+            present[image] = True
+            try:
+                self._engine.remove(container_id)
+            except EngineError:
+                log.warning("probe container removal failed", exc_info=True)
+        return present
+
+
+def _is_regular(path: Path, root: Path) -> bool:
+    """A regular file that is not a symlink and resolves inside `root`."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _read_json(path: Path) -> Any:
+    if not _is_regular(path, path.parent) or path.stat().st_size > _MAX_JSON_BYTES:
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _status(value: Any) -> CellStatus:
+    try:
+        return CellStatus(value)
+    except ValueError:
+        return CellStatus.ERROR
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _masked(value: Any, limit: int) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    return truncate(mask(value), limit).text
+
+
+def _join(value: Any) -> str:
+    if isinstance(value, list):
+        return "".join(str(part) for part in value)
+    return "" if value is None else str(value)
+
+
+def _cell_output_texts(executed: Any) -> list[str | None]:
+    """Text output of every code cell of the executed notebook, in order."""
+    cells = executed.get("cells") if isinstance(executed, dict) else None
+    texts: list[str | None] = []
+    for cell in cells if isinstance(cells, list) else []:
+        if not isinstance(cell, dict) or cell.get("cell_type") != "code":
+            continue
+        parts: list[str] = []
+        outputs = cell.get("outputs")
+        for output in outputs if isinstance(outputs, list) else []:
+            if not isinstance(output, dict):
+                continue
+            kind = output.get("output_type")
+            if kind == "stream":
+                parts.append(_join(output.get("text")))
+            elif kind in ("execute_result", "display_data"):
+                data = output.get("data")
+                if isinstance(data, dict) and "text/plain" in data:
+                    parts.append(_join(data["text/plain"]))
+        texts.append("".join(parts) or None)
+    return texts
