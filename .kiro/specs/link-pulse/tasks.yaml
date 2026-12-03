@@ -1,0 +1,512 @@
+# Crew Task Runner plan for link-pulse (same steps and order as tasks.md).
+# L = services/worker/src/necromancer_worker/link_pulse, T = services/worker/tests.
+# Requires necromancer-mcp, code-pulse and scheduler-events merged. Every step: read
+# .kiro/specs/link-pulse/requirements.md and design.md first.
+# Rules for every step: edit files only; never run shell commands or git (the runner runs
+# `python scripts/verify.py` and commits). Ruff-formatted code (line length 100), full type hints,
+# mypy strict, pathlib and logging, no print. Never add or change a dependency, pyproject.toml,
+# uv.lock or .env.example. No network in tests; test data is synthetic, never a real paper's
+# values. No model calls and no import of openai or necromancer_worker.model. Every test docstring
+# starts with "Covers link-pulse R<n>." Never edit files under necromancer_worker/core, resolver,
+# code_pulse, scheduler, mcp_sources or reports. Never edit an existing migration.
+agents:
+  t01-types:
+    agent: necro-builder
+    timeout: "45m"
+    description: "Types (tasks.md step 1)"
+    prompt: |
+      Create L/__init__.py (docstring) and L/types.py with LinkState, SourceName, SourceStatus,
+      OverallRecovery, Transition, LinkArtifact, Hop, ProbeResult, RecoveryResult and CheckResult as
+      design.md "Types" lists (frozen dataclasses, tuples for sequences; LinkArtifact has no
+      confidential field; Hop has an address field).
+      Tests: T/test_link_pulse_types.py - enum string values equal the requirement wording; results
+      are frozen. Docstrings cite R2, R6.5, R8.
+      Requirements: R2, R6.5, R8. Follow the rules at the top of this file.
+
+  t02-config:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Settings (tasks.md step 2)"
+    prompt: |
+      Create L/config.py with frozen LinkPulseSettings.from_env(env) reading the variables of
+      design.md "Settings" with core.settings env_* helpers (defaults as listed) and GITHUB_TOKEN as
+      an optional Secret. In your final message list the LINK_PULSE_* variables so the human can add
+      them to .env.example (do not edit that file).
+      Tests: T/test_link_pulse_config.py - defaults, overrides, token masked.
+      Requirements: R2.1, R3.1, R3.2, R12.1, R12.2, R12.4, R12.5. Follow the rules at the top of this
+      file.
+
+  t03-classify:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Classification (tasks.md step 3)"
+    prompt: |
+      Create L/classify.py with classify(hops, redirect_limit) -> (LinkState, reason) implementing the
+      table in design.md "Classification and probing" exactly, including blocked_address as
+      could_not_check.
+      Tests: T/test_link_pulse_classify.py with Hypothesis generating hop chains (statuses, errors
+      timeout/tls/connection/nxdomain/blocked_address, redirect counts): dead only for a last hop of
+      404 or 410 on GET, or nxdomain; 401/403 give access_denied; 429/5xx/timeouts/TLS/connection
+      errors, blocked addresses and too many redirects give could_not_check; 2xx within the limit
+      gives alive.
+      Requirements: R2.1, R2.2, R2.3, R2.4, R2.8. Follow the rules at the top of this file.
+
+  t04-addresses:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Address guard (tasks.md step 4)"
+    prompt: |
+      Create L/addresses.py with is_global(address) and check_resolution(addresses) per design.md
+      "Classification and probing": stdlib ipaddress only; unwrap IPv4-mapped IPv6 first; refuse
+      loopback, private (RFC 1918, RFC 4193), link-local (169.254.0.0/16 incl. 169.254.169.254,
+      fe80::/10), multicast, reserved, unspecified and 100.64.0.0/10; a resolution is allowed only
+      when every address is global.
+      Tests: T/test_link_pulse_addresses.py with Hypothesis over generated IPv4 and IPv6 addresses
+      against an independent reference built from ipaddress networks in the test; explicit cases
+      for 127.0.0.1, 10.0.0.1, 169.254.169.254, ::1, ::ffff:127.0.0.1, fd00::1 and a mixed list
+      with one private address.
+      Requirements: R12.7. Follow the rules at the top of this file.
+
+  t05-probe:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t02-config, t03-classify, t04-addresses]
+    description: "HTTP probe (tasks.md step 5)"
+    prompt: |
+      Create L/probe.py with the DnsResolver Protocol (resolve(host) -> addresses | NxDomain |
+      LookupFailed), SocketDnsResolver (socket.getaddrinfo; only EAI_NONAME -> NxDomain; EAI_NODATA,
+      EAI_AGAIN and other errors -> LookupFailed) and LinkProbe as design.md "Classification and
+      probing": httpx.Client(follow_redirects=False) with an injectable transport and no cookie
+      persistence, User-Agent with the contact, no credentials; for every hop resolve the host,
+      apply addresses.check_resolution (blocked -> no request, could_not_check / blocked_address),
+      and send the request to the first checked address as an IP-literal URL with the original
+      host as Host header and extensions={"sni_hostname": host}; HEAD first, one GET for the same
+      hop on 405, 501, 404 or 410, GET streaming at most LINK_PULSE_BODY_MAX_BYTES then closing;
+      manual redirects up to the limit, each target checked again; retries for timeout,
+      connection error, 429 and 5xx (base 2 s, factor 2, 3 attempts; Retry-After up to 60 s
+      replaces the wait) with an injected sleep; never retry 2xx, 401, 403, 404, 410, nxdomain or
+      blocked_address; per-host minimum interval on core.clock monotonic time; only HEAD and GET.
+      Tests: T/test_link_pulse_probe.py (HEAD->GET on 405/501; HEAD 404 confirmed by GET, and a HEAD
+      404 with GET 200 is alive; redirects; a redirect to 169.254.169.254 or to a host resolving to
+      127.0.0.1 is blocked_address with no request sent there; the request URL host is the checked
+      IP and the Host header and sni_hostname carry the original name; body cap counted on a large
+      streamed body; nxdomain from a fake resolver; EAI_NODATA is connection_error; headers carry no
+      Cookie or Authorization; per-host spacing with a recording sleep) and
+      T/test_link_pulse_probe_retry.py (503, 503, 200 is alive after three attempts with the
+      expected waits; 404 sends exactly one HEAD and one GET and no retry; Retry-After used).
+      Requirements: R2.2, R2.5, R2.8, R3.1, R3.2, R3.3, R3.4, R12.1, R12.2, R12.3, R12.4, R12.6,
+      R12.7. Follow the rules at the top of this file.
+
+  t06-special:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t05-probe]
+    description: "GitHub and DOI rules (tasks.md step 6)"
+    prompt: |
+      Create L/special.py: is_github_repo(url), github_state(url, http) using core.http GET
+      https://api.github.com/repos/<owner>/<repo> (optional GITHUB_TOKEN sent only to
+      api.github.com): 200 alive (archived too), 404 dead, other results or core.http.Unavailable
+      could_not_check; doi_url(url_or_doi) mapping a DOI to https://doi.org/<doi> so LinkProbe applies
+      the normal rules (404 dead after the GET confirmation).
+      Tests: T/test_link_pulse_special.py with MockTransport through core.http: each case; the token
+      header only on api.github.com requests.
+      Requirements: R2.6, R2.7. Follow the rules at the top of this file.
+
+  t07-sources:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Archive Protocols and fakes (tasks.md step 7)"
+    prompt: |
+      Create L/sources.py (Found, Missing, ArchiveUnavailable, ArchiveLookup, WaybackHit,
+      ArchiveRecord with version_date, ArchiveFile with name, checksum algorithm and hex, download
+      url, SwhOriginHit, SwhPathHit with raw-content URL, content SWHID and snapshot SWHID, and the
+      Protocols WaybackSource, ZenodoRecords, FigshareRecords, SoftwareHeritageLinks of design.md
+      "Archive sources", each method taking a keyword fresh: bool) and L/fakes.py with scripted
+      in-memory fakes recording every call and its fresh flag.
+      Tests: T/test_link_pulse_sources.py - fakes return each lookup kind and record calls.
+      Requirements: R4, R5. Follow the rules at the top of this file.
+
+  t08-applicability:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Applicable sources, overall status, lost (tasks.md step 8)"
+    prompt: |
+      Create L/applicability.py with applicable_sources(artifact) (table in design.md "Applicability,
+      matching and recovery", in search order; code hosts github.com, raw.githubusercontent.com,
+      gitlab.com, bitbucket.org; Colab URLs pointing to GitHub count as github notebooks),
+      overall_status(applicable, per_source) and is_lost(state, overall).
+      Tests: T/test_link_pulse_applicability.py with Hypothesis over kinds, sources, hosts and
+      per-source outcomes: the set follows the table; overall found if any found, no_archive_source
+      for an empty set, not_found only when every applicable source is not_found, else
+      could_not_check; lost never true with any could_not_check or unsearched applicable source.
+      Requirements: R5.5, R6.5, R6.6, R6.7. Follow the rules at the top of this file.
+
+  t09-matching:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-sources]
+    description: "Record matching (tasks.md step 9)"
+    prompt: |
+      Create L/matching.py with match_record(record, artifact) -> Match(kind, evidence) |
+      Rejected(evidence) | NotCandidate and best_match(records, artifact) exactly as design.md
+      "Applicability, matching and recovery" describes: url match; checksum match on the paper's
+      DOI or arXiv ID with an equal checksum of the same algorithm; name_only match only when no
+      checksum is known, the file name equals artifact.file_name and record.version_date is known and
+      on or before artifact.publication_date, with evidence {"match": "name_only"}; every other
+      record carrying the paper identifier is Rejected (record ID, version date, file list); title
+      or keyword similarity is never considered. best_match prefers url, then checksum, then
+      name_only, then the oldest version date, then the smallest record ID.
+      Tests: T/test_link_pulse_matching.py covering each branch, including a record with an
+      identical title but no identifier (NotCandidate), a record of the same paper with a different
+      file (Rejected), a name match dated after publication (Rejected), a name match with unknown
+      publication date (Rejected), a differing checksum with an equal name (Rejected), and a
+      checksum match in one record winning over a name_only match in another; Hypothesis: for
+      generated record lists the chosen match does not depend on list order.
+      Requirements: R4.3, R4.4, R4.7, R9.1. Follow the rules at the top of this file.
+
+  t10-figshare:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-sources, t02-config]
+    description: "figshare client (tasks.md step 10)"
+    prompt: |
+      Create L/figshare.py with FigshareClient implementing FigshareRecords on core.http as design.md
+      "Archive sources" describes (POST search, GET article for related identifiers, files,
+      checksums and published_date as version_date), timeout 30 s, one request per second, backoff
+      from core.http, 24 h cache for the GET article lookups skipped when fresh=True;
+      core.http.Unavailable -> ArchiveUnavailable(FIGSHARE, kind).
+      Tests: T/test_link_pulse_figshare.py with MockTransport and synthetic JSON: records with files
+      and version dates; empty search -> Missing; outage -> ArchiveUnavailable; second article
+      lookup within 24 h sends no request; with fresh=True it sends one.
+      Requirements: R4.3, R10.5, R12.5. Follow the rules at the top of this file.
+
+  t11-recovery-data:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t08-applicability, t09-matching, t10-figshare]
+    description: "Recovery search for data links (tasks.md step 11)"
+    prompt: |
+      Create L/recovery.py with ArchiveSources and recover(artifact, sources, now, *, fresh) for data
+      and supplementary links: search applicable sources in order and stop at the first match;
+      Wayback closest 2xx snapshot to the publication date (start of day UTC, now when unknown), new
+      address the raw snapshot URL https://web.archive.org/web/<timestamp>id_/<url>, recovery_ref
+      the timestamp; Zenodo and figshare records by original URL, DOI and arXiv ID through
+      matching.best_match, rejected candidates kept, new address the matched file's download URL,
+      recovery_ref the record ID; Software Heritage path lookup for code-host data URLs with new
+      address the raw-content URL and recovery_ref the content SWHID (snapshot SWHID in evidence);
+      fresh passed to every source; per-source statuses, unavailable sources, overall status and
+      lost via applicability.
+      Tests: T/test_link_pulse_recovery.py with fakes: each source's match with the expected
+      downloadable address and reference; order and stop; rejected candidate gives that source
+      not_found; Wayback outage plus Zenodo and figshare not found gives overall could_not_check with
+      per-source statuses wayback could_not_check, zenodo not_found, figshare not_found; fresh
+      reaches every fake.
+      Requirements: R4.1, R4.2, R4.5, R4.6, R4.8, R6.1, R6.2. Follow the rules at the top of this
+      file.
+
+  t12-recovery-code:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t11-recovery-data]
+    description: "Recovery for code and notebooks (tasks.md step 12)"
+    prompt: |
+      Extend L/recovery.py for code links (code host -> Software Heritage origin with at least one
+      visit: recovered, new address the origin URL, recovery_ref the latest snapshot SWHID, visit
+      date in evidence; other hosts -> exact-URL Wayback 2xx snapshot) and notebooks (GitHub-backed
+      -> Software Heritage path in an archived snapshot: new address the raw-content URL,
+      recovery_ref the content SWHID, snapshot SWHID in evidence; Kaggle or Drive Colab -> no
+      request, no_archive_source).
+      Tests: T/test_link_pulse_recovery_code.py with fakes: origin found and not found; notebook path
+      found and absent; Kaggle no_archive_source with zero recorded calls; non-code-host code via
+      Wayback.
+      Requirements: R5.1, R5.2, R5.3, R5.4, R5.5, R5.6. Follow the rules at the top of this file.
+
+  t13-history:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "History and transitions (tasks.md step 13)"
+    prompt: |
+      Create L/history.py with reference_state(previous_newest_first) (newest state that is not
+      could_not_check, else None) and transition(reference, new) per requirements R8.3-R8.6.
+      Tests: T/test_link_pulse_history.py with Hypothesis over state sequences, against an
+      independent reference function written in the test; include the example alive,
+      could_not_check, dead -> died.
+      Requirements: R8.2, R8.3, R8.4, R8.5, R8.6. Follow the rules at the top of this file.
+
+  t14-store-memory:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Store Protocol and in-memory store (tasks.md step 14)"
+    prompt: |
+      Create L/store.py with StoredCheck, LostRowImmutable, the LinkCheckStore Protocol of design.md
+      "Store" and InMemoryLinkCheckStore: put inserts once per (run, artifact) and updates only with
+      replace=True; a replace of a row whose lost is true raises LostRowImmutable; previous_states
+      excludes the given run and is newest first; counts per state; delete_run removes one run's
+      rows only.
+      Tests: T/test_link_pulse_store.py covering each method; earlier runs' rows never change; a
+      lost row cannot be replaced.
+      Requirements: R1.2, R8.1, R9.2, R10.5, R10.6, R13.1. Follow the rules at the top of this file.
+
+  t15-migration:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t14-store-memory]
+    force_approval: true
+    description: "Migration: link_checks (tasks.md step 15, adds a migration)"
+    prompt: |
+      This step adds a database migration and needs human approval.
+      Create supabase/migrations/20261204200000_link-pulse_link_checks.sql with engine.link_checks
+      exactly as design.md "Data model" (columns, checks, unique key, indexes, check that lost implies
+      state dead), the trigger function engine.link_checks_lost_immutable() and its BEFORE UPDATE
+      trigger raising when OLD.lost is true, revoke execute on that function from public, anon and
+      authenticated, and the grants listed there.
+      Tests: T/test_link_pulse_migration.py marked db (core.migrate fixtures, core.migrate.as_role):
+      table and constraints exist; a duplicate (run_id, artifact_id) fails; lost with state alive
+      fails; an UPDATE of a row with lost true fails, also as necro_link_pulse; necro_code_pulse,
+      necro_scheduler, necro_reporter and necro_repairer can select but not insert;
+      necro_link_pulse can insert; necro_link_pulse has no privilege on engine.paper_texts and no
+      USAGE on schema verifier_private (each asserted only when the object exists, via
+      to_regclass and pg_namespace).
+      Requirements: R1.2, R6.4, R9.2, R10.6. Follow the rules at the top of this file.
+
+  t16-artifacts:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Artifact reader Protocol (tasks.md step 16)"
+    prompt: |
+      Create L/artifacts.py with the ArtifactReader Protocol (artifacts_for_paper(paper_id) ->
+      list[LinkArtifact] for kinds code, data, supplementary, notebook, with the paper's DOI, arXiv
+      ID and publication date; artifact(artifact_id)), the pure helpers file_name_from_url(url)
+      (last path segment, percent-decoded, None when empty) and known_checksum(sha256_values) (the
+      single distinct non-null value, else None), and an in-memory fake.
+      Tests: T/test_link_pulse_artifacts.py: the fake returns the four kinds only; file_name_from_url
+      cases (trailing slash, query string, percent-encoding); known_checksum with agreeing,
+      disagreeing and missing values.
+      Requirements: R1.1, R4.3. Follow the rules at the top of this file.
+
+  t17-findings:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t01-types]
+    description: "Finding cards (tasks.md step 17)"
+    prompt: |
+      Create L/findings.py with CARD_KEYS (what_broke, why, evidence, before, after, fix_status,
+      class, priority, stage, run_id), card_for(artifact, result, row_id, run_id) per the table in
+      design.md "Findings" (no card for alive; could_not_check names the failing host or service and
+      never contains the word "dead"; dead with recovery could_not_check says the archive search
+      could not be completed and names the sources; priority high when lost else low; fix_status
+      null; class plumbing; stage link_check), the FindingSink Protocol add_finding(run_id, card)
+      and an in-memory fake.
+      Tests: T/test_link_pulse_findings.py for each state and recovery status: key set equals
+      CARD_KEYS and evidence has excerpt and log_location; when
+      necromancer_worker.reports.findings is importable (pytest.importorskip in a separate test),
+      validate_card returns no errors.
+      Requirements: R7.1, R7.2, R7.3. Follow the rules at the top of this file.
+
+  t18-checker:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t06-special, t12-recovery-code, t13-history, t14-store-memory, t17-findings]
+    description: "check_and_recover (tasks.md step 18)"
+    prompt: |
+      Create L/checker.py with CheckerDeps (probe, github lookup, archive sources, store,
+      finding_sink as a zero-argument callable returning a FindingSink or None, clock),
+      FindingSinkMissing and check_and_recover(artifact, run_id, deps, force_fresh=False) following
+      design.md "The library function" steps 1-5 exactly.
+      Tests: T/test_link_pulse_checker.py with fakes: a second same-run call returns the stored result
+      and sends no request; two artifacts with the same normalized URL share one probe; alive and
+      could_not_check links never reach recover (spy on the archive fakes: zero calls); force_fresh
+      after an archive outage sends new requests with fresh=True and, with the archive now
+      not_found, replaces the single row with dead + not_found; a lost row is returned unchanged
+      with force_fresh and no request; lost, reference state and transition are stored; the card
+      reaches the sink with the row ID; an empty sink raises FindingSinkMissing. Hypothesis: for
+      generated sequences of same-run and forced checks with scripted responses, once the row has
+      lost true it never changes.
+      Requirements: R1.3, R6.3, R10.1, R10.3, R10.5, R10.6. Follow the rules at the top of this file.
+
+  t19-idempotency:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t18-checker]
+    description: "Idempotency property (tasks.md step 19)"
+    prompt: |
+      Create T/test_link_pulse_idempotency.py with Hypothesis: generate artifacts and scripted
+      responses (probe outcomes and archive lookups), run check_and_recover with two independent fake
+      stacks fed the same responses and require equal state, reason, per-source and overall status,
+      new address, recovery_ref and source; calling twice in one run keeps exactly one row; results
+      depend only on responses, artifact, identifiers, publication date and settings (vary unrelated
+      store content).
+      Requirements: R9.1, R9.2, R9.3. Follow the rules at the top of this file.
+
+  t20-stage:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t18-checker, t16-artifacts]
+    description: "Stage function (tasks.md step 20)"
+    prompt: |
+      Create L/stage.py with StageDeps (checker deps and ArtifactReader) and make_run_link_check(deps)
+      returning run_link_check(ctx: StageContext) -> StageResult: read the paper's artifacts, skip
+      those that already have a row for ctx.run_id, call check_and_recover for each, return
+      StageResult("completed", details={"counts": {state: n}}) with dead and could_not_check counted
+      separately; a store, reader or sink exception returns StageResult("failed",
+      ErrorClass.INFRASTRUCTURE) (detail finding_sink_missing for FindingSinkMissing). Never set an
+      outcome.
+      Tests: T/test_link_pulse_stage.py with fakes: five artifacts give five rows and counts; a
+      resumed stage writes only the missing rows; the result has no outcome field beyond the stage
+      result; a failing store gives infrastructure; a missing sink gives infrastructure with
+      finding_sink_missing.
+      Requirements: R1.1, R1.4, R1.5, R1.6, R6.4, R10.4. Follow the rules at the top of this file.
+
+  t21-code-pulse-port:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t20-stage]
+    description: "Code-pulse adapter (tasks.md step 21)"
+    prompt: |
+      Create L/code_pulse_port.py with LinkPulseChecker implementing code_pulse.ports.LinkChecker
+      (read code_pulse/ports.py and code_pulse/types.py for Artifact and LinkResult fields, including
+      recovery_ref): check_and_recover(artifact, run_id, force_fresh=False) maps the artifact via
+      ArtifactReader, calls checker.check_and_recover and returns LinkResult(state,
+      overall_recovery, lost, address = new_address or url, recovery_source, recovery_ref);
+      latest(artifact) maps store.latest or None.
+      Tests: T/test_link_pulse_code_pulse_port.py: an instance is accepted where LinkChecker is
+      expected (mypy; isinstance when the Protocol is runtime_checkable); a code artifact checked
+      through the adapter writes the same row and result as the stage for an equal artifact;
+      force_fresh reaches the checker; recovery_ref is passed through; latest returns the newest
+      result.
+      Requirements: R10.1, R10.2, R10.5. Follow the rules at the top of this file.
+
+  t22-mcp-adapter:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t07-sources]
+    description: "necromancer-mcp archive adapter (tasks.md step 22)"
+    prompt: |
+      Create L/mcp_adapter.py implementing WaybackSource, ZenodoRecords and SoftwareHeritageLinks
+      over a necromancer_mcp.Necromancer instance passed in, as design.md "Archive sources"
+      describes (read packages/necromancer-mcp/src/necromancer_mcp for exact names, including the
+      cache-bypass flag used for fresh=True; if no such flag exists, stop and report): Ok -> Found,
+      NotFound -> Missing, Unavailable and InvalidInput -> ArchiveUnavailable; Zenodo records from
+      iter_related for each identifier with version_date and file checksums; Software Heritage
+      origin via origin + snapshot_at, path via path_in_snapshot with the raw-content URL built
+      from the content hash.
+      Tests: T/test_link_pulse_mcp_adapter.py building Necromancer on an httpx.MockTransport with
+      synthetic responses for each mapping; fresh=True sends a request even after a cached answer.
+      Requirements: R4.2, R4.3, R4.8, R5.1, R5.4, R6.2, R10.5. Follow the rules at the top of this
+      file.
+
+  t23-adapters:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t15-migration, t16-artifacts, t17-findings]
+    force_approval: true
+    description: "Postgres adapters (tasks.md step 23, adds SQL that deletes data)"
+    prompt: |
+      This step adds SQL that deletes rows (PgLinkCheckStore.delete_run) and needs human approval.
+      Create L/adapters.py with PgLinkCheckStore implementing LinkCheckStore on core.db as
+      necro_link_pulse with parameterized SQL (INSERT ... ON CONFLICT DO NOTHING; UPDATE for
+      replace, raising LostRowImmutable when the row is lost or the trigger fires), PgArtifactReader
+      over public.papers, public.artifacts and engine.downloads (read the resolver and code-pulse
+      migrations in supabase/migrations for column names; checksum via artifacts.known_checksum,
+      file name via artifacts.file_name_from_url), and RegistryFindingSink(registry) returning
+      registry.finding_sink at call time or None.
+      Tests: T/test_link_pulse_adapters.py marked db: the scenarios of T/test_link_pulse_store.py
+      give the same results on both stores; synthetic papers, artifacts and downloads inserted as
+      an admin connection are read as necro_link_pulse with the expected checksum (agreeing and
+      disagreeing downloads); unit test of RegistryFindingSink with a stub registry.
+      Requirements: R1.1, R1.2, R4.3, R7.1, R8.1, R9.2, R10.5, R10.6. Follow the rules at the top of
+      this file.
+
+  t24-cleanup:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t23-adapters]
+    force_approval: true
+    description: "Confidential cleanup participant (tasks.md step 24, deletes data)"
+    prompt: |
+      This step adds code that deletes data and needs human approval.
+      Create L/cleanup.py with make_participant(store) -> Callable[[CleanupTarget], CleanupResult]
+      (read necromancer_worker/scheduler/registry.py for CleanupTarget and CleanupResult): when
+      target.confidential is true, delete every link_checks row of target.run_id through
+      store.delete_run and return the count; when it is false, delete nothing and return zero rows
+      with note not_confidential; never read a per-row value; database errors propagate.
+      Tests: T/test_link_pulse_cleanup.py (in-memory and db): rows present before, none after for a
+      confidential target, including rows written before the paper became confidential; a
+      non-confidential target deletes nothing; other runs' rows remain.
+      Requirements: R13.1, R13.2, R13.3. Follow the rules at the top of this file.
+
+  t25-wiring:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t21-code-pulse-port, t22-mcp-adapter, t24-cleanup]
+    description: "Wiring and CLI (tasks.md step 25)"
+    prompt: |
+      Create L/wiring.py with build_deps(env, registry) and wire(registry, env) per design.md
+      "Wiring" (read necromancer_worker/scheduler/registry.py and
+      necromancer_worker/mcp_sources for client_from_env): build LinkProbe with
+      SocketDnsResolver, core.http client, mcp_adapter sources over
+      mcp_sources.client_from_env(env), FigshareClient, PgLinkCheckStore, PgArtifactReader and
+      RegistryFindingSink; register make_run_link_check(deps) for stage link_check in pool
+      general, the LinkPulseChecker factory as link_checker, and make_participant(store) as cleanup
+      participant "link_pulse" in pool general. Create L/__main__.py that builds the deps from
+      os.environ with registry None and calls core.stage.run_cli("link_check",
+      make_run_link_check(deps)).
+      Tests: T/test_link_pulse_wiring.py with a Registry and a fake deps factory: the three
+      registrations exist with pool general; the CLI entry hands the built stage function to
+      run_cli (monkeypatched).
+      Requirements: R10.4, R13.1. Follow the rules at the top of this file.
+
+  t26-boundaries:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t25-wiring]
+    description: "Boundary tests (tasks.md step 26)"
+    prompt: |
+      Create T/test_link_pulse_boundaries.py with ast over L: no import of openai or
+      necromancer_worker.model; only mcp_adapter.py imports necromancer_mcp; only
+      code_pulse_port.py imports code_pulse (wiring.py may import it for types only); only
+      wiring.py imports scheduler or mcp_sources; response bodies are read only in probe.py and
+      figshare.py and never compared with words. If a violation exists, report it in your final
+      message instead of editing other steps' modules.
+      Requirements: R11.1, R11.2. Follow the rules at the top of this file.
+
+  rf01-intake-artifacts:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [t26-boundaries]
+    description: "review-followup: skip uploaded submission code (necro-intake://) in link checks"
+    prompt: |
+      review-followup. Finding: resolver records code files uploaded through journal intake as a
+      code artifact with URL necro-intake://<intake_id>/code/ (resolver design, run_resolving).
+      That is not a public link, so probing it would report a false dead link. Fix: in the module
+      that selects the artifacts a link_check run probes, skip every artifact whose URL starts with
+      necro-intake:// (no probe, no link_checks row, no finding), and make check_and_recover return
+      state alive with address equal to the URL for such an artifact without any network call.
+      Tests: add cases to the existing checker and stage tests with the fakes: a necro-intake://
+      artifact makes no HTTP call, writes no link_checks row and produces no finding. Test
+      docstrings start with "Covers link-pulse R1." (artifact selection) and "Covers link-pulse
+      R10.1." (check_and_recover). Follow the rules at the top of this file.
+
+  rf02-sink-getter:
+    agent: necro-builder
+    timeout: "45m"
+    depends_on: [rf01-intake-artifacts]
+    description: "review-followup: get the finding sink through registry.get_finding_sink(role)"
+    prompt: |
+      review-followup. Finding: RegistryFindingSink reads the attribute registry.finding_sink, but
+      scheduler-events' Registry (design.md "Registry and wiring") hands the sink out with
+      registry.get_finding_sink(role: DbRole) -> CardSink (add_finding(run_id, card)), so the insert
+      runs as the caller's role, and raises RegistryError when unset. Fix: RegistryFindingSink calls
+      registry.get_finding_sink(DbRole.LINK_PULSE) on every call and treats RegistryError as "no sink"
+      (the current None path). Update design.md "Findings".
+      Tests: update the wiring test with a fake Registry: the sink is looked up per call with the
+      link-pulse role; RegistryError takes the no-sink path. Docstrings start with
+      "Covers link-pulse R7.1." Requirements: R7.1. Follow the rules at the top of this file.
