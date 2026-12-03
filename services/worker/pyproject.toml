@@ -39,7 +39,7 @@ python_version = "3.12"
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["nbformat", "nbformat.*", "kaggle", "kaggle.*"]
+module = ["nbformat", "nbformat.*", "kaggle", "kaggle.*", "jsonschema", "jsonschema.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
