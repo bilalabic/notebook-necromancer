@@ -116,6 +116,7 @@ class DataCiteRelation:
     relation_type: str
     related_identifier: str
     related_identifier_type: str
+    resource_type: str | None = None
 
 
 @dataclass(frozen=True)
