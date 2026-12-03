@@ -1,7 +1,7 @@
 """Journal submission papers, resolved from the submission payload.
 
-No OpenAlex, Crossref or arXiv call is made. Covers resolver R11.1, R11.2, R11.3, R11.4 and
-R11.6.
+No OpenAlex, Crossref or arXiv call is made. Covers resolver R11.1, R11.2, R11.3, R11.4, R11.5
+and R11.6.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from necromancer_worker.core.blobstore import BlobNotFound
 from necromancer_worker.resolver.data_links import normalize_link
@@ -163,3 +164,22 @@ def resolve_submission(payload: SubmissionPayload, deps: ResolverDeps) -> PaperO
             )
             store.set_paper_status(paper_id, paper_text="stored")
     return PaperOutcome(paper_id, ResolutionResult.RESOLVED)
+
+
+def delete_confidential_text(paper_id: UUID, deps: ResolverDeps) -> bool:
+    """Delete the stored manuscript of a confidential paper (R11.5).
+
+    Removes the blob from the paper-text store and the ``paper_texts`` row. Returns True when a
+    stored text was deleted. Returns False, and deletes nothing, when the paper is unknown or
+    not confidential, or when no text is stored (so a second call is a no-op).
+    """
+    store = deps.store
+    paper = store.get_paper(paper_id)
+    if paper is None or not paper.confidential:
+        return False
+    stored = store.paper_text(paper_id)
+    if stored is None:
+        return False
+    deps.paper_text_store.delete(stored.blob_key)
+    store.delete_paper_text(paper_id)
+    return True

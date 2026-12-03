@@ -357,6 +357,9 @@ class InMemoryResolverStore:
         self.papers[survivor] = merged
         return survivor
 
+    def get_paper(self, paper_id: UUID) -> PaperRecord | None:
+        return self.papers.get(paper_id)
+
     def _absorb(self, survivor: UUID, other: UUID) -> None:
         """Move everything held for ``other`` onto ``survivor`` and drop ``other``."""
         seen = {(a.kind, a.normalized_url) for a in self.artifacts[survivor]}
