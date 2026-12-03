@@ -1,5 +1,33 @@
 # Notebook Necromancer: Handoff
 
+## 0. Current state (checkpoint 2026-12-04 01:09 +0300, Claude Code orchestrator)
+
+Development continued with Claude Code after the Kiro Crew credits ran out (see `CLAUDE.md`, `docs/disclosure.md`).
+The live DAG is `C:/Users/bilal/workspace/necro-wt/_orch/dag.json` (snapshot: `docs/handoff/orch/dag.json`); `orch.py status` prints it.
+Resume rule: reconcile dag.json with git first (a step marked `running` whose builder is gone goes back to `todo`; check the slot worktree for uncommitted work), then dispatch `orch.py ready`.
+Sections 1 to 8 below are the Crew-era handoff, kept as history; where they disagree with git or this section, git and this section win.
+
+| Plan | State | Steps | Integration branch | Running now |
+|---|---|---|---|---|
+| code-pulse | landed | 41/41 | `kirocrew/task/plan_1796301290726206800` @ `e1be2d5` | - |
+| link-pulse | building | 15/28 | `build/link-pulse` @ `5b0c4aa` | t06-special, t11-recovery-data |
+| necromancer-mcp-1 | landed | 22/22 | `kirocrew/task/plan_1796311212369322900` @ `47cd200` | - |
+| necromancer-mcp-2 | landed | 2/2 | `build/necromancer-mcp-2` @ `c44f348` | - |
+| repair-loop-1 | building | 35/38 | `build/repair-loop-part1` @ `48ac26e` | t31-loop, t35-export |
+| repair-loop-2 | waiting | 0/5 | `build/repair-loop-2` @ `` | - |
+| reports | building | 18/25 | `build/reports` @ `427a59e` | - |
+| scheduler-events | building | 40/45 | `build/scheduler-events` @ `7ee6666` | t37-cli-compose |
+| verifier | building | 17/23 | `build/verifier` @ `87cd664` | - |
+| web-panel | building | 5/31 | `build/web-panel` @ `8d81701` | t05-e2e-harness-ci |
+
+Facts established at takeover (2026-12-03/04):
+- The sandbox arch fix (PR #9) and the `.env.example` lines of `env-example-pending.md` were already on main; CI and E2E green.
+- `build/repair-loop-part1` had duplicate uncommented REPAIR_* lines in `.env.example`; removed (commit 47b66a7).
+- Landing needs: `python scripts/verify.py` green on the integration branch (including web), one review, `archive/<plan>` pushed, squash PR, CI green.
+- Open must-fixes before landing are in sections 5d to 5g below (scheduler-events 5 items, repair-loop 5e, verifier 5f, secret masking 5g).
+
+# Notebook Necromancer: Handoff
+
 ## 0. Current state (checkpoint 2026-12-04 00:00 +0300, Claude Code orchestrator)
 
 Development continued with Claude Code after the Kiro Crew credits ran out (see `CLAUDE.md`, `docs/disclosure.md`).

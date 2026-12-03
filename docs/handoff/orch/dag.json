@@ -1005,6 +1005,8 @@
    "xdeps": []
   },
   "link-pulse:t02-config": {
+   "base": "921b215d6561abb78fd023e01ea293265c6b4c7f",
+   "commit": "64c0096f20fa22ad9f714670a172825418e2924e",
    "deletes_data": false,
    "deps": [
     "link-pulse:t01-types"
@@ -1020,7 +1022,8 @@
    "md_step": 2,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "7",
+   "state": "done",
    "title": "Settings (tasks.md step 2)",
    "xdeps": []
   },
@@ -1067,6 +1070,8 @@
    "xdeps": []
   },
   "link-pulse:t05-probe": {
+   "base": "64c0096f20fa22ad9f714670a172825418e2924e",
+   "commit": "5b0c4aa8a8a91ff2a617efb27bd8c035cc3ee06e",
    "deletes_data": false,
    "deps": [
     "link-pulse:t02-config",
@@ -1084,11 +1089,13 @@
    "md_step": 5,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "7",
+   "state": "done",
    "title": "HTTP probe (tasks.md step 5)",
    "xdeps": []
   },
   "link-pulse:t06-special": {
+   "base": "5b0c4aa8a8a91ff2a617efb27bd8c035cc3ee06e",
    "deletes_data": false,
    "deps": [
     "link-pulse:t05-probe"
@@ -1103,7 +1110,8 @@
    "md_step": 6,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "6",
+   "state": "running",
    "title": "GitHub and DOI rules (tasks.md step 6)",
    "xdeps": []
   },
@@ -1131,6 +1139,7 @@
   },
   "link-pulse:t08-applicability": {
    "base": "77f5b1d18963cc41440e515b86e02d5094b3105f",
+   "commit": "c32763c2fe60f9113b006bad9789e82b6cbd44da",
    "deletes_data": false,
    "deps": [
     "link-pulse:t01-types"
@@ -1146,7 +1155,7 @@
    "plan": "link-pulse",
    "refs": [],
    "slot": "8",
-   "state": "running",
+   "state": "done",
    "title": "Applicable sources, overall status, lost (tasks.md step 8)",
    "xdeps": []
   },
@@ -1172,6 +1181,8 @@
    "xdeps": []
   },
   "link-pulse:t10-figshare": {
+   "base": "64c0096f20fa22ad9f714670a172825418e2924e",
+   "commit": "bab14a02e962b7760595b51fd26c8194ca15967a",
    "deletes_data": false,
    "deps": [
     "link-pulse:t07-sources",
@@ -1187,11 +1198,13 @@
    "md_step": 10,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "6",
+   "state": "done",
    "title": "figshare client (tasks.md step 10)",
    "xdeps": []
   },
   "link-pulse:t11-recovery-data": {
+   "base": "bab14a02e962b7760595b51fd26c8194ca15967a",
    "deletes_data": false,
    "deps": [
     "link-pulse:t08-applicability",
@@ -1208,7 +1221,8 @@
    "md_step": 11,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "4",
+   "state": "running",
    "title": "Recovery search for data links (tasks.md step 11)",
    "xdeps": []
   },
@@ -1232,6 +1246,8 @@
    "xdeps": []
   },
   "link-pulse:t13-history": {
+   "base": "77f5b1d18963cc41440e515b86e02d5094b3105f",
+   "commit": "4ad08b4c8d81c61b7cf3669ec327066d91582056",
    "deletes_data": false,
    "deps": [
     "link-pulse:t01-types"
@@ -1246,7 +1262,8 @@
    "md_step": 13,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "6",
+   "state": "done",
    "title": "History and transitions (tasks.md step 13)",
    "xdeps": []
   },
@@ -1273,6 +1290,7 @@
   },
   "link-pulse:t15-migration": {
    "base": "77f5b1d18963cc41440e515b86e02d5094b3105f",
+   "commit": "5ae45b65957cd4cb8e44699e4f917c8dc607dff1",
    "deletes_data": false,
    "deps": [
     "link-pulse:t14-store-memory"
@@ -1288,11 +1306,13 @@
    "plan": "link-pulse",
    "refs": [],
    "slot": "7",
-   "state": "running",
+   "state": "done",
    "title": "Migration: link_checks (tasks.md step 15, adds a migration)",
    "xdeps": []
   },
   "link-pulse:t16-artifacts": {
+   "base": "c32763c2fe60f9113b006bad9789e82b6cbd44da",
+   "commit": "7a316e37c00f76ce3035f256a494de3d9a890574",
    "deletes_data": false,
    "deps": [
     "link-pulse:t01-types"
@@ -1307,11 +1327,14 @@
    "md_step": 16,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "8",
+   "state": "done",
    "title": "Artifact reader Protocol (tasks.md step 16)",
    "xdeps": []
   },
   "link-pulse:t17-findings": {
+   "base": "c32763c2fe60f9113b006bad9789e82b6cbd44da",
+   "commit": "921b215d6561abb78fd023e01ea293265c6b4c7f",
    "deletes_data": false,
    "deps": [
     "link-pulse:t01-types"
@@ -1326,7 +1349,8 @@
    "md_step": 17,
    "plan": "link-pulse",
    "refs": [],
-   "state": "todo",
+   "slot": "7",
+   "state": "done",
    "title": "Finding cards (tasks.md step 17)",
    "xdeps": []
   },
@@ -2072,6 +2096,7 @@
   },
   "repair-loop-1:fx08-rewrite-keyword-flake": {
    "base": "9f323385eb8564d95acffd515beb76edbb2a7dc4",
+   "commit": "41a51a94e54a51c8375616b7ff58d65c7d1ab43f",
    "deletes_data": false,
    "deps": [],
    "files": [
@@ -2085,7 +2110,28 @@
    "plan": "repair-loop-1",
    "refs": [],
    "slot": "6",
-   "state": "running",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "repair-loop-1:fx09-repair-runs-columns": {
+   "base": "4644cac94da62a67f4dd15992b2a3a3c3ab69f50",
+   "commit": "48ac26e13f86add55bf493afd3445e138b9034b8",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/pg_store.py",
+    "services/worker/tests/test_repair_pg_store.py",
+    "supabase/migrations"
+   ],
+   "id": "fx09-repair-runs-columns",
+   "index": 999,
+   "key": "repair-loop-1:fx09-repair-runs-columns",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
    "title": "review fix",
    "xdeps": []
   },
@@ -2421,6 +2467,7 @@
   },
   "repair-loop-1:t16-recipes": {
    "base": "9f323385eb8564d95acffd515beb76edbb2a7dc4",
+   "commit": "4644cac94da62a67f4dd15992b2a3a3c3ab69f50",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t11-repair-ports",
@@ -2440,7 +2487,7 @@
    "plan": "repair-loop-1",
    "refs": [],
    "slot": "2",
-   "state": "running",
+   "state": "done",
    "title": "Recipe loader, lookup and matching",
    "xdeps": []
   },
@@ -2466,6 +2513,8 @@
    "xdeps": []
   },
   "repair-loop-1:t18-shipped-recipes": {
+   "base": "4644cac94da62a67f4dd15992b2a3a3c3ab69f50",
+   "commit": "2b042629746816fe9db5e7053b4f37f8f66b9048",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t16-recipes",
@@ -2483,7 +2532,8 @@
    "md_step": null,
    "plan": "repair-loop-1",
    "refs": [],
-   "state": "todo",
+   "slot": "2",
+   "state": "done",
    "title": "Shipped platform recipes for Colab drive.mount and Kaggle input paths",
    "xdeps": []
   },
@@ -2763,6 +2813,7 @@
    "xdeps": []
   },
   "repair-loop-1:t31-loop": {
+   "base": "2b042629746816fe9db5e7053b4f37f8f66b9048",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t16-recipes",
@@ -2784,7 +2835,8 @@
    "md_step": null,
    "plan": "repair-loop-1",
    "refs": [],
-   "state": "todo",
+   "slot": "2",
+   "state": "running",
    "title": "Repair loop orchestration",
    "xdeps": []
   },
@@ -2830,6 +2882,8 @@
    "xdeps": []
   },
   "repair-loop-1:t34-learning": {
+   "base": "4644cac94da62a67f4dd15992b2a3a3c3ab69f50",
+   "commit": "68870c4e73fe65f4756726ffbe169f3bef8ab6f0",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t16-recipes",
@@ -2845,11 +2899,13 @@
    "md_step": null,
    "plan": "repair-loop-1",
    "refs": [],
-   "state": "todo",
+   "slot": "8",
+   "state": "done",
    "title": "recipe_learning job handler",
    "xdeps": []
   },
   "repair-loop-1:t35-export": {
+   "base": "68870c4e73fe65f4756726ffbe169f3bef8ab6f0",
    "deletes_data": false,
    "deps": [
     "repair-loop-1:t16-recipes",
@@ -2868,7 +2924,8 @@
    "md_step": null,
    "plan": "repair-loop-1",
    "refs": [],
-   "state": "todo",
+   "slot": "8",
+   "state": "running",
    "title": "Export command for proposed recipes",
    "xdeps": []
   },
@@ -3355,6 +3412,7 @@
   },
   "reports:t17-outbox": {
    "base": "7803891925d0f565c682105f27e3473699aaabf3",
+   "commit": "d7e5cf6efd7df0f53c388e8a76f1bf766a52eb9f",
    "deletes_data": false,
    "deps": [
     "reports:t16-messages"
@@ -3370,11 +3428,13 @@
    "plan": "reports",
    "refs": [],
    "slot": "3",
-   "state": "running",
+   "state": "done",
    "title": "Outbox lifecycle.",
    "xdeps": []
   },
   "reports:t18-delivery": {
+   "base": "d7e5cf6efd7df0f53c388e8a76f1bf766a52eb9f",
+   "commit": "427a59ec698fff3f43f5a2039fdb7c15a552b3e6",
    "deletes_data": false,
    "deps": [
     "reports:t17-outbox"
@@ -3389,7 +3449,8 @@
    "md_step": null,
    "plan": "reports",
    "refs": [],
-   "state": "todo",
+   "slot": "3",
+   "state": "done",
    "title": "Delivery: Slack, Discord, Telegram senders and deliver().",
    "xdeps": []
   },
@@ -3548,6 +3609,7 @@
   },
   "scheduler-events:fx07-after-rls": {
    "base": "773c1f0f6830e8aa1f738d0a8f1f291388e60ccb",
+   "commit": "667acaafb74925c6d3b02be2b0fe256f1be9c6c9",
    "deletes_data": false,
    "deps": [
     "scheduler-events:t34-wiring-resolver"
@@ -3567,7 +3629,57 @@
    "prompt": "",
    "refs": [],
    "slot": "4",
-   "state": "running",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "scheduler-events:fx09-executor-worker": {
+   "base": "667acaafb74925c6d3b02be2b0fe256f1be9c6c9",
+   "commit": "d8f961da57dad09b9e21bb79509fff33d3361d6c",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/executor.py",
+    "services/worker/src/necromancer_worker/scheduler/worker.py",
+    "services/worker/tests/test_scheduler_check_failed.py",
+    "services/worker/tests/test_scheduler_executor.py",
+    "services/worker/tests/test_scheduler_worker.py"
+   ],
+   "id": "fx09-executor-worker",
+   "index": 999,
+   "key": "scheduler-events:fx09-executor-worker",
+   "md_step": null,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "scheduler-events:fx10-parent-job-and-definer": {
+   "base": "d8f961da57dad09b9e21bb79509fff33d3361d6c",
+   "commit": "7ee6666d1bfc935e5122cbef22413ccdd14f07a9",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/adapters",
+    "services/worker/src/necromancer_worker/scheduler/enqueue.py",
+    "services/worker/src/necromancer_worker/scheduler/store.py",
+    "services/worker/src/necromancer_worker/scheduler/target_check.py",
+    "services/worker/src/necromancer_worker/scheduler/types.py",
+    "services/worker/tests",
+    "supabase/migrations/20261204100000_scheduler-events_queue.sql",
+    "supabase/migrations/20261204100100_scheduler-events_queue_functions.sql",
+    "supabase/migrations/20261204100200_scheduler-events_enqueue.sql"
+   ],
+   "id": "fx10-parent-job-and-definer",
+   "index": 999,
+   "key": "scheduler-events:fx10-parent-job-and-definer",
+   "md_step": null,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
    "title": "review fix",
    "xdeps": []
   },
@@ -4384,7 +4496,8 @@
    "xdeps": []
   },
   "scheduler-events:t35-wiring-code-pulse": {
-   "base": "773c1f0f6830e8aa1f738d0a8f1f291388e60ccb",
+   "base": "d8f961da57dad09b9e21bb79509fff33d3361d6c",
+   "commit": "0dfffbfa4074cae3ad2a51ce3846cab8efc28038",
    "deletes_data": false,
    "deps": [
     "scheduler-events:t33-code-source",
@@ -4403,7 +4516,7 @@
     "code-pulse <- code_pulse/stage.py"
    ],
    "slot": "1",
-   "state": "running",
+   "state": "done",
    "title": "Code-pulse wiring (tasks.md step 35)",
    "xdeps": [
     "code-pulse"
@@ -4433,6 +4546,7 @@
    "xdeps": []
   },
   "scheduler-events:t37-cli-compose": {
+   "base": "0dfffbfa4074cae3ad2a51ce3846cab8efc28038",
    "deletes_data": false,
    "deps": [
     "scheduler-events:t36-worker",
@@ -4450,7 +4564,8 @@
    "md_step": 37,
    "plan": "scheduler-events",
    "refs": [],
-   "state": "todo",
+   "slot": "1",
+   "state": "running",
    "title": "CLI and compose services per pool (tasks.md step 37, edits docker-compose.yml)",
    "xdeps": []
   },
@@ -5002,6 +5117,27 @@
     "code-pulse"
    ]
   },
+  "web-panel:fx01-design-page-palette": {
+   "base": "d2ee943d6c591d526a1744f36c5575cb3061c5fa",
+   "commit": "acc5938742a9b713ff22d0bd44ff2834713cf7da",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "apps/web/app/design/_parts/ControlStates.tsx",
+    "apps/web/app/design/_parts/fixtures.ts",
+    "apps/web/app/design/page.tsx"
+   ],
+   "id": "fx01-design-page-palette",
+   "index": 999,
+   "key": "web-panel:fx01-design-page-palette",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
   "web-panel:t01-scaffold": {
    "base": "3efe66791bf93e5bf507b8bdee4e9029fa621dc4",
    "commit": "2fcd98b9646658d6a4855bd439be0e1b33b660e3",
@@ -5027,6 +5163,7 @@
   },
   "web-panel:t02-theme": {
    "base": "bade68d9555b5c2411073138a25a95d0b780cd4c",
+   "commit": "d2ee943d6c591d526a1744f36c5575cb3061c5fa",
    "deletes_data": false,
    "deps": [
     "web-panel:t01-scaffold"
@@ -5047,11 +5184,13 @@
    "plan": "web-panel",
    "refs": [],
    "slot": "5",
-   "state": "running",
+   "state": "done",
    "title": "Tests for the existing theme: tokens, contrast, label glyphs, motion tokens.",
    "xdeps": []
   },
   "web-panel:t03-env-clients": {
+   "base": "d2ee943d6c591d526a1744f36c5575cb3061c5fa",
+   "commit": "27b919059e1f43b3bc77003b40b5373d8ca9bb51",
    "deletes_data": false,
    "deps": [
     "web-panel:t02-theme"
@@ -5069,11 +5208,14 @@
    "md_step": null,
    "plan": "web-panel",
    "refs": [],
-   "state": "todo",
+   "slot": "6",
+   "state": "done",
    "title": "Environment module and Supabase clients.",
    "xdeps": []
   },
   "web-panel:t04-inputs": {
+   "base": "27b919059e1f43b3bc77003b40b5373d8ca9bb51",
+   "commit": "8d81701777366382d542d32b730bb1ccc7a9da66",
    "deletes_data": false,
    "deps": [
     "web-panel:t03-env-clients"
@@ -5089,11 +5231,13 @@
    "md_step": null,
    "plan": "web-panel",
    "refs": [],
-   "state": "todo",
+   "slot": "5",
+   "state": "done",
    "title": "Target input classification, shared with the existing client-side detection.",
    "xdeps": []
   },
   "web-panel:t05-e2e-harness-ci": {
+   "base": "8d81701777366382d542d32b730bb1ccc7a9da66",
    "deletes_data": false,
    "deps": [
     "web-panel:t04-inputs"
@@ -5111,7 +5255,8 @@
    "md_step": null,
    "plan": "web-panel",
    "refs": [],
-   "state": "todo",
+   "slot": "5",
+   "state": "running",
    "title": "E2e harness, fake ORCID server, web-e2e CI job.",
    "xdeps": []
   },
