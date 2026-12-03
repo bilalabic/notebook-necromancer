@@ -1,4 +1,4 @@
-"""arXiv client: metadata from the Atom API (R6.1)."""
+"""arXiv client: metadata from the Atom API and source/PDF downloads (R6.1-R6.4)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 from necromancer_mcp.cache import CacheTtls, ResultCache, cached_call
+from necromancer_mcp.config import McpSettings
 from necromancer_mcp.results import (
     InvalidInput,
     JsonValue,
@@ -24,6 +26,8 @@ from necromancer_mcp.validate import validate_arxiv_id
 
 SOURCE: Source = "arxiv"
 QUERY_URL = "https://export.arxiv.org/api/query"
+SOURCE_URL = "https://arxiv.org/e-print"
+PDF_URL = "https://arxiv.org/pdf"
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _ARXIV = "{http://arxiv.org/schemas/atom}"
 _VERSION_RE = re.compile(r"v(\d+)$")
@@ -34,6 +38,13 @@ _WS_RE = re.compile(r"\s+")
 class ArxivVersion:
     version: int
     date: str
+
+
+@dataclass(frozen=True)
+class DownloadedFile:
+    path: Path
+    size: int
+    media_type: str
 
 
 @dataclass(frozen=True)
@@ -133,11 +144,13 @@ class ArxivClient:
         cache: ResultCache | None,
         ttls: CacheTtls,
         now: Callable[[], datetime],
+        settings: McpSettings | None = None,
     ) -> None:
         self._fetcher = fetcher
         self._cache = cache
         self._ttls = ttls
         self._now = now
+        self._max_download_bytes = (settings or McpSettings()).max_download_bytes
 
     def metadata(self, arxiv_id: str) -> Result[ArxivEntry]:
         """Title, authors, abstract, DOI and versions of one paper (R6.1)."""
@@ -165,4 +178,29 @@ class ArxivClient:
             fetch,
             _decode_entry,
             _encode_entry,
+        )
+
+    def download_source(self, arxiv_id: str, dest: Path) -> Result[DownloadedFile]:
+        """Download the source archive to `dest` (R6.2). Never cached (R10.6)."""
+        return self._download(arxiv_id, dest, SOURCE_URL, "application/gzip")
+
+    def download_pdf(self, arxiv_id: str, dest: Path) -> Result[DownloadedFile]:
+        """Download the PDF to `dest` (R6.3). Never cached (R10.6)."""
+        return self._download(arxiv_id, dest, PDF_URL, "application/pdf")
+
+    def _download(
+        self, arxiv_id: str, dest: Path, base_url: str, media_type: str
+    ) -> Result[DownloadedFile]:
+        """Stream with the settings size cap; an oversize body leaves no file (R6.4, R10.6)."""
+        valid = validate_arxiv_id(arxiv_id)
+        if isinstance(valid, InvalidInput):
+            return valid
+        url = f"{base_url}/{valid}"
+        saved = self._fetcher.download(SOURCE, url, dest, self._max_download_bytes)
+        if not isinstance(saved, FetchOk):
+            return saved
+        size = saved.value.stat().st_size
+        return Ok(
+            DownloadedFile(saved.value, size, media_type),
+            Provenance(SOURCE, url, self._now(), False),
         )
