@@ -59,9 +59,18 @@ jobs:
           uv run ruff check tests/e2e
           uv run ruff format --check tests/e2e
           uv run --directory services/worker mypy --config-file ../../pyproject.toml ../../tests/e2e
+      # Builds every image for the runner's own architecture (no emulation needed).
       - name: Build the compose stack (only when code-pulse has added its files)
         if: hashFiles('docker-compose.test.yml') != ''
         run: docker compose -f docker-compose.yml -f docker-compose.test.yml build
+      - name: Check the sandbox image matches the runner architecture
+        if: hashFiles('docker-compose.test.yml') != ''
+        run: |
+          host="$(docker version --format '{{.Server.Arch}}')"
+          image="$(docker image inspect notebook-necromancer/sandbox:py3.12 --format '{{.Architecture}}')"
+          echo "host=$host sandbox=$image"
+          test "$host" = "$image"
+          docker run --rm --network none notebook-necromancer/sandbox:py3.12 python -c "pass"
       - name: Run the golden path
         env:
           # Only this step sees the key, not the install or lint steps. Empty when the secret is
