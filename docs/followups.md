@@ -49,16 +49,61 @@ critical-cell honesty rule, or failing tests or CI; everything else is listed he
   `httpx.Client`.
 - `ModelCallStore.clear_text`, `RunTotals.cost = None` and `settle` raising on over-settle must
   match in the Postgres stores (t08).
+- Model adapter: `estimate_tokens` ignores images; `settle` corrects with the real count. The
+  repairer's 90% check (t10+) must handle `KeyUnavailable` from `quota_state`.
+- Working copy: `begin_round()` (make current state the new baseline) should be called after a
+  fix is kept in the loop step (t36+). `apply_edit(Edit)` handles both cell and file edits so
+  callers don't duplicate that logic. `bundle()` emits a minimal nbformat 4.4 JSON for notebooks
+  with edited cells; the code-pulse adapters must either merge that or take `cell_order` + edits.
+- Error signatures: `related_package` returns the top-level name (`google.colab` → `google`);
+  t18 recipe signatures need `package: google` for the Colab recipe. Import names that differ
+  from distribution names (`sklearn` vs `scikit-learn`) get `None` for the version.
+- Ports/fakes: `RecipeStore.count_verified` semantics must match in the Postgres store.
+  Confidential cleanup deletes `recipe_uses` rows; a delete method is needed on the Protocol.
+  `MemoryRecipeStore` refuses `upsert_shipped` for a learned-recipe ID and refuses `set_status`
+  changes on shipped recipes; the t12 migration trigger should enforce the same.
 
 ## reports
 
 - The public labels are "Reproducible", "Reproducible with a tested fix", "Code or data
   unavailable", "Not automatically repairable" and "Not checked yet" (owner decision).
+- `types.py` defines `FindingCard`, `StoredReport`, `RunType` and `LinkState`; step t05 should
+  reuse `FindingCard`, not redefine it.
+- `ChangeSet` stores the diff section as JSON; `ports.py` does not depend on `diff.py`.
+- `DeliveryDeps` is built by `ReportsDeps.delivery()`.
+- `OutboxStore` gains `get`, `find_by_key` and `last_change_covers_until`; `ReportStore` has its
+  full method set.
 
 ## verifier
 
 - The in-memory store refuses rows the database would refuse (data-missing runs never get
   `replicated` or `partial`); the Postgres store must raise the same errors.
+- `PaperTextError` is raised for corrupt/oversized/empty/encrypted/non-PDF input; t06 should
+  catch it and report `paper_text_unavailable` (R1.5).
+- PDF section parser: a body line starting "Figure 3 shows …" is recorded as a caption; the
+  figures step should prefer the entry with punctuation after the number.
+- `PaperText.text` joins section texts with a blank line; a PDF section is titled `page N`.
+
+## necromancer-mcp
+
+- `swh.py:189`: `_max_polls = vault_max_wait_s / poll_interval` ignores the ~30 s rate-limiter
+  wait per poll; real Vault limit is ~90 min instead of the 30 min in R4.4/R4.5. Use elapsed
+  clock time instead.
+- `swh.py:352`: snapshot fetch with `branches_count=1000` may miss HEAD's alias target; follow
+  the next-branch link or return `Unavailable`.
+- `swh.py:396`: directory lookup in `path_in_snapshot` is not wrapped in `cached_call`.
+- `client.py:62`: `Fetcher` is built without `user_agent=build_user_agent(settings.contact_email)`.
+- `client.py:18`: cache file is `results.sqlite3`; `design.md` line 145 says `necromancer-mcp.sqlite3`.
+- `openalex.py:322`: DOI put into URL path unescaped; a SICI DOI with `#` or `?` truncates the
+  request. Percent-encode the suffix.
+- `zenodo.py:224`: DOI put into a Lucene query without escaping `"`; reject or escape quotes.
+- `wayback.py:236`: availability API can return empty `archived_snapshots` under load, cached as
+  `NotFound` for 1 h; consider confirming through CDX before reporting not-found.
+- `arxiv.py:131`: only v1 and latest are listed; intermediate versions are missing.
+- `arxiv.py:190`: every e-print download is labelled `application/gzip` even when arXiv serves
+  a PDF or single file.
+- `.dockerignore:1`: BuildKit may not apply this to `additional_contexts`; a local `.venv`,
+  `.cache` or `tests` dir could be copied into the image.
 
 ## Build and CI
 
