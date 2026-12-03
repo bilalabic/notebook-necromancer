@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
 import httpx
 
+from necromancer_mcp.config import McpSettings
 from necromancer_mcp.results import UnavailableReason
 
 ResponseKind = Literal["ok", "not_found", "retry", "invalid", "unexpected"]
@@ -59,3 +63,53 @@ def unavailable_reason(status: int | None, error: BaseException | None) -> Unava
     if status is not None and 500 <= status < 600:
         return "http_5xx"
     return "unexpected_response"
+
+
+class RateLimiter:
+    """Per-source minimum interval between request starts (R8.2, R8.3, R8.4, R8.5).
+
+    One lock per source guards its next free slot, so sources never wait for each other.
+    The clock and sleep are injectable for tests.
+    """
+
+    def __init__(
+        self,
+        settings: McpSettings,
+        retry_after_max_s: float = HttpPolicy.retry_after_max_s,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._intervals: Mapping[str, float] = dict(settings.min_intervals_s)
+        self._cap = retry_after_max_s
+        self._clock = clock
+        self._sleep = sleep
+        self._guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+        self._next: dict[str, float] = {}
+
+    def _lock_for(self, source: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(source, threading.Lock())
+
+    def wait(self, source: str) -> None:
+        """Sleep until the next slot for ``source`` and reserve it. Never raises (R8.2)."""
+        try:
+            interval = max(0.0, self._intervals.get(source, 0.0))
+            with self._lock_for(source):
+                now = self._clock()
+                start = max(now, self._next.get(source, now))
+                self._next[source] = start + interval
+            if start > now:
+                self._sleep(start - now)
+        except Exception:
+            return
+
+    def push_back(self, source: str, seconds: float) -> None:
+        """Delay the next slot by ``min(seconds, retry_after_max_s)`` (R8.4, R8.5)."""
+        try:
+            delay = min(max(0.0, float(seconds)), self._cap)
+            with self._lock_for(source):
+                now = self._clock()
+                self._next[source] = max(self._next.get(source, now), now + delay)
+        except Exception:
+            return
