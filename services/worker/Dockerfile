@@ -7,16 +7,19 @@ RUN apt-get update \
     && apt-get clean \
     && find /var/lib/apt/lists -type f -delete
 
-WORKDIR /app
+WORKDIR /srv/services/worker
 COPY pyproject.toml uv.lock ./
 COPY src ./src
+COPY --from=necromancer_mcp . /srv/packages/necromancer-mcp
 RUN uv sync --locked --no-dev
 
 RUN useradd --create-home --uid 10001 necro \
-    && chown -R necro:necro /app
+    && mkdir -p /var/cache/necromancer-mcp \
+    && chown -R necro:necro /srv /var/cache/necromancer-mcp
 USER necro
 
-ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONUNBUFFERED=1
+ENV PATH="/srv/services/worker/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    NECRO_MCP_CACHE_DIR=/var/cache/necromancer-mcp
 
 ENTRYPOINT ["python", "-m", "necromancer_worker"]
