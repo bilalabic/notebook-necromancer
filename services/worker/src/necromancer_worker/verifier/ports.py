@@ -209,6 +209,14 @@ class FixSource(Protocol):
 
     def working_fixes(self, run_id: str) -> Sequence[FixView]: ...
 
+    def rejected_fixes(self, run_id: str) -> Sequence[str]:
+        """Ids of the run's fixes already marked ``rejected_target_constant``.
+
+        A rejected fix no longer shows up in ``working_fixes``, so a resumed stage reads this to
+        learn about a rejection made before the claim results were stored (necro-rules 2, 5).
+        """
+        ...
+
     def mark_rejected_target_constant(self, fix_id: str) -> None: ...
 
 

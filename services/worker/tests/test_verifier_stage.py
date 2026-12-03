@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import logging
 import tarfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -695,6 +696,86 @@ def test_resumed_stage_still_reports_the_rejection() -> None:
     assert _details(first)["fix_rejected"] is True
     assert _details(second)["fix_rejected"] is True
     assert len(world.findings.findings) == 1
+
+
+def _crash_on_first_insert(world: World, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Make the first ``insert_results`` raise, as a crash before the claim results are stored."""
+    calls: list[int] = []
+    real = world.store.insert_results
+
+    def crashing(results: Sequence[ClaimResult]) -> int:
+        calls.append(len(results))
+        if len(calls) == 1:
+            raise RuntimeError("crash before the results are stored")
+        return real(results)
+
+    monkeypatch.setattr(world.store, "insert_results", crashing)
+    return calls
+
+
+def test_crash_after_the_cheat_check_cannot_turn_into_a_replicated_verdict_on_resume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R10.3, necro-rules 2 and 5: a rejection made before the crash still decides every claim."""
+    world = _world()
+    world.fixes.by_run[RUN_ID] = (_fix("threshold = 0.8"),)
+    _crash_on_first_insert(world, monkeypatch)
+
+    first = run_verifying(_ctx(), world.deps)
+
+    assert first.outcome == "failed"
+    assert world.fixes.rejected == ["fix-1"]
+    assert world.fixes.working_fixes(RUN_ID) == ()
+    assert world.store.results(RUN_ID) == ()
+    reads_before = list(world.outputs.output_reads)
+
+    second = run_verifying(_ctx(), world.deps)
+
+    assert second.outcome == "completed"
+    assert _details(second)["fix_rejected"] is True
+    rows = world.store.results(RUN_ID)
+    assert len(rows) == 3
+    assert {(r.verdict, r.reason) for r in rows} == {
+        (Verdict.NOT_CHECKED, Reason.REJECTED_TARGET_CONSTANT)
+    }
+    assert not any(r.verdict in (Verdict.REPLICATED, Verdict.PARTIAL) for r in rows)
+    assert world.outputs.output_reads == reads_before == []
+    assert world.model.calls == []
+    assert len(world.findings.findings) == 1
+
+
+def test_resume_with_no_rejected_fix_decides_by_measurement_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A crash with a clean fix leaves no rejection, so the resumed stage compares as usual."""
+    world = _world(kinds=(NUMERIC,))
+    world.fixes.by_run[RUN_ID] = (_fix("n_epochs = 30"),)
+    _crash_on_first_insert(world, monkeypatch)
+
+    assert run_verifying(_ctx(), world.deps).outcome == "failed"
+    assert world.fixes.rejected == []
+    assert world.fixes.rejected_fixes(RUN_ID) == ()
+
+    second = run_verifying(_ctx(), world.deps)
+
+    assert second.outcome == "completed"
+    assert _details(second)["fix_rejected"] is False
+    assert world.numeric is not None
+    assert _results(world)[world.numeric.claim_id].verdict is Verdict.REPLICATED
+    assert world.findings.findings == []
+
+
+def test_rejected_fix_of_another_run_does_not_reject_this_run() -> None:
+    """The rejection is read per run: another run's rejected fix leaves this run's claims alone."""
+    world = _world(kinds=(NUMERIC,))
+    world.fixes.by_run["run-2"] = (_fix("threshold = 0.8", fix_id="fix-other"),)
+    world.fixes.mark_rejected_target_constant("fix-other")
+
+    result = run_verifying(_ctx(), world.deps)
+
+    assert _details(result)["fix_rejected"] is False
+    assert world.numeric is not None
+    assert _results(world)[world.numeric.claim_id].verdict is Verdict.REPLICATED
 
 
 def test_rows_of_an_earlier_run_are_left_unchanged_by_a_later_run() -> None:

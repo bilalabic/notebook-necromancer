@@ -217,7 +217,8 @@ class FakeFixes:
     """``FixSource`` holding working fixes per run.
 
     ``rejected`` records the id of every ``mark_rejected_target_constant`` call. A rejected fix
-    no longer counts as working, as ``fix_status`` changes in the real table.
+    no longer counts as working, as ``fix_status`` changes in the real table, and is listed by
+    ``rejected_fixes`` for its run.
     """
 
     def __init__(self, fixes: Mapping[str, Sequence[FixView]] | None = None) -> None:
@@ -228,6 +229,11 @@ class FakeFixes:
 
     def working_fixes(self, run_id: str) -> Sequence[FixView]:
         return tuple(fix for fix in self.by_run.get(run_id, ()) if fix.fix_id not in self.rejected)
+
+    def rejected_fixes(self, run_id: str) -> Sequence[str]:
+        return tuple(
+            fix.fix_id for fix in self.by_run.get(run_id, ()) if fix.fix_id in self.rejected
+        )
 
     def mark_rejected_target_constant(self, fix_id: str) -> None:
         self.rejected.append(fix_id)

@@ -226,7 +226,8 @@ def run_verifying(ctx: StageContext, deps: VerifierDeps) -> StageResult:
     """Cheat check, then one verdict per claim, then the result rows.
 
     Completes with ``details`` ``fix_rejected`` (true exactly when the cheat check rejected a fix
-    of this run, now or in an earlier attempt of this stage), ``results`` (rows of this run) and
+    of this run, now or in an earlier attempt of this stage, including one whose claim results
+    were never stored), ``results`` (rows of this run) and
     ``cost.tokens`` per model id. Results are inserted only after every claim was decided, so a
     failed stage writes none (a refused key, for example, leaves no row). A resumed stage keeps
     the rows it already has and decides only the claims without one (R12.1-R12.4).
@@ -240,6 +241,9 @@ def run_verifying(ctx: StageContext, deps: VerifierDeps) -> StageResult:
 
 
 def _verifying(ctx: StageContext, deps: VerifierDeps) -> StageResult:
+    # A fix the cheat check rejected in an earlier attempt is no longer a working fix, so the
+    # cheat check below cannot see it; the rejection must be read before anything else (R10.3).
+    fix_rejected_before = bool(deps.fixes.rejected_fixes(ctx.run_id))
     stored = deps.texts.stored_text(ctx.paper_id)
     extraction = extract_claims(ctx, stored, deps)
     if extraction.status in ("deferred", "failed"):
@@ -247,11 +251,13 @@ def _verifying(ctx: StageContext, deps: VerifierDeps) -> StageResult:
     tokens: dict[str, int] = {}
     _add_tokens(tokens, extraction.token_count)
     if not extraction.claims:
-        return _completed(extraction.status, False, 0, tokens)
+        return _completed(extraction.status, fix_rejected_before, 0, tokens)
 
     claims = extraction.claims
     existing = {result.claim_id: result for result in deps.store.results(ctx.run_id)}
-    earlier_rejection = any(r.reason is Reason.REJECTED_TARGET_CONSTANT for r in existing.values())
+    earlier_rejection = fix_rejected_before or any(
+        r.reason is Reason.REJECTED_TARGET_CONSTANT for r in existing.values()
+    )
 
     cheat = run_cheat_check(ctx.run_id, claims, deps)
     run = _run_conditions(ctx, deps, rejected=cheat.fix_rejected or earlier_rejection)
