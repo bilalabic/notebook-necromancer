@@ -51,7 +51,7 @@ from necromancer_worker.code_pulse.ports import (
     RunLevelWriter,
     Unavailable,
 )
-from necromancer_worker.code_pulse.sandbox.engine import GateEngine
+from necromancer_worker.code_pulse.sandbox.engine import gate_engine_from_env
 from necromancer_worker.code_pulse.sandbox.runner import (
     InstallRequest,
     InstallResult,
@@ -651,7 +651,6 @@ def trial_deps_from_env(env: Mapping[str, str], *, link_checker: LinkChecker) ->
     settings_mod = importlib.import_module("necromancer_worker.core.settings")
     blob_mod = importlib.import_module("necromancer_worker.core.blobstore")
     http_mod = importlib.import_module("necromancer_worker.core.http")
-    httpx = importlib.import_module("httpx")
     env_int = settings_mod.env_int
     env_str = settings_mod.env_str
 
@@ -675,7 +674,7 @@ def trial_deps_from_env(env: Mapping[str, str], *, link_checker: LinkChecker) ->
         file_types=tuple(t.strip() for t in file_types.split(",") if t.strip()),
         proxy_url=env_str(env, "NECRO_EGRESS_URL", DEFAULT_PROXY_URL),
     )
-    engine = GateEngine(env_str(env, "NECRO_GATE_URL"), httpx.Client())
+    engine = gate_engine_from_env(env)
     http = http_mod.HttpClient(http_mod.HttpPolicy(timeout_s=worker.http_timeout_s), clock=clock)
     return TrialDeps(
         store=store,

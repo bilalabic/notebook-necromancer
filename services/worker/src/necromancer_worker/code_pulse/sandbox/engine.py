@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import quote
@@ -158,6 +159,13 @@ class GateEngine:
         if response.status_code == 404:
             return
         self._check(response, "remove")
+
+
+def gate_engine_from_env(env: Mapping[str, str]) -> GateEngine:
+    """Build the gate client from ``NECRO_GATE_URL``; the only place that reads that name."""
+    httpx = importlib.import_module("httpx")
+    env_str = importlib.import_module("necromancer_worker.core.settings").env_str
+    return GateEngine(env_str(env, "NECRO_GATE_URL"), httpx.Client())
 
 
 def _demultiplex(raw: bytes) -> bytes:
