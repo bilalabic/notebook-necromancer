@@ -17,7 +17,9 @@ agents:
       Read .kiro/specs/reports/design.md (Decisions 1 and 4). Run
       `uv add --directory services/worker "reportlab==<v>" "jsonschema==<v>"` and
       `uv add --directory services/worker --group dev "types-jsonschema==<v>"` with exact pins
-      (newest stable releases with Python 3.12 wheels or pure Python). Append empty placeholders
+      (newest stable releases with Python 3.12 wheels or pure Python). If
+      services/worker/pyproject.toml already pins jsonschema (repair-loop step 1), keep that exact
+      version instead of choosing a new one. Append empty placeholders
       to .env.example for REPORT_EVIDENCE_MAX_LINES, REPORT_DIFF_CONTEXT_LINES,
       REPORT_PDF_MAX_ATTEMPTS, REPORT_BANNED_PHRASES, NOTIFY_DIGEST_WINDOW, NOTIFY_MAX_CHARS,
       NOTIFY_MAX_ATTEMPTS, NOTIFY_CLAIM_LEASE_S, NECRO_PANEL_URL, NECRO_BLOB_REPORTS_BACKEND,
