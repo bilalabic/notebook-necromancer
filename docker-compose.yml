@@ -73,14 +73,15 @@ services:
   # The worker runs one short-lived container per notebook run from this image, with networking
   # off, an unprivileged user, a read-only root filesystem and CPU/memory/process/disk limits.
   # No env_file: API keys and tokens never enter the sandbox.
+  # Built for the host architecture only (amd64 on CI and Docker Desktop, arm64 on the t4g
+  # server): a local build cannot load a multi-arch image, and a foreign-arch stage needs
+  # emulation. Release images for linux/amd64 and linux/arm64 come from
+  # .github/workflows/release-images.yml (docker buildx).
   sandbox:
     build:
       context: ./services/sandbox
       args:
         PAPER_PYTHON: "3.12"
-      platforms:
-        - linux/amd64
-        - linux/arm64
     image: notebook-necromancer/sandbox:py3.12
     entrypoint: ["python", "-c", "pass"]
     network_mode: none

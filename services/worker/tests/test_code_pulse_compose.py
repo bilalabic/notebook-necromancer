@@ -82,10 +82,27 @@ def test_sandbox_build(compose: dict[str, Any]) -> None:
     """Covers code-pulse R9.7."""
     sandbox = compose["services"]["sandbox"]
     build = sandbox["build"]
-    assert build["platforms"] == ["linux/amd64", "linux/arm64"]
+    # Host architecture only: a foreign-arch stage cannot run without emulation (E2E failed
+    # with "exec format error"). Releases build both platforms, see the test below.
+    assert "platforms" not in build
+    assert "platform" not in sandbox
     assert build["args"]["PAPER_PYTHON"] == "3.12"
     assert sandbox["image"] == "notebook-necromancer/sandbox:py3.12"
     assert sandbox["network_mode"] == "none"
+
+
+def test_release_images_are_multi_arch() -> None:
+    """Covers code-pulse R20.1: release sandbox images are built for amd64 and arm64."""
+    from necromancer_worker.code_pulse.stage import DEFAULT_PYTHON_IMAGES
+
+    job = _load(".github/workflows/release-images.yml")["jobs"]["sandbox"]
+    assert [str(v) for v in job["strategy"]["matrix"]["python"]] == list(DEFAULT_PYTHON_IMAGES)
+    builds = [s for s in job["steps"] if str(s.get("uses", "")).startswith("docker/build-push")]
+    assert len(builds) == 1
+    options = builds[0]["with"]
+    assert options["platforms"] == "linux/amd64,linux/arm64"
+    assert options["context"] == "services/sandbox"
+    assert options["build-args"] == "PAPER_PYTHON=${{ matrix.python }}"
 
 
 def test_override_binds_loopback_only() -> None:
