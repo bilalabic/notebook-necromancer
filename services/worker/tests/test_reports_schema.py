@@ -3,7 +3,6 @@
 Covers reports R1.2, R4.2, R9.4.
 """
 
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -193,7 +192,9 @@ def test_data_missing_with_replicated_verdict_fails() -> None:
         },
     }
 
-    with pytest.raises(ValidationError, match="data_missing status cannot have verdict 'replicated'"):
+    with pytest.raises(
+        ValidationError, match="data_missing status cannot have verdict 'replicated'"
+    ):
         validate_report(report)
 
 
@@ -280,7 +281,8 @@ def test_working_text_on_non_working_fix_fails() -> None:
         "findings": [
             {
                 "what_broke": "package version conflict",
-                "why": "tried in sandbox, works",  # Text present but fix_status is not works_in_sandbox
+                # The text is present, but fix_status is not works_in_sandbox.
+                "why": "tried in sandbox, works",
                 "class": "plumbing",
                 "priority": "medium",
                 "stage": "repairing",

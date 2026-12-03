@@ -17,12 +17,14 @@ with _SCHEMA_PATH.open() as f:
 _VALIDATOR = Draft202012Validator(_REPORT_SCHEMA)
 
 # Forbidden labels that should never appear with data_missing status (R9.3)
-_FORBIDDEN_LABELS_DATA_MISSING = frozenset([
-    "Replicated on critical cells",
-    "Fully replicated",
-    "Reproducible",
-    "Reproducible with a tested fix",
-])
+_FORBIDDEN_LABELS_DATA_MISSING = frozenset(
+    [
+        "Replicated on critical cells",
+        "Fully replicated",
+        "Reproducible",
+        "Reproducible with a tested fix",
+    ]
+)
 
 # Status text that must only appear on works_in_sandbox fixes (R4.2)
 _WORKS_IN_SANDBOX_TEXT = "tried in sandbox, works"
@@ -64,9 +66,7 @@ def validate_report(doc: dict[str, Any]) -> None:
         doc_str = json.dumps(doc)
         for label in _FORBIDDEN_LABELS_DATA_MISSING:
             if label in doc_str:
-                errors.append(
-                    f"data_missing status cannot contain label '{label}'"
-                )
+                errors.append(f"data_missing status cannot contain label '{label}'")
 
     # R4.2: "tried in sandbox, works" text only on works_in_sandbox fixes
     findings = doc.get("findings", [])
@@ -76,8 +76,7 @@ def validate_report(doc: dict[str, Any]) -> None:
         after_snippet = finding.get("after_snippet", "") or ""
 
         has_working_text = (
-            _WORKS_IN_SANDBOX_TEXT in why.lower() or
-            _WORKS_IN_SANDBOX_TEXT in after_snippet.lower()
+            _WORKS_IN_SANDBOX_TEXT in why.lower() or _WORKS_IN_SANDBOX_TEXT in after_snippet.lower()
         )
 
         if has_working_text and fix_status != "works_in_sandbox":
