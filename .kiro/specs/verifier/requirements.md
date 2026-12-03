@@ -232,10 +232,11 @@ Tables owned: `claims` (extracted claims and tolerances), `claim_mappings` (clai
 
 1. WHEN the verifier makes a model call for a job with `confidential` = true THEN it SHALL pass the job's `confidential` flag to the model adapter, which selects `OPENAI_API_KEY_PRIVATE` (key selection owned by repair-loop).
 2. THE verifier SHALL make no model call without passing the job's `confidential` flag.
-3. WHEN the `confidential_cleanup` job runs for a confidential run (enqueued by scheduler-events once the report JSON is stored, PDF rendering is terminal and `recipe_learning` is terminal) THEN the verifier SHALL delete the paper's rows in `claims` and that run's rows in `claim_results`, `claim_mappings` and `critical_cells`.
+3. WHEN the `confidential_cleanup` job runs for a confidential run (enqueued by scheduler-events once the report JSON is stored, PDF rendering is terminal and `recipe_learning` is terminal) THEN the verifier SHALL delete the paper's rows in `claims` and in the extraction record (including the rejected claims' text), and that run's rows in `claim_results`, `claim_mappings` and `critical_cells`.
 4. WHEN the `confidential_cleanup` job runs for a confidential run THEN the verifier SHALL delete the paper figure images it extracted for that run.
+5. IF any role tries to delete a claim result, claim, extraction record, claim mapping or critical-cell record other than through the confidential cleanup of a run whose `runs.confidential` is true THEN the database SHALL refuse the deletion.
 
-**Test:** integration - a faked adapter records the flag on every call; before `confidential_cleanup` runs the rows remain; after it runs, the four tables hold no rows for that run and its extracted figure images are gone.
+**Test:** integration - a faked adapter records the flag on every call; before `confidential_cleanup` runs the rows remain; after it runs, the five tables hold no rows for that run or its paper and its extracted figure images are gone; migration/grants test - a plain `delete` on `claim_results` as the verifier's role fails, and the cleanup function refuses a run that is not confidential.
 
 ### R16: Verifying stage record and cost
 
