@@ -1,13 +1,12 @@
 # Crew Task Runner plan for .kiro/specs/worker-foundation (same steps and order as tasks.md).
-# Steps t01, t13, t14 and t15 carry force_approval: run them attended from the dashboard.
+# No step carries force_approval. Steps t01, t14 and t15 need a shell (uv lock, image digests).
 agents:
   t01-project-skeleton:
     agent: necro-builder
     timeout: "45m"
-    force_approval: true
-    description: "ATTENDED, needs a shell. Create services/worker uv project, lock file and package skeleton."
+    description: "Needs a shell. Create services/worker uv project, lock file and package skeleton."
     prompt: |
-      ATTENDED STEP: this step needs a shell (uv add, uv lock) and must be run with a human present.
+      This step needs a shell (uv add, uv lock).
       Read .kiro/specs/worker-foundation/requirements.md and design.md (sections Architecture,
       core.settings variable table, Dependencies). Then:
       1. Write services/worker/pyproject.toml: project name necromancer-worker, version 0.1.0,
@@ -264,10 +263,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t12-db]
-    force_approval: true
-    description: "ATTENDED, new migration: roles and the engine and verifier_private schemas."
+    description: "New migration: roles and the engine and verifier_private schemas."
     prompt: |
-      ATTENDED STEP: adds a database migration; a human approves the SQL before it is committed.
+      This step adds a database migration.
       Create supabase/migrations/20261203000000_worker-foundation_roles_schemas.sql with exactly
       the SQL in .kiro/specs/worker-foundation/design.md (section Data model): the seven roles as
       LOGIN NOINHERIT without password when absent, schemas engine and verifier_private, revoke all
@@ -286,10 +284,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t13-migration-roles]
-    force_approval: true
-    description: "ATTENDED: switch the verify job's Postgres service to supabase/postgres."
+    description: "Switch the verify job's Postgres service to supabase/postgres."
     prompt: |
-      ATTENDED STEP: the CI service image must be pinned by digest, which needs a human or a shell
+      The CI service image must be pinned by digest, which needs a shell
       to look up the current digest of the supabase/postgres image.
       Read .github/workflows/ci.yml. It has ONE job that runs checks, `verify` (needs repo-rules,
       a postgres service on postgres:17.6, env NECRO_TEST_DATABASE_URL and no NECRO_DOCKER_TESTS,
@@ -309,10 +306,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t14-ci]
-    force_approval: true
-    description: "ATTENDED: worker Dockerfile for linux/amd64 and linux/arm64."
+    description: "Worker Dockerfile for linux/amd64 and linux/arm64."
     prompt: |
-      ATTENDED STEP: base images must be pinned by digest, which needs a human or a shell.
+      Base images must be pinned by digest, which needs a shell.
       Create services/worker/Dockerfile: python:3.12-slim pinned by digest; install git and
       ca-certificates; copy the uv binary from the official uv image pinned by digest; copy
       pyproject.toml, uv.lock and src; `uv sync --locked --no-dev`; create and switch to a

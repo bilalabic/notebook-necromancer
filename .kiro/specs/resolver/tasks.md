@@ -37,12 +37,12 @@ Runs after worker-foundation is merged (DC11). Every step edits files only; the 
   - Tests: `test_resolver_store.py` (Hypothesis: one paper per identity, one link per pair, one authorship per position, idempotent repeats)
   - _Requirements: R2.7, R3.1, R3.2, R3.3, R3.5, R9.5_
 
-- [ ] 8. Migration: core resolver tables (approval)
+- [ ] 8. Migration: core resolver tables
   - Files: `supabase/migrations/20261203200000_resolver_core.sql`
   - Tests: `test_resolver_migrations.py` (`db`: tables, unique constraints, grants incl. `authenticated` on `authorships`)
   - _Requirements: R2.9, R3.4_
 
-- [ ] 9. Migration: paper texts, sub-unit matches, institution candidates (approval)
+- [ ] 9. Migration: paper texts, sub-unit matches, institution candidates
   - Files: `supabase/migrations/20261203200100_resolver_private.sql`
   - Tests: `test_resolver_migrations_private.py` (`db`: repairer denied on `engine.paper_texts`, verifier allowed)
   - _Requirements: R5.3, R6.2, R10.4_

@@ -177,10 +177,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t07-store-memory]
-    force_approval: true
     description: "Migration: core resolver tables (tasks.md step 8, adds a migration)"
     prompt: |
-      Task: write the first resolver migration. This step adds a migration and needs human approval.
+      Task: write the first resolver migration. This step adds a migration.
       Read first: design.md "Data model" (tables papers, artifacts, target_papers, target_resolutions,
       authorships and the grants table); the existing files in supabase/migrations/ (worker-foundation
       created the necro_* roles and the engine schema; check the role names there).
@@ -204,10 +203,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t08-migration-core]
-    force_approval: true
     description: "Migration: paper texts, sub-unit matches, institution candidates (tasks.md step 9, adds a migration)"
     prompt: |
-      Task: write the second resolver migration. This step adds a migration and needs human approval.
+      Task: write the second resolver migration. This step adds a migration.
       Read first: design.md "Data model" (paper_texts in schema engine, subunit_author_matches and
       institution_candidates in public, grants table); supabase/migrations/20261203200000_resolver_core.sql.
       File: supabase/migrations/20261203200100_resolver_private.sql.

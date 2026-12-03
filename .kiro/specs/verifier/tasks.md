@@ -2,9 +2,9 @@
 
 Read `requirements.md` and `design.md` in this folder first. Every step edits files only, ships its own tests (docstring `Covers verifier R<n>.`), writes code formatted for ruff (line length 100) and mypy strict, uses synthetic data only (never a real paper's numbers) and leaves `python scripts/verify.py` green. Code lives in `services/worker/src/necromancer_worker/verifier/`, tests in `services/worker/tests/test_verifier_<module>.py`. Only `core` and modules inside `verifier` may be imported; `verifier/adapters.py` and `verifier/wiring.py` may also import `necromancer_worker.model`, `necromancer_worker.scheduler.registry` and `necromancer_worker.code_pulse.ports`. Nothing imports `repair` or `openai`. No step writes a migration other than the one step 17 names.
 
-Attended steps (`force_approval: true`): 1 (adds dependencies, needs a shell), 16 (confidential data-deletion code), 17 (migration), 18 (store with the deletion call), 20 (wires the cleanup participant). Plan order (W5): after scheduler-events, link-pulse and repair-loop are merged, and after code-pulse's PR #2 grants (`necro_verifier` select on `code_runs`, `executions`, `cell_runs`); every port is a Protocol with a fake, so steps 2-18 wait for no other spec's code. Steps 19-20 use scheduler-events' `Registry`, repair-loop's model facade and the other specs' tables.
+Attended steps (`force_approval: true`): 16 (confidential data-deletion code) and 18 (store with the deletion call). Step 1 needs a shell (adds dependencies). Plan order (W5): after scheduler-events, link-pulse and repair-loop are merged, and after code-pulse's PR #2 grants (`necro_verifier` select on `code_runs`, `executions`, `cell_runs`); every port is a Protocol with a fake, so steps 2-18 wait for no other spec's code. Steps 19-20 use scheduler-events' `Registry`, repair-loop's model facade and the other specs' tables.
 
-- [ ] 1. Add `pillow` and `pypdfium2` to the worker (ATTENDED, needs shell)
+- [ ] 1. Add `pillow` and `pypdfium2` to the worker (needs shell)
   - Files: `services/worker/pyproject.toml`, `services/worker/uv.lock`, `.env.example` (append empty `VERIFIER_*` placeholders from design.md "Settings")
   - Shell: `uv add --directory services/worker "pillow==<v>" "pypdfium2==<v>"` (newest stable with Python 3.12 wheels for linux/amd64 and linux/arm64), `python scripts/verify.py`
   - Tests: none new; existing pin check (worker-foundation R1.2) still passes
@@ -85,7 +85,7 @@ Attended steps (`force_approval: true`): 1 (adds dependencies, needs a shell), 1
   - Tests: one `claim_mapping` run extracts, maps and writes critical cells on a first level-2 run and returns reason `critical_cells` or `no_mapped_claims`; `run_verifying` writes one result per claim, is idempotent on resume, returns `details["fix_rejected"]` true exactly when a fix was rejected, sums tokens per model, logs ids only; every model call carries the stage context unchanged; cleanup deletes the five tables' rows (including the extraction record with its rejected claims) and the figures prefix, and a resubmission with the same text hash extracts again
   - _Requirements: R1.7, R5.6, R12.1, R12.3, R12.4, R14.2, R15.1, R15.2, R15.3, R15.4, R16.1, R16.2_
 
-- [ ] 17. Verifier migration (ATTENDED, new migration)
+- [ ] 17. Verifier migration (new migration)
   - Files: `supabase/migrations/20261205010000_verifier_tables.sql`, `tests/test_verifier_migration.py`
   - Tests: `db`-marked - tables and constraints exist; grants exactly as in design.md (service_role, anon, authenticated, necro_repairer denied on claims and claim_results; reporter only claim_results; code-pulse select on critical_cells; no delete grant anywhere); a plain delete on `claim_results` as `necro_verifier` fails; `delete_confidential` refuses a public run, deletes a confidential run's rows and is executable by `necro_verifier` only; locator trigger; unit - file sorts after every existing migration
   - _Requirements: R11.2, R11.3, R13.1, R13.2, R13.3, R13.4, R13.5, R15.3, R15.5, R17.1, R17.2, R17.3, R17.4, R17.5_
@@ -100,7 +100,7 @@ Attended steps (`force_approval: true`): 1 (adds dependencies, needs a shell), 1
   - Tests: unit - diff parsing into file kinds and added/changed lines; `FacadeModel` passes `ctx.confidential` and `ctx.job_id` unchanged and maps `QuotaExceeded` and `KeyUnavailable`; `RegistryFindingSink` resolves late and raises when unset; `db`-marked - each Pg adapter on synthetic rows in the other specs' tables, `mark_rejected_target_constant` changes only a `works_in_sandbox` row and sets `reject_reason` to the fixed string, `PgCriticalCellSource` returns identifiers only
   - _Requirements: R4.1, R5.2, R8.7, R10.2, R11.1, R14.1, R15.1, R15.2_
 
-- [ ] 20. Wiring (ATTENDED, wires data deletion)
+- [ ] 20. Wiring (wires data deletion)
   - Files: `verifier/wiring.py`, `tests/test_verifier_wiring.py`
   - Tests: with scheduler-events' `Registry`, `wire` registers `verifying`, `claim_mapping` and cleanup participant `verifier` in pool `verifier` and a `CriticalCellSource`; reads no secret; a handler without the verifier DSN fails as infrastructure; `build_deps` without the `paper_texts` store fails; every model call carries `ctx.confidential` unchanged
   - _Requirements: R5.1, R12.1, R15.1, R15.3_

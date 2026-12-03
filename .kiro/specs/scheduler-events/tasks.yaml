@@ -182,10 +182,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t08-store-memory]
-    force_approval: true
     description: "Migration: queue tables (tasks.md step 9, adds a migration)"
     prompt: |
-      This step adds a database migration and needs human approval.
+      This step adds a database migration.
       Create supabase/migrations/20261204100000_scheduler-events_queue.sql with every table, index,
       check, trigger, view and seed of design.md "Data model": jobs (dedupe_key, journal_space_id),
       runs (paper_id null only at queued/resolving), run_stages (log_store, log_key check), the
@@ -217,10 +216,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t09-migration-queue]
-    force_approval: true
     description: "Migration: queue functions (tasks.md step 10, adds a migration)"
     prompt: |
-      This step adds a database migration and needs human approval.
+      This step adds a database migration.
       Create supabase/migrations/20261204100100_scheduler-events_queue_functions.sql with the seven
       functions of design.md "Store and queue" (claim_job, renew_lease, release_job, complete_phase,
       heartbeat without a pool argument, private_key_ready, enqueue_follow_up): SECURITY DEFINER,
@@ -247,10 +245,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t10-migration-functions]
-    force_approval: true
     description: "Migration: enqueue function (tasks.md step 11, adds a migration)"
     prompt: |
-      This step adds a database migration and needs human approval.
+      This step adds a database migration.
       Create supabase/migrations/20261204100200_scheduler-events_enqueue.sql with public.enqueue_job
       exactly as design.md "Enqueue" specifies: the signature with defaults, LANGUAGE plpgsql (its
       body reads public.targets, which a later migration creates), SECURITY DEFINER, steps 1-8 in
@@ -783,10 +780,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t36-worker, t30-intake-http, t35-wiring-code-pulse]
-    force_approval: true
     description: "CLI and compose services per pool (tasks.md step 37, edits docker-compose.yml)"
     prompt: |
-      This step edits docker-compose.yml and needs human approval.
+      This step edits docker-compose.yml.
       Create S/__main__.py with subcommands worker (pool from NECRO_WORKER_POOL, load_wiring,
       run_worker), tick (one schedule tick), enqueue (--kind, --target-id, --paper-id, --level,
       --source, --confidential, --payload-json; prints the EnqueueResult as JSON) and serve-intake;

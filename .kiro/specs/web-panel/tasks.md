@@ -1,10 +1,10 @@
 # Implementation Plan: web-panel
 
-Read `requirements.md`, `design.md` in this folder and `.kiro/steering/design.md` first. Every step edits files only (no `npm`, `npx` or `supabase` commands except in attended steps), ships its own Playwright tests in `apps/web/tests/unit` or `apps/web/tests/e2e` whose `test.describe` title or first comment line says `Covers web-panel R<n>`, uses synthetic data only, and leaves `python scripts/verify.py` (lint, typecheck, build) green. TypeScript strict; Server Components by default, Client Components only for interactivity; shadcn/ui and Tailwind tokens only (no ad-hoc colours). The browser may receive only the Supabase URL and anon key. Only steps 6-9 write under `supabase/migrations/`; no other step writes or corrects a migration (a later correction needs its own attended step with a new timestamp).
+Read `requirements.md`, `design.md` in this folder and `.kiro/steering/design.md` first. Every step edits files only (no `npm`, `npx` or `supabase` commands except in steps 1 and 5), ships its own Playwright tests in `apps/web/tests/unit` or `apps/web/tests/e2e` whose `test.describe` title or first comment line says `Covers web-panel R<n>`, uses synthetic data only, and leaves `python scripts/verify.py` (lint, typecheck, build) green. TypeScript strict; Server Components by default, Client Components only for interactivity; shadcn/ui and Tailwind tokens only (no ad-hoc colours). The browser may receive only the Supabase URL and anon key. Only steps 6-9 write under `supabase/migrations/`; no other step writes or corrects a migration (a later correction needs its own step with a new timestamp).
 
-Attended steps (`force_approval: true`): 1 (creates the app, installs and pins dependencies, edits `supabase/config.toml`), 5 (e2e harness and the `web-e2e` CI job), 6-9 (migrations). Plan order (W5): last, after scheduler-events and reports are merged. Steps 2-4 and 10 onwards can run on the night shift; every e2e test is written after step 5 and runs in the `web-e2e` CI job that step adds. Each step that needs new seeded rows adds them to `tests/e2e/seed.ts`.
+No step carries `force_approval`. Steps 1 (creates the app, installs and pins dependencies, edits `supabase/config.toml`) and 5 (e2e harness and the `web-e2e` CI job) need a shell. Plan order (W5): last, after scheduler-events and reports are merged. Steps 2-4 and 10 onwards can run on the night shift; every e2e test is written after step 5 and runs in the `web-e2e` CI job that step adds. Each step that needs new seeded rows adds them to `tests/e2e/seed.ts`.
 
-- [ ] 1. Create the Next.js app, pinned dependencies and Supabase config (ATTENDED, needs shell)
+- [ ] 1. Create the Next.js app, pinned dependencies and Supabase config (needs shell)
   - Files: `apps/web/package.json`, `apps/web/package-lock.json`, `next.config.ts`, `tsconfig.json`, `eslint.config.mjs` (with the `no-restricted-imports` rule for `services/`, `packages/`, `scripts/`), `postcss.config.mjs`, `components.json`, `components/ui/*` (shadcn button, card, tabs, input, label, table, badge, dialog, select, tooltip, separator, sonner), `playwright.config.ts` (projects `unit` and `e2e`), `app/layout.tsx`, `app/page.tsx` placeholder, `supabase/config.toml` (schemas, Auth providers, Mailpit, private buckets `main` and `reports`), `.env.example` (web variables from design.md, empty)
   - Shell: `npx create-next-app@<pinned>` (App Router, TypeScript, Tailwind, ESLint, no src dir), `npm install --save-exact @supabase/supabase-js @supabase/ssr server-only`, `npm install --save-exact --save-dev @playwright/test @axe-core/playwright`, `npx shadcn@<pinned> init` and `add` the components above, add a `typecheck` script (`tsc --noEmit`), `supabase init` and edit `config.toml` as in design.md, `python scripts/verify.py`
   - Tests: `tests/unit/smoke.spec.ts` (the unit project runs)
@@ -25,27 +25,27 @@ Attended steps (`force_approval: true`): 1 (creates the app, installs and pins d
   - Tests: DOI, arXiv, ORCID with checksum, GitHub profile, ROR, Kaggle, Drive Colab, GitHub blob/raw/nbviewer/Colab-GitHub `.ipynb`; invalid forms and bad checksums rejected with the accepted list
   - _Requirements: R1.2, R1.3, R6.5_
 
-- [ ] 5. E2E harness and CI job (ATTENDED: edits CI)
+- [ ] 5. E2E harness and CI job (edits CI)
   - Files: `apps/web/tests/e2e/global-setup.ts`, `tests/e2e/seed.ts` (auth users of each role through `auth.admin.createUser` with passwords, a `seedRows(table, rows)` helper and a reset of seeded rows; table rows are added by later steps), `tests/e2e/fakes/orcid-server.ts`, `tests/e2e/helpers.ts` (sign in as a seeded user, admin and anon clients, Mailpit lookups), `.github/workflows/ci.yml` (new `web-e2e` job after `repo-rules`: checkout, setup-node, `npm ci`, Supabase CLI action pinned by SHA, `supabase start`, `supabase db reset`, `npx playwright install --with-deps chromium`, `npm run build`, `npx playwright test`; the `verify` job unchanged)
   - Tests: `tests/e2e/harness.spec.ts` (seeded auth users sign in, fake ORCID answers, Mailpit reachable)
   - _Requirements: R2.2_
 
-- [ ] 6. Panel tables migration (ATTENDED, new migration)
+- [ ] 6. Panel tables migration (new migration)
   - Files: `supabase/migrations/20261205030000_web-panel_tables.sql`, `tests/e2e/seed.ts` (panel rows)
   - Tests: `tests/e2e/schema.spec.ts` (tables, defaults `active = true`, `weekly`/`monthly`, unique keys, `confidential` generated from `journal_space_id`, no due-time columns on `targets`; `is_operator`, `orcid` and `sign_in_method` updates refused for `authenticated`; `anon` gets a permission error on every panel table including `channel_destinations`; trigger functions not executable by `anon`/`authenticated`)
   - _Requirements: R3.3, R4.1, R4.6, R4.7, R4.9, R4.10, R7.8, R8.1, R10.10, R16.5_
 
-- [ ] 7. RLS policies and grants migration (ATTENDED, new migration)
+- [ ] 7. RLS policies and grants migration (new migration)
   - Files: `supabase/migrations/20261205030100_web-panel_rls.sql`, `tests/e2e/seed.ts` (papers, runs, stages, jobs, reports linked to seeded targets)
   - Tests: `tests/e2e/rls-smoke.spec.ts` (two users cannot see each other's targets; `anon` reads no base-table row; a `targets` insert with another owner, a journal space, a submission ID or another user's destination is rejected; `necro_reporter` can select only the granted `targets` and `journal_spaces` columns); full suite in step 29
   - _Requirements: R4.2, R4.3, R4.4, R4.5, R4.8, R4.11, R8.8, R16.3_
 
-- [ ] 8. Public functions migration (ATTENDED, new migration)
+- [ ] 8. Public functions migration (new migration)
   - Files: `supabase/migrations/20261205030200_web-panel_public_api.sql`
   - Tests: `tests/e2e/public-views.spec.ts` (`anon` reads only public, non-removed, non-confidential papers through `public_board()`, `public_paper` and `public_badge`; a public paper with no badge row returns "Necromancer: Not checked yet" with no date; `public_badge` of a non-public paper returns null; `engine_status()` reflects seeded `worker_status` rows)
   - _Requirements: R10.1, R10.2, R14.3, R14.5, R15.3, R17.3_
 
-- [ ] 9. Removal requests migration (ATTENDED, new migration)
+- [ ] 9. Removal requests migration (new migration)
   - Files: `supabase/migrations/20261205030300_web-panel_removals.sql`
   - Tests: `tests/e2e/removal-sql.spec.ts` (author ORCID -> `accepted_author`; others -> `pending`; contact required; rate limit; `request_removal` not executable by `anon` or `authenticated`; non-operator update refused; only `pending` -> `accepted_operator`/`rejected`)
   - _Requirements: R10.4, R10.5, R10.7, R10.9, R10.10_

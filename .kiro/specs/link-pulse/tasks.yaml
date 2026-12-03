@@ -258,10 +258,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t14-store-memory]
-    force_approval: true
     description: "Migration: link_checks (tasks.md step 15, adds a migration)"
     prompt: |
-      This step adds a database migration and needs human approval.
+      This step adds a database migration.
       Create supabase/migrations/20261204200000_link-pulse_link_checks.sql with engine.link_checks
       exactly as design.md "Data model" (columns, checks, unique key, indexes, check that lost implies
       state dead), the trigger function engine.link_checks_lost_immutable() and its BEFORE UPDATE

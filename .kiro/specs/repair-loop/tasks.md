@@ -1,10 +1,10 @@
 # Implementation Plan: repair-loop
 
-Prerequisites: worker-foundation merged; scheduler-events merged before step 36; code-pulse and link-pulse merged before step 37 (only `repair/adapters.py` imports `code_pulse`; only `repair/wiring.py` imports `scheduler`). Every other step uses Protocols with fakes. The Crew Task Runner plan with the same steps in the same order is `tasks.yaml`. Night steps edit files only; the runner runs `python scripts/verify.py` and commits. Steps marked (approval) carry `force_approval: true`: the dependency step (needs a shell), both migrations, both steps that add deletion code, and the CI and hook gate edit.
+Prerequisites: worker-foundation merged; scheduler-events merged before step 36; code-pulse and link-pulse merged before step 37 (only `repair/adapters.py` imports `code_pulse`; only `repair/wiring.py` imports `scheduler`). Every other step uses Protocols with fakes. The Crew Task Runner plan with the same steps in the same order is `tasks.yaml`. Night steps edit files only; the runner runs `python scripts/verify.py` and commits. Steps marked (approval) carry `force_approval: true`: the two steps that add deletion code. Step 1 needs a shell.
 
 `M` = `services/worker/src/necromancer_worker/model`, `R` = `services/worker/src/necromancer_worker/repair`, `T` = `services/worker/tests`.
 
-- [ ] 1. Dependencies and settings placeholders (attended, approval)
+- [ ] 1. Dependencies and settings placeholders (needs a shell)
   - Files: `services/worker/pyproject.toml`, `services/worker/uv.lock`, `.env.example`, `T/test_model_dependencies.py`
   - Test: `openai`, `jsonschema` and `libcst` are pinned with `==`; `.env.example` lists every model and repair variable from design.md with an empty value
   - _Requirements: R16.1, R16.2, R17.1, R17.2_
@@ -34,7 +34,7 @@ Prerequisites: worker-foundation merged; scheduler-events merged before step 36;
   - Test: with an injected `httpx.MockTransport`, a Responses API reply maps to text, tool calls and token usage; 401 raises `KeyUnavailable`; 5xx after retries raises `ModelError`
   - _Requirements: R16.1, R16.4, R17.3_
 
-- [ ] 7. Migration: model calls and token counters (approval)
+- [ ] 7. Migration: model calls and token counters
   - Files: `supabase/migrations/20261204040000_repair-loop_model_calls.sql`, `T/test_model_migration.py` (`db`)
   - Test: tables exist in `engine`; the text check constraint rejects text on a non-repair row; verifier and reporter cannot insert the text columns; grants per role (verifier and reporter cannot select text columns; scheduler column SELECT); no foreign keys outside the file
   - _Requirements: R15.6, R15.7, R18.1, R18.3, R18.7_
@@ -59,7 +59,7 @@ Prerequisites: worker-foundation merged; scheduler-events merged before step 36;
   - Test: every fake satisfies its Protocol; `FakeTrialRunner` returns scripted results per bundle; `MemoryRecipeStore.lookup` orders library, candidate, proposed and never changes `origin`
   - _Requirements: R4.1, R9.1, R12.1, R13.12_
 
-- [ ] 12. Migration: repair tables (approval)
+- [ ] 12. Migration: repair tables
   - Files: `supabase/migrations/20261204040100_repair-loop_repair_tables.sql`, `T/test_repair_migration.py` (`db`)
   - Test: tables and checks exist; `works_in_sandbox` without `execution_id` is rejected; a learned recipe cannot be stored as `library`; `origin` cannot change; the verifier can make only the `works_in_sandbox` -> `rejected_target_constant` change with the fixed `reject_reason`; function execute revoked; grants per role
   - _Requirements: R9.3, R13.4, R13.12, R14.4, R15.1, R15.8_
@@ -74,7 +74,7 @@ Prerequisites: worker-foundation merged; scheduler-events merged before step 36;
   - Test: Hypothesis - normalisation is idempotent; messages differing only in paths, numbers, addresses or user names give one signature; attribute or exception name changes give different ones; no input digit survives outside placeholders; package rule for import errors and frames; version stored beside the signature
   - _Requirements: R2.1-R2.5_
 
-- [ ] 15. Recipe schema and validator folder rule (approval: CI and hook gate)
+- [ ] 15. Recipe schema and validator folder rule (CI and hook gate)
   - Files: `recipes/recipe.schema.json`, `recipes/proposed/.gitkeep`, `scripts/validate_recipe.py`, `scripts/tests/test_validate_recipe.py`
   - Test: status enum is candidate, proposed, library; a `proposed` file in `recipes/` and a `library` file in `recipes/proposed/` both fail; both folders are scanned
   - _Requirements: R14.8, R14.9_

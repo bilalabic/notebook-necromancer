@@ -2,9 +2,9 @@
 
 Read `requirements.md` and `design.md` in this folder first. Every step edits files only, ships its own tests (docstring `Covers reports R<n>.`), writes code formatted for ruff (line length 100) and mypy strict, uses synthetic data only and leaves `python scripts/verify.py` green. Code lives in `services/worker/src/necromancer_worker/reports/`, tests in `services/worker/tests/test_reports_<module>.py`. Allowed imports: `core`, `reports` modules and `necromancer_worker.code_pulse.secrets_mask`; `wiring.py` may also import `necromancer_worker.model` and `necromancer_worker.scheduler` (step 24 only).
 
-Attended steps (`force_approval: true`): 1 (dependencies, needs a shell), 19 and 20 (migrations), 21 and 22 (confidential findings deletion code and its SQL), 24 (wiring registers that deletion against real rows). No step writes a corrective migration. Plan order (W5): with verifier, after scheduler-events, link-pulse and repair-loop are merged.
+Attended steps (`force_approval: true`): 21 and 22 (confidential findings deletion code and its SQL). Step 1 needs a shell (dependencies). No step writes a corrective migration. Plan order (W5): with verifier, after scheduler-events, link-pulse and repair-loop are merged.
 
-- [ ] 1. Add reportlab, jsonschema and types-jsonschema (ATTENDED, needs shell)
+- [ ] 1. Add reportlab, jsonschema and types-jsonschema (needs shell)
   - Files: `services/worker/pyproject.toml`, `services/worker/uv.lock`, `.env.example` (empty `REPORT_*`, `NOTIFY_*`, `NECRO_BLOB_REPORTS_*`, `NECRO_PANEL_URL`; keep an existing `TELEGRAM_BOT_TOKEN` line, add it empty if absent)
   - Shell: `uv add --directory services/worker "reportlab==<v>" "jsonschema==<v>"`, `uv add --directory services/worker --group dev "types-jsonschema==<v>"`; `python scripts/verify.py`
   - _Requirements: R1.2, R14.1_
@@ -94,12 +94,12 @@ Attended steps (`force_approval: true`): 1 (dependencies, needs a shell), 19 and
   - Tests: `httpx.MockTransport` asserts each channel's request shape; 429/5xx return `deferred` with backoff and end `failed` at the limit, other 4xx fail at once; empty token -> `telegram_token_missing` with no request; webhook URL and token are registered with `core.logging.register_secret_values` before the request; synthetic URLs and tokens never in rows, stored errors or captured logs including `core.http` retry records; two jobs on one row send once
   - _Requirements: R16.3, R16.4, R16.5, R16.6, R16.7, R16.8, R16.9_
 
-- [ ] 19. Reports tables migration (ATTENDED, new migration)
+- [ ] 19. Reports tables migration (new migration)
   - Files: `supabase/migrations/20261205020000_reports_tables.sql`, `tests/test_reports_migration.py`
   - Tests: `db`-marked - tables, checks (`public_label` null exactly for confidential code-pulse rows; card constraints refuse invalid cards as each stage role), immutability triggers, RLS policies for engine roles, grants (repairer denied on reports, badges, notifications, resurrection_specs; stage roles insert-only on findings, and `necro_repairer` and `necro_link_pulse` get a permission error on `select` from `findings`; reporter has no privilege on `verifier_private.claims`; scheduler only `reports (id, run_id, pdf_state)` and nothing on `notifications` or `check_failures`; `anon` denied and `authenticated` select-only on the four tables; no `execute` on the trigger functions for `public`, `anon`, `authenticated`)
   - _Requirements: R1.4, R3.2, R15.8, R17.2, R18.2, R18.3, R18.5, R20.1, R20.2, R20.3, R20.4_
 
-- [ ] 20. paper_status view migration (ATTENDED, new migration)
+- [ ] 20. paper_status view migration (new migration)
   - Files: `supabase/migrations/20261205020100_reports_paper_status.sql`, `tests/test_reports_paper_status.py`
   - Tests: `db`-marked, read as `authenticated` with stand-in policies - report then a later `check_failed` run sets `last_check_failed_at`; a `check_failed` run then a newer report clears it; no report gives "Not checked yet"; labels equal `PUBLIC_LABELS`; the view is `security_invoker` and references no `engine` relation; `anon` is denied
   - _Requirements: R13.1, R20.4, R21.1, R21.2, R21.3, R21.4, R21.5_
@@ -119,7 +119,7 @@ Attended steps (`force_approval: true`): 1 (dependencies, needs a shell), 19 and
   - Tests: `db`-marked - each card stage inserts with its own role's DSN; a missing DSN raises and writes nothing; priority and finding key are filled; text is masked; `validate_card` and the table agree on generated cards (Hypothesis)
   - _Requirements: R3.1, R3.2, R3.6, R12.1, R12.2_
 
-- [ ] 24. Adapters and wiring (ATTENDED: registers the deletion participant)
+- [ ] 24. Adapters and wiring (registers the deletion participant)
   - Files: `reports/adapters.py`, `reports/wiring.py`, `tests/test_reports_adapters.py`, `tests/test_reports_wiring.py`
   - Tests: `db`-marked adapters over stand-in tables return the port views, `ChannelDestinations.resolve` reads `channel_destinations` only at call time and `RunFacts.failed_run` reads `closed_reason`, `failed_at` and the job's `submission_ref`; `wire` registers `reported`, `render_pdf`, `notify`, `notify_digest`, `check_failed_notice` and cleanup participant `reports` in pool `verifier`, the `ReportStatusSource` and `finding_sink`; a `repairer` or `general` environment registers only the sink (and the status source) and never imports `reports.adapters` or `necromancer_worker.model`; the text port is `necromancer_worker.model.complete_text`
   - _Requirements: R1.1, R8.5, R11.1, R15.8, R16.7, R16.8, R17.5, R18.3_

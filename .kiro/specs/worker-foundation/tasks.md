@@ -2,10 +2,10 @@
 
 Read `requirements.md` and `design.md` in this folder first. Every step edits files only, ships its own tests (docstring `Covers worker-foundation R<n>.`), writes code formatted for ruff (line length 100) and mypy strict, and leaves `python scripts/verify.py` green. No step adds or changes a dependency except step 1.
 
-Attended steps (`force_approval: true` in `tasks.yaml`): 1 (needs a shell: `uv add`, `uv lock`), 13 (new migration), 14 (CI image digest lookup), 15 (base image digest lookup). Run them from the dashboard with a human present.
+No step carries `force_approval`. Steps 1 (`uv add`, `uv lock`), 14 (CI image digest lookup) and 15 (base image digest lookup) need a shell.
 
-- [ ] 1. Create the worker project, lock file and package skeleton (ATTENDED, needs shell)
-  - Files: `services/worker/pyproject.toml`, `services/worker/uv.lock`, `services/worker/src/necromancer_worker/__init__.py`, `py.typed`, empty `__init__.py` for `core`, `resolver`, `link_pulse`, `code_pulse`, `code_pulse/sandbox`, `repair`, `model`, `verifier`, `reports`, `scheduler`; `services/worker/tests/conftest.py` (markers `db`, `docker`, skip rules); `services/worker/tests/test_core_boundaries.py`; `services/worker/tests/test_core_project.py`; append to `.env.example` (the attended step may read it; it holds placeholders only) every variable in design.md "core.settings" (both tables: worker-foundation, resolver and code-pulse) with an empty value, keeping the existing `KAGGLE_API_TOKEN` line and adding no `KAGGLE_USERNAME`/`KAGGLE_KEY`; delete `services/worker/.gitkeep`
+- [ ] 1. Create the worker project, lock file and package skeleton (needs shell)
+  - Files: `services/worker/pyproject.toml`, `services/worker/uv.lock`, `services/worker/src/necromancer_worker/__init__.py`, `py.typed`, empty `__init__.py` for `core`, `resolver`, `link_pulse`, `code_pulse`, `code_pulse/sandbox`, `repair`, `model`, `verifier`, `reports`, `scheduler`; `services/worker/tests/conftest.py` (markers `db`, `docker`, skip rules); `services/worker/tests/test_core_boundaries.py`; `services/worker/tests/test_core_project.py`; append to `.env.example` (the step may read it; it holds placeholders only) every variable in design.md "core.settings" (both tables: worker-foundation, resolver and code-pulse) with an empty value, keeping the existing `KAGGLE_API_TOKEN` line and adding no `KAGGLE_USERNAME`/`KAGGLE_KEY`; delete `services/worker/.gitkeep`
   - Shell: `uv init`-free manual pyproject, then `uv add --directory services/worker` each runtime package (including `cryptography`) and `uv add --directory services/worker --group dev` each dev package from design.md "Dependencies" with an exact `==` pin; `uv lock --directory services/worker`; `python scripts/verify.py`
   - pyproject: `[tool.ruff] extend = "../../pyproject.toml"`, `[tool.mypy] strict = true`, `python_version = "3.12"`, `mypy_path = "src"`, overrides for `nbformat` and `kaggle`; `[tool.pytest.ini_options] testpaths = ["tests"]`, markers `db` and `docker`
   - Tests: boundary scan (R1.4, R1.5, R12.4) with a synthetic violating tree in `tmp_path`; every dependency pinned with `==` (R1.2); `db`/`docker` skip rules (R8.6)
@@ -66,18 +66,18 @@ Attended steps (`force_approval: true` in `tasks.yaml`): 1 (needs a shell: `uv a
   - Tests: mismatched DSN users raise `DbConfigError` without echoing the DSN; missing variables name the role; `db`-marked (inside a `fresh_database` from step 11): `application_name`, `TimeZone`, `statement_timeout` as set, rollback on exception
   - _Requirements: R6.1, R6.2, R6.3, R6.4_
 
-- [ ] 13. Add the roles and schemas migration (ATTENDED, new migration)
+- [ ] 13. Add the roles and schemas migration (new migration)
   - Files: `supabase/migrations/20261203000000_worker-foundation_roles_schemas.sql`, `tests/test_core_migration_roles.py`
   - Tests: unit - the file sorts first, contains no `PASSWORD`; `supabase/config.toml`, when present, does not expose `engine` or `verifier_private`; `db`-marked - the seven roles exist, USAGE grants as in R7.3, `anon`/`authenticated`/`service_role`/`necro_repairer` denied on `verifier_private`, second application succeeds
   - _Requirements: R7.1, R7.2, R7.3, R7.4, R7.5, R7.6_
 
-- [ ] 14. Switch the `verify` job's Postgres service to `supabase/postgres` (ATTENDED, image digest lookup)
+- [ ] 14. Switch the `verify` job's Postgres service to `supabase/postgres` (image digest lookup)
   - Files: `.github/workflows/ci.yml`, `services/worker/tests/test_core_ci.py`
   - Change: in the single `verify` job only, replace the service image `postgres:17.6` with `supabase/postgres` pinned by digest, with that image's own superuser/password environment and health check, and update `NECRO_TEST_DATABASE_URL` to match; keep the job free of `NECRO_DOCKER_TESTS`, and keep the `python scripts/verify.py` step (which already runs mypy and pytest per project), `needs: repo-rules` and all action pins; add no per-project job
   - Tests: YAML parse finds the `verify` job, its `supabase/postgres@sha256:` service, `NECRO_TEST_DATABASE_URL`, no `NECRO_DOCKER_TESTS` there and the `python scripts/verify.py` step, and no other job running `scripts/verify.py` or pytest without `-m docker`
   - _Requirements: R13.3, R13.4_
 
-- [ ] 15. Add the worker Dockerfile (ATTENDED, base image digest lookup)
+- [ ] 15. Add the worker Dockerfile (base image digest lookup)
   - Files: `services/worker/Dockerfile`, `services/worker/.dockerignore`, `services/worker/tests/test_core_image.py`
   - Content: `python:3.12-slim` pinned by digest, `git` and CA certificates, `uv` copied from its official image pinned by digest, `uv sync --locked --no-dev`, non-root user, `ENTRYPOINT ["python", "-m", "necromancer_worker"]` placeholder module added with a one-line `__main__.py` that logs "no stage selected" and exits 2
   - Tests: `docker`-marked - `docker build` succeeds and `docker image inspect` shows a non-root user; unit - the Dockerfile copies no `.env` and sets no secret variable

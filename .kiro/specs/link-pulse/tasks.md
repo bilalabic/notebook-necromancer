@@ -1,6 +1,6 @@
 # Implementation Plan: link-pulse
 
-Runs in the second wave (W5), after necromancer-mcp, code-pulse and scheduler-events are merged. No step adds a dependency. The migration step and the two steps that add deletion code carry `force_approval: true`. Code lives in `services/worker/src/necromancer_worker/link_pulse/` (L), tests in `services/worker/tests/` (T). Every test docstring cites `Covers link-pulse R<n>.` All test data is synthetic. The Crew Task Runner plan with the same steps in the same order is `tasks.yaml`.
+Runs in the second wave (W5), after necromancer-mcp, code-pulse and scheduler-events are merged. No step adds a dependency. The two steps that add deletion code carry `force_approval: true`. Code lives in `services/worker/src/necromancer_worker/link_pulse/` (L), tests in `services/worker/tests/` (T). Every test docstring cites `Covers link-pulse R<n>.` All test data is synthetic. The Crew Task Runner plan with the same steps in the same order is `tasks.yaml`.
 
 - [ ] 1. Types
   - Files: `L/__init__.py`, `L/types.py`, `T/test_link_pulse_types.py`
@@ -72,7 +72,7 @@ Runs in the second wave (W5), after necromancer-mcp, code-pulse and scheduler-ev
   - Tests: one row per artifact and run; replace only when asked; a lost row cannot be replaced; earlier runs untouched; previous states newest first; counts; delete by run
   - _Requirements: R1.2, R8.1, R9.2, R10.5, R10.6, R13.1_
 
-- [ ] 15. Migration: link_checks (approval)
+- [ ] 15. Migration: link_checks
   - Files: `supabase/migrations/20261204200000_link-pulse_link_checks.sql`, `T/test_link_pulse_migration.py`
   - Tests: db - table, unique key, `lost` check, lost-row trigger rejects updates, function execute revoked; grants (code-pulse, scheduler, reporter, repairer select only); `necro_link_pulse` has no privilege on `engine.paper_texts` and no USAGE on `verifier_private`
   - _Requirements: R1.2, R6.4, R9.2, R10.6_

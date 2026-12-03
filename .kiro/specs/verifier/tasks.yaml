@@ -1,5 +1,5 @@
 # Crew Task Runner plan for .kiro/specs/verifier (same steps and order as tasks.md).
-# Steps t01, t16, t17, t18 and t20 carry force_approval: run them attended from the dashboard.
+# Steps t16 and t18 carry force_approval (they add data-deletion code): run them attended.
 # Rules for every step: edit files only; no dependency or lock-file change (except t01); code in
 # services/worker/src/necromancer_worker/verifier/, tests in services/worker/tests/; ruff (line
 # length 100), ruff format and mypy strict clean; synthetic data only, never a real paper's
@@ -12,10 +12,9 @@ agents:
   t01-deps:
     agent: necro-builder
     timeout: "45m"
-    force_approval: true
-    description: "ATTENDED, needs a shell: add pillow and pypdfium2 to the worker."
+    description: "Needs a shell: add pillow and pypdfium2 to the worker."
     prompt: |
-      ATTENDED STEP: adds dependencies and updates services/worker/uv.lock; run with a human present.
+      This step adds dependencies and updates services/worker/uv.lock; it needs a shell.
       Read .kiro/specs/verifier/design.md (Decisions 5, Settings). Run
       `uv add --directory services/worker "pillow==<version>" "pypdfium2==<version>"`, choosing the
       newest stable releases with Python 3.12 wheels for linux/amd64 and linux/arm64 (exact pins).
@@ -279,10 +278,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t16-stage]
-    force_approval: true
-    description: "ATTENDED, new migration: verifier tables, constraints, grants, cleanup function."
+    description: "New migration: verifier tables, constraints, grants, cleanup function."
     prompt: |
-      ATTENDED STEP: adds a database migration; a human approves the SQL before it is committed.
+      This step adds a database migration.
       Create supabase/migrations/20261205010000_verifier_tables.sql exactly as in
       .kiro/specs/verifier/design.md (section Data model): verifier_private.claims, extractions,
       claim_mappings, claim_results and engine.critical_cells with every check constraint, the
@@ -353,11 +351,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t19-adapters]
-    force_approval: true
-    description: "ATTENDED, wires data deletion: verifier wiring for the scheduler registry."
+    description: "Wires data deletion: verifier wiring for the scheduler registry."
     prompt: |
-      ATTENDED STEP: registers the confidential cleanup participant; a human reviews it before
-      commit. Implement verifier/wiring.py (build_deps, cleanup_participant, wire) as in
+      This step registers the confidential cleanup participant. Implement verifier/wiring.py (build_deps, cleanup_participant, wire) as in
       .kiro/specs/verifier/design.md (section Adapters and wiring): register run_verifying as
       stage "verifying", run_claim_mapping as job kind claim_mapping and the cleanup participant
       "verifier" (CleanupTarget -> CleanupResult with CleanupCounts only), all in Pool.VERIFIER,

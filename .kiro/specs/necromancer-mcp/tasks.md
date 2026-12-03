@@ -1,8 +1,8 @@
 # Implementation Plan: necromancer-mcp
 
-Runs in the first wave of the next night (W5), in parallel with scheduler-events. Steps 1 and 22 are attended (shell, dependencies, lock files) and carry `force_approval: true`; every other step edits files only and leaves `python scripts/verify.py` green. Package code lives in `packages/necromancer-mcp/src/necromancer_mcp/` (P), tests in `packages/necromancer-mcp/tests/` (T). Every test docstring cites `Covers necromancer-mcp R<n>.` All test data is synthetic.
+Runs in the first wave of the next night (W5), in parallel with scheduler-events. Steps 1 and 22 need a shell (dependencies, lock files); every other step edits files only and leaves `python scripts/verify.py` green. Package code lives in `packages/necromancer-mcp/src/necromancer_mcp/` (P), tests in `packages/necromancer-mcp/tests/` (T). Every test docstring cites `Covers necromancer-mcp R<n>.` All test data is synthetic.
 
-- [ ] 1. Project skeleton, dependencies and lock (ATTENDED)
+- [ ] 1. Project skeleton, dependencies and lock (needs a shell)
   - Files: `packages/necromancer-mcp/pyproject.toml`, `uv.lock`, `README.md`, `P/__init__.py`, `P/py.typed`, `T/test_project.py`, `.env.example`
   - Pins: `httpx` at the version in `services/worker/uv.lock`; `mcp` at the newest release compatible with it
   - Tests: `test_project.py` (package imports, version string, console script declared)
@@ -108,7 +108,7 @@ Runs in the first wave of the next night (W5), in parallel with scheduler-events
   - Tests: no `necromancer_worker`, `apps` or `scripts` import; only `server.py`/`__main__.py` import `mcp`; only `transport.py` imports `httpx`
   - _Requirements: R1.3_
 
-- [ ] 22. Worker dependency on the package (ATTENDED)
+- [ ] 22. Worker dependency on the package (needs a shell)
   - Files: `services/worker/pyproject.toml`, `services/worker/uv.lock`, `services/worker/Dockerfile`, `docker-compose.yml`, `packages/necromancer-mcp/.dockerignore`, `services/worker/tests/test_core_image.py`, `services/worker/src/necromancer_worker/mcp_sources/__init__.py`, `services/worker/tests/test_mcp_sources_import.py`
   - Content: `necromancer-mcp==0.1.0` with a `[tool.uv.sources]` path entry; build context on every worker-image service; writable `NECRO_MCP_CACHE_DIR=/var/cache/necromancer-mcp`; `client_from_env(env)`
   - Tests: `necromancer_mcp` imports in the worker environment; the pin uses `==`; every worker-image compose service has the extra context; the docker-marked `test_core_image.py` build passes `--build-context necromancer_mcp=...`; the image sets an absolute cache path

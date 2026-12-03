@@ -5,10 +5,9 @@ agents:
   t01-project:
     agent: necro-builder
     timeout: "45m"
-    force_approval: true
-    description: "ATTENDED: create the necromancer-mcp uv project with mcp and httpx pinned, and its lock"
+    description: "Create the necromancer-mcp uv project with mcp and httpx pinned, and its lock"
     prompt: |
-      ATTENDED STEP (needs a shell and network; adds dependencies and a lock file).
+      This step needs a shell and network; it adds dependencies and a lock file.
       Read .kiro/specs/necromancer-mcp/design.md (Architecture, Settings, Decisions) and requirements.md R1, R11, R12.
       Create packages/necromancer-mcp/pyproject.toml: name necromancer-mcp, requires-python ==3.12.*,
       src layout, build backend hatchling pinned exactly, console script necromancer-mcp =
@@ -394,11 +393,10 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t21-boundaries]
-    force_approval: true
-    description: "ATTENDED: make necromancer-mcp a locked path dependency of the worker"
+    description: "Make necromancer-mcp a locked path dependency of the worker"
     prompt: |
-      ATTENDED STEP (needs a shell; changes the worker's dependencies, lock file, compose file and
-      image build).
+      This step needs a shell; it changes the worker's dependencies, lock file, compose file and
+      image build.
       Read design.md Decision 3. In services/worker/pyproject.toml add the exact-pinned dependency
       "necromancer-mcp==0.1.0" with [tool.uv.sources] necromancer-mcp = { path =
       "../../packages/necromancer-mcp" } (not editable), e.g. `uv add --directory services/worker

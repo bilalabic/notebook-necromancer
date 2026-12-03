@@ -1,7 +1,6 @@
 # Crew Task Runner plan for .kiro/specs/web-panel (same steps and order as tasks.md).
-# force_approval steps (run them attended): t01-scaffold (shell, dependencies, lock file,
-# config.toml), t05-e2e-harness-ci (CI edit), t06-migration-tables, t07-migration-rls,
-# t08-migration-public-api and t09-migration-removals (migrations).
+# No step carries force_approval. t01-scaffold (dependencies, lock file, config.toml) and
+# t05-e2e-harness-ci (CI edit) need a shell.
 # Rules for every step: read .kiro/specs/web-panel/requirements.md, design.md and
 # .kiro/steering/design.md; edit files only (no npm, npx, supabase, git or other shell commands);
 # no dependency change (package.json and package-lock.json are changed only by t01); only
@@ -18,11 +17,9 @@ agents:
   t01-scaffold:
     agent: necro-builder
     timeout: "45m"
-    force_approval: true
-    description: "ATTENDED, needs a shell: create apps/web, pin dependencies, supabase init."
+    description: "Needs a shell: create apps/web, pin dependencies, supabase init."
     prompt: |
-      ATTENDED STEP: runs npm, npx and supabase commands and creates package-lock.json; run with a
-      human present. Follow .kiro/specs/web-panel/tasks.md step 1 and design.md (Architecture,
+      This step runs npm, npx and supabase commands and creates package-lock.json; it needs a shell. Follow .kiro/specs/web-panel/tasks.md step 1 and design.md (Architecture,
       Environment, Decisions 4). Create the app in apps/web with create-next-app pinned to an exact
       version (App Router, TypeScript, Tailwind, ESLint, no src dir, npm). Install with
       --save-exact: @supabase/supabase-js, @supabase/ssr, server-only; dev: @playwright/test,
@@ -79,11 +76,10 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t04-inputs]
-    force_approval: true
-    description: "ATTENDED: e2e harness, fake ORCID server, web-e2e CI job."
+    description: "E2e harness, fake ORCID server, web-e2e CI job."
     prompt: |
-      ATTENDED STEP: edits .github/workflows/ci.yml and pins a third-party action by commit SHA,
-      which needs a human or a shell to look up.
+      This step edits .github/workflows/ci.yml and pins a third-party action by commit SHA,
+      which needs a shell to look up.
       Write apps/web/tests/e2e/global-setup.ts (starts the fake ORCID server, runs seed),
       tests/e2e/seed.ts (synthetic auth users of each role through auth.admin.createUser with
       passwords, a seedRows(table, rows) helper and a reset of seeded rows; panel and engine rows
@@ -102,10 +98,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t05-e2e-harness-ci]
-    force_approval: true
-    description: "ATTENDED, new migration: panel tables, triggers and base privileges."
+    description: "New migration: panel tables, triggers and base privileges."
     prompt: |
-      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      This step adds a database migration.
       Create supabase/migrations/20261205030000_web-panel_tables.sql as in
       .kiro/specs/web-panel/design.md (Data model, first migration): users, channel_destinations,
       journal_spaces, journal_space_editors, targets (with submission_id and the generated
@@ -125,10 +120,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t06-migration-tables]
-    force_approval: true
-    description: "ATTENDED, new migration: RLS policies, engine-role grants, Realtime publication."
+    description: "New migration: RLS policies, engine-role grants, Realtime publication."
     prompt: |
-      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      This step adds a database migration.
       Create supabase/migrations/20261205030100_web-panel_rls.sql as in
       .kiro/specs/web-panel/design.md (Data model, second migration): can_see_paper and
       is_operator (execute to authenticated only), the policies on panel tables (the targets insert
@@ -149,10 +143,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t07-migration-rls]
-    force_approval: true
-    description: "ATTENDED, new migration: public definer functions for anon."
+    description: "New migration: public definer functions for anon."
     prompt: |
-      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      This step adds a database migration.
       Create supabase/migrations/20261205030200_web-panel_public_api.sql as in
       .kiro/specs/web-panel/design.md (Data model, third migration; Public functions):
       is_public_paper, public_board(), public_paper(uuid), public_badge(uuid) and engine_status()
@@ -168,10 +161,9 @@ agents:
     agent: necro-builder
     timeout: "45m"
     depends_on: [t08-migration-public-api]
-    force_approval: true
-    description: "ATTENDED, new migration: removal_requests and request_removal."
+    description: "New migration: removal_requests and request_removal."
     prompt: |
-      ATTENDED STEP: adds a database migration; a human approves the SQL.
+      This step adds a database migration.
       Create supabase/migrations/20261205030300_web-panel_removals.sql as in
       .kiro/specs/web-panel/design.md (Data model, fourth migration; Public functions and removal
       requests): request_removal with execute revoked from public, anon and authenticated and

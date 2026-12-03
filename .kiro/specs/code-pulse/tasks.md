@@ -2,7 +2,7 @@
 
 Prerequisite: worker-foundation is merged (`services/worker` uv project, `necromancer_worker.core`, pytest markers `db` and `docker`, pinned dependencies listed in design.md Decision 10). The Crew Task Runner plan with the same steps in the same order is `tasks.yaml`. Every step edits files only; the runner runs `python scripts/verify.py` and commits. Steps marked (approval) carry `force_approval: true`.
 
-Paths below are relative to the repo root; `W` = `services/worker/src/necromancer_worker/code_pulse`, `T` = `services/worker/tests`. Steps 21 and 23 are attended (a human approves them and the builder has a shell to resolve image digests and generate a hashed lock).
+Paths below are relative to the repo root; `W` = `services/worker/src/necromancer_worker/code_pulse`, `T` = `services/worker/tests`. Steps 21 and 23 need a shell to resolve image digests and generate a hashed lock.
 
 - [ ] 1. Shared types
   - Files: `W/__init__.py`, `W/types.py`, `T/test_code_pulse_types.py`
@@ -14,7 +14,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
   - Test: each fake satisfies its Protocol (static `isinstance` with `runtime_checkable`), `FakeLinkChecker` records `force_fresh`, `FakeCodePulseStore.claim_environment_build` grants one claim per lock hash, `FakeRunLevelWriter` records `achieved_level` writes
   - _Requirements: R1.9, R2.5, R4.2, R10.3, R16.3_
 
-- [ ] 3. Migration for code-pulse tables (approval)
+- [ ] 3. Migration for code-pulse tables
   - Files: `supabase/migrations/20261204010000_code-pulse_tables.sql`, `T/test_code_pulse_migration.py` (`db`)
   - Test: the migration applies with `core.migrate`; tables and checks exist in schema `engine`; no foreign key to a table of another spec (no `runs`, `papers` or `artifacts`); `necro_code_pulse` can write; `necro_verifier` can only read `cells`, `code_runs`, `executions` and `cell_runs`; `necro_link_pulse` can only read `downloads`; no column holds claim values
   - _Requirements: R2.5, R9.6, R10.4, R10.7, R14.3, R16.4, R19.2, R21.2_
@@ -104,7 +104,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
   - Test: Hypothesis - every request outside the five allowed endpoints is refused; create bodies are checked against key allow-lists (unknown top-level and `HostConfig` keys, `Privileged`, `CapAdd`, `Devices`, `Binds`, `Runtime`, `CgroupParent` refused), one property test per allowed key with a disallowed value (`SecurityOpt` other than `no-new-privileges`, `Sysctls` other than `net.ipv4.ip_unprivileged_port_start`, `Ulimits` beyond policy, ...); valid creates get the managed label; start/wait/logs/remove need the label
   - _Requirements: R12.4_
 
-- [ ] 21. Gate server and image pinned by digest (attended, approval)
+- [ ] 21. Gate server and image pinned by digest (needs a shell)
   - Files: `services/sandbox/gate/necro_gate.py`, `services/sandbox/gate.Dockerfile`, `services/sandbox/tests/test_gate_server.py`, `services/sandbox/tests/test_dockerfile.py`
   - Test: with a fake upstream, allowed requests are forwarded byte for byte and refused ones return 403 without reaching upstream; every `FROM` in `gate.Dockerfile` carries an `@sha256:` digest
   - _Requirements: R12.4_
@@ -114,9 +114,9 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
   - Test: CONNECT to configured index hosts on 443 is allowed, every other host, port or method is refused
   - _Requirements: R9.7_
 
-- [ ] 23. Sandbox image pinned by digest and hashed tool lock (attended, approval)
+- [ ] 23. Sandbox image pinned by digest and hashed tool lock (needs a shell)
   - Files: `services/sandbox/Dockerfile`, `services/sandbox/tool-requirements.in`, `services/sandbox/tool-requirements.lock`, `services/sandbox/tests/test_dockerfile.py`
-  - Test: Dockerfile has `ARG PAPER_PYTHON`, every `FROM` and `COPY --from` (base image, `uv`) pinned by `@sha256:` digest, a non-root user 10001, no secrets, installs with `--require-hashes`; every `.in` line is an exact `==` pin; every package in the full transitive `.lock` carries `--hash`; the image builds for both platforms (checked by the attended builder)
+  - Test: Dockerfile has `ARG PAPER_PYTHON`, every `FROM` and `COPY --from` (base image, `uv`) pinned by `@sha256:` digest, a non-root user 10001, no secrets, installs with `--require-hashes`; every `.in` line is an exact `==` pin; every package in the full transitive `.lock` carries `--hash`; the image builds for both platforms (checked by the builder with its shell)
   - _Requirements: R20.1, R20.2, R14.1_
 
 - [ ] 24. In-container runner
@@ -194,7 +194,7 @@ Paths below are relative to the repo root; `W` = `services/worker/src/necromance
   - Test: parsed compose has `gate` as the only service mounting the Docker socket, `necro_index` is internal, `worker` has no socket and no `necro_index`, the sandbox build has the platform list, every network and volume (`necro_control`, `necro_index`, `necro_runs`, `necro_envs`, `necro_data`) has an explicit `name:` equal to its key, and the test override publishes the gate on 127.0.0.1 only
   - _Requirements: R9.7, R12.4, R20.1_
 
-- [ ] 39. Boundary checks, Docker integration tests and the CI docker job (ATTENDED: edits `.github/workflows/ci.yml`, outside necro-builder's write scope)
+- [ ] 39. Boundary checks, Docker integration tests and the CI docker job (edits `.github/workflows/ci.yml`, outside necro-builder's write scope)
   - Files: `T/test_code_pulse_boundaries.py`, `T/test_code_pulse_docker_isolation.py` (`docker`), `services/worker/tests/README.md`, `.github/workflows/ci.yml` (new `docker-tests` job only)
   - Test: static - only `code_pulse.sandbox` talks to the container engine, `code_pulse` imports only `core` among subpackages, no claim value fields; docker (separate CI job: compose up gate and egress with the test override, `pytest -m docker` with `NECRO_DOCKER_TESTS=1`, compose down; skips elsewhere) - socket open and write to `/` fail, no engine secret in the container env, install reaches only index hosts, data server serves pre-downloaded URLs, papermill records and timeouts, level-3 resume
   - _Requirements: R1.6, R9.7, R11.10, R12.1, R12.6, R13.1, R14.2, R16.4, R17.3_

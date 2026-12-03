@@ -1,6 +1,6 @@
 # Implementation Plan: scheduler-events
 
-Runs in the first wave of the next night (W5), on top of worker-foundation, resolver and code-pulse. No step adds a dependency (everything used is pinned by worker-foundation). Migration steps (9-11), the step that adds deletion code (22) and the compose edit (37) carry `force_approval: true`; no step needs a shell, and no step writes a migration other than steps 9-11. Code lives in `services/worker/src/necromancer_worker/scheduler/` (S), tests in `services/worker/tests/` (T). Every test docstring cites `Covers scheduler-events R<n>.` All test data is synthetic.
+Runs in the first wave of the next night (W5), on top of worker-foundation, resolver and code-pulse. No step adds a dependency (everything used is pinned by worker-foundation). The step that adds deletion code (22) carries `force_approval: true`; no step needs a shell, and no step writes a migration other than steps 9-11. Code lives in `services/worker/src/necromancer_worker/scheduler/` (S), tests in `services/worker/tests/` (T). Every test docstring cites `Covers scheduler-events R<n>.` All test data is synthetic.
 
 - [ ] 1. Types and constants
   - Files: `S/__init__.py`, `S/types.py`, `T/test_scheduler_types.py`
@@ -42,17 +42,17 @@ Runs in the first wave of the next night (W5), on top of worker-foundation, reso
   - Tests: enqueue dedupe, follow-up jobs copy the run's flag, private-key readiness, claim with leases, renew, expiry, release, defer, complete phase, runs without a paper, `set_run_paper`, one open run per paper, outcome once, flag never changed
   - _Requirements: R1.1, R1.2, R1.4, R1.5, R3.3, R3.4, R5.5, R6.1, R6.3, R6.5, R13.1, R13.4, R22.2, R22.3, R22.5, R23.5_
 
-- [ ] 9. Migration: queue tables (approval)
+- [ ] 9. Migration: queue tables
   - Files: `supabase/migrations/20261204100000_scheduler-events_queue.sql`, `T/test_scheduler_migration_queue.py`
   - Tests: db - tables, dedupe indexes, outcome and confidential triggers, open-run index, seeded config row, grants (X10), `anon` has nothing, `authenticated` select only, `worker_status` is `security_invoker`
   - _Requirements: R1.1, R3.3, R4.6, R6.1, R7.3, R9.1, R19.5, R22.5, R24.1, R24.2_
 
-- [ ] 10. Migration: queue functions (approval)
+- [ ] 10. Migration: queue functions
   - Files: `supabase/migrations/20261204100100_scheduler-events_queue_functions.sql`, `T/test_scheduler_migration_functions.py`
   - Tests: db - each pool role claims only its kinds and phases; heartbeat pool from role and only the three pool roles may call it; `private_key_ready` freshness; `enqueue_follow_up` copies the flag and keeps one queued `notify`
   - _Requirements: R1.2, R1.3, R1.4, R14.2, R16.9, R19.5, R22.2, R23.1, R23.5, R24.3_
 
-- [ ] 11. Migration: enqueue function (approval)
+- [ ] 11. Migration: enqueue function
   - Files: `supabase/migrations/20261204100200_scheduler-events_enqueue.sql`, `T/test_scheduler_migration_enqueue.py`
   - Tests: db - `plpgsql` body, validation, signed-in caller limits, ownership, levels, dedupe, daily limit, derived confidential flag, `private_key_missing`
   - _Requirements: R3.1, R3.2, R3.3, R3.5, R3.9, R16.9, R17.4, R18.1-R18.5, R22.1_
@@ -182,7 +182,7 @@ Runs in the first wave of the next night (W5), on top of worker-foundation, reso
   - Tests: two workers drain a shared queue; stop signal; stale worker; general heartbeat never reports the key
   - _Requirements: R1.3, R14.1, R14.2, R14.3, R14.4_
 
-- [ ] 37. CLI and compose services per pool (approval: compose edit)
+- [ ] 37. CLI and compose services per pool (compose edit)
   - Files: `S/__main__.py`, `docker-compose.yml`, `T/test_scheduler_cli.py`, `T/test_scheduler_compose.py`
   - Tests: subcommands dispatch; `worker`, `worker-verifier`, `worker-repairer`, `intake` with environment allow-lists; model keys only in verifier and repairer; intake on 127.0.0.1 outside and 0.0.0.0 inside, no socket
   - _Requirements: R3.1, R16.1, R16.9, R21.5 (DC8)_
