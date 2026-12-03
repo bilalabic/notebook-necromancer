@@ -13,15 +13,20 @@ half-way is repeated safely: ``move_run`` to the stage the run is already at is 
 A ``data_missing`` row is only ever read here (necro-rules rule 6): the router never rewrites a
 stored row and never turns it into another outcome.
 
-Extension points left to later steps, each raising ``NotRoutedError`` instead of guessing:
-the ``check_failed`` close (retry budget or interrupt limit used up), the outcome decision on
-entering ``reported`` and the run-derived jobs of a close.
+On entering ``reported`` a ``code_pulse`` or ``full_replication`` run gets its final outcome,
+decided once from its stage rows by ``outcome.decide`` (a ``link_pulse`` run gets none). A run
+whose retry budget (``jobs.attempt_count``, one budget for every kind of retry) or interrupt
+limit is used up closes ``check_failed``: the failure facts, no outcome, the job finished
+``check_failed``, and nothing else touched (no schedule, no notification, no earlier run).
+
+The run-derived jobs of a close are added by tasks.md step 21. A job kind this module does not
+route raises ``NotRoutedError`` instead of being guessed at.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Final, get_args
@@ -33,16 +38,19 @@ from necromancer_worker.scheduler.claimability import RUN_KINDS
 from necromancer_worker.scheduler.config import SchedulerSettings
 from necromancer_worker.scheduler.costs import run_totals
 from necromancer_worker.scheduler.interpret import CodeRunFacts, interpret
+from necromancer_worker.scheduler.outcome import OutcomeError, decide, signals_from_rows
 from necromancer_worker.scheduler.registry import Registry
 from necromancer_worker.scheduler.statemachine import StageEvent, Step
 from necromancer_worker.scheduler.store import SchedulerStore
 from necromancer_worker.scheduler.types import (
     ClosedReason,
+    Failure,
     Job,
     JobKind,
     JobStatus,
     Phase,
     Run,
+    RunType,
     StageRow,
 )
 
@@ -58,6 +66,18 @@ _REASON_PAPER_HELD: Final = "paper_held"
 _REASON_PAPER_MISSING: Final = "paper_missing"
 _REASON_REJECTED: Final = "transition_rejected"
 _REASON_DEFERRED: Final = "deferred"
+_REASON_OUTCOME_INVALID: Final = "outcome_invalid"
+# The component that owns each stage; a failed row may name a finer service in ``details``.
+_STAGE_SERVICE: Final[dict[str, str]] = {
+    "queued": "scheduler-events",
+    "resolving": "resolver",
+    "link_check": "link-pulse",
+    "building_environment": "code-pulse",
+    "running": "code-pulse",
+    "repairing": "repair-loop",
+    "verifying": "verifier",
+    "reported": "reports",
+}
 
 CodeRunSource = Callable[[str], CodeRunFacts | None]
 
@@ -86,9 +106,45 @@ def _is_finished(row: StageRow) -> bool:
     return row.ended_at is not None and row.outcome not in _UNFINISHED
 
 
-def _check_failed(job: Job, why: str) -> None:
-    """Extension point of the ``check_failed`` close (tasks.md step 20)."""
-    raise NotRoutedError(f"job {job.id}: check_failed close ({why}) is not routed yet")
+def _failure_service(rows: Sequence[StageRow], stage: StageName) -> str:
+    """Name the failing service: a ``service`` the newest row of ``stage`` named, else its owner."""
+    for row in reversed(rows):
+        named = row.details.get("service")
+        if row.stage == stage and isinstance(named, str) and named:
+            return named
+    return _STAGE_SERVICE.get(stage, "scheduler-events")
+
+
+def _check_failed(
+    job: Job,
+    run: Run,
+    stage: StageName,
+    why: str,
+    store: SchedulerStore,
+    now: datetime,
+) -> None:
+    """Close the run ``check_failed`` and finish the job ``check_failed`` (R8.2-R8.5, R12.4).
+
+    The run keeps its stage rows and gets the failure date, the failing stage and the failing
+    service, plus the totals so far. It gets no outcome, no ``verifying`` stage and no report;
+    the schedule, the paper's earlier runs and every notification are not touched. Safe to
+    repeat: a run that is already closed is not closed again.
+    """
+    rows = store.stage_rows(run.id)
+    if store.run(run.id).closed_reason is None:
+        failure = Failure(failed_at=now, stage=stage, service=_failure_service(rows, stage))
+        store.close_run(run.id, ClosedReason.CHECK_FAILED, failure, run_totals(rows, now))
+    store.finish(
+        job.id,
+        JobStatus.CHECK_FAILED,
+        {
+            "run_id": run.id,
+            "closed": ClosedReason.CHECK_FAILED.value,
+            "reason": why,
+            "failed_stage": stage,
+        },
+    )
+    _LOG.warning("run %s closed check_failed at %s (%s)", run.id, stage, why)
 
 
 def route(
@@ -169,7 +225,7 @@ def _route_run(
         raise RouterError(f"run {run.id}: newest {row.stage} row has not ended")
 
     if _interrupts(rows) > settings.interrupt_limit:  # R5.4
-        _check_failed(job, "interrupt_limit")
+        _check_failed(job, run, row.stage, "interrupt_limit", store, now)
         return
     if row.outcome == _INTERRUPTED:
         # Not over the limit: run the interrupted stage again (R5.2).
@@ -215,9 +271,9 @@ def _apply(
     now: datetime,
 ) -> None:
     if step.kind == "check_failed":
-        _check_failed(job, step.reason or "unknown")
+        _check_failed(job, run, row.stage, step.reason or "unknown", store, now)
     elif step.kind == "retry":
-        _retry(job, step.to_stage or row.stage, step.reason, store, settings, now)
+        _retry(job, run, row.stage, step.to_stage or row.stage, step.reason, store, settings, now)
     elif step.kind == "defer":
         _defer(job, row, event, step, store)
     elif step.kind == "close_reported" and row.stage == "reported":
@@ -244,27 +300,56 @@ def _enter(
     """Move the run to ``to`` and queue the job at that stage (R4.4, R4.8).
 
     A transition the state machine does not allow is rejected and the run is left unchanged
-    (R4.5); the job then retries the stage it came from.
+    (R4.5); the job then retries the stage it came from. Entering ``reported`` first decides
+    and stores the final outcome of a code run, once (R7.1, R7.3, R7.5); a link_pulse run
+    gets none.
     """
     machine_type = statemachine.RunType(run.run_type.value)
     if run.stage != to and not statemachine.is_allowed(machine_type, run.stage, to):
         _LOG.warning("run %s: transition %s -> %s rejected", run.id, run.stage, to)
-        _retry(job, run.stage, _REASON_REJECTED, store, settings, now)
+        _retry(job, run, run.stage, run.stage, _REASON_REJECTED, store, settings, now)
         return
-    # An entry to ``reported`` decides the outcome here in tasks.md step 20.
+    if to == "reported" and not _store_outcome(job, run, store, now):
+        return
     store.move_run(run.id, to)
     store.requeue(job.id, phase=to, available_at=now, reason=None, count_retry=False)
 
 
+def _store_outcome(job: Job, run: Run, store: SchedulerStore, now: datetime) -> bool:
+    """Decide and store the outcome of a code run that enters ``reported``; ``False`` if refused.
+
+    The decision reads the stored stage rows only and is made by ``outcome.decide``, so a
+    ``data_missing`` row can only give ``data_missing`` (necro-rules rule 6). A run that has an
+    outcome keeps it. A row the rule refuses (R7.10) closes the run ``check_failed`` instead
+    of storing a guessed outcome.
+    """
+    if run.run_type is RunType.LINK_PULSE or run.outcome is not None:
+        return True
+    try:
+        outcome, reason = decide(signals_from_rows(store.stage_rows(run.id)))
+    except OutcomeError:
+        _LOG.exception("run %s: the stage rows give no valid outcome", run.id)
+        _check_failed(job, run, "reported", _REASON_OUTCOME_INVALID, store, now)
+        return False
+    store.set_outcome(run.id, outcome, reason)
+    return True
+
+
 def _retry(
     job: Job,
+    run: Run,
+    failed_stage: StageName,
     stage: StageName,
     reason: str | None,
     store: SchedulerStore,
     settings: SchedulerSettings,
     now: datetime,
 ) -> None:
-    """Queue the job at ``stage`` after a backoff, counting one retry (R8.1, R12.1)."""
+    """Queue the job at ``stage`` after a backoff, counting one retry (R8.1, R12.1).
+
+    ``job.attempt_count`` is the one budget of every kind of retry (R8.7). When it is used up
+    the run closes ``check_failed`` at ``failed_stage`` instead (R8.2).
+    """
     decision = retry.after_failure(
         retry.RetryBudget(job.attempt_count, settings.check_retry_limit),
         now,
@@ -272,7 +357,7 @@ def _retry(
         settings.backoff_factor,
     )
     if isinstance(decision, retry.Exhausted):
-        _check_failed(job, "retry_exhausted")
+        _check_failed(job, run, failed_stage, "retry_exhausted", store, now)
         return
     store.requeue(
         job.id, phase=stage, available_at=decision.available_at, reason=reason, count_retry=True
@@ -314,24 +399,25 @@ def _attach_paper(
 
     Returns ``True`` when the run may move on. A paper held by another open run re-queues the
     job at the next stage with backoff, counting one retry. A missing paper ID is a failure of
-    the engine, not of the paper: it goes to the ``check_failed`` extension point because
-    ``resolving`` cannot run again once it has a finished row (R5.3).
+    the engine, not of the paper: the run closes ``check_failed`` because ``resolving`` cannot
+    run again once it has a finished row (R5.3).
     """
     if not isinstance(paper, str) or not paper:
-        _check_failed(job, _REASON_PAPER_MISSING)
+        _check_failed(job, run, "resolving", _REASON_PAPER_MISSING, store, now)
         return False
     if store.set_run_paper(run.id, paper):
         return True
     if step.to_stage is None:
         raise RouterError(f"job {job.id}: no next stage to hold at")
-    _retry(job, step.to_stage, _REASON_PAPER_HELD, store, settings, now)
+    _retry(job, run, "resolving", step.to_stage, _REASON_PAPER_HELD, store, settings, now)
     return False
 
 
 def _close_reported(job: Job, run: Run, store: SchedulerStore, now: datetime) -> None:
     """Close a run whose ``reported`` stage ended and finish the job (R4.1, R4.2, R15.1).
 
-    Outcome, follow-up jobs and schedule updates are added by tasks.md steps 20 and 21.
+    Run-derived jobs and schedule updates are added by tasks.md step 21; the outcome was
+    stored when the run entered ``reported``.
     """
     if run.closed_reason is None:
         totals = run_totals(store.stage_rows(run.id), now)
@@ -406,5 +492,5 @@ def _resume_paper(
         return True
     stage = _stage_of(job.phase)
     assert stage is not None
-    _retry(job, stage, _REASON_PAPER_HELD, store, settings, now)
+    _retry(job, run, "resolving", stage, _REASON_PAPER_HELD, store, settings, now)
     return False
