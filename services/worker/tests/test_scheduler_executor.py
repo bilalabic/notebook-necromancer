@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import cast
 
@@ -428,3 +429,96 @@ def test_follow_ups_are_unbound_after_a_failing_handler() -> None:
     assert row.error_class is ErrorClass.INFRASTRUCTURE
     with pytest.raises(RegistryError):
         registry.follow_ups()
+
+
+def test_run_stage_row_is_started_before_the_handler_and_ended_after_it() -> None:
+    """Covers scheduler-events R5.2: an open ``started`` row exists while the handler runs."""
+    store = _store()
+    job, run = _claimed_run_job(store, "resolving")
+    seen: list[tuple[str, datetime | None]] = []
+
+    def handler(ctx: StageContext) -> StageResult:
+        seen.extend((r.outcome, r.ended_at) for r in store.stage_rows(ctx.run_id))
+        return StageResult("completed")
+
+    registry = Registry()
+    registry.stage("resolving", lambda: handler, Pool.GENERAL)
+    row = execute(job, registry, _deps(store))
+
+    assert seen == [("started", None)]
+    assert store.stage_rows(run.id) == (row,)
+    assert row.outcome == "completed" and row.ended_at is not None
+
+
+def test_started_row_is_ended_as_a_failure_when_the_handler_raises() -> None:
+    """Covers scheduler-events R5.2: no row is left ``started`` after a handler exception."""
+    store = _store()
+    job, run = _claimed_run_job(store, "resolving")
+
+    def handler(ctx: StageContext) -> StageResult:
+        raise RuntimeError("boom")
+
+    registry = Registry()
+    registry.stage("resolving", lambda: handler, Pool.GENERAL)
+    row = execute(job, registry, _deps(store))
+
+    assert [r.outcome for r in store.stage_rows(run.id)] == ["failed"]
+    assert row.error_class is ErrorClass.INFRASTRUCTURE
+
+
+def test_a_job_that_is_not_a_run_stage_starts_no_run_stage_row() -> None:
+    """Covers scheduler-events R5.2: only a run job has a started row to interrupt."""
+    store = _store()
+    result = store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.RESOLVE_TARGET,
+            source=RequestSource.PANEL,
+            target_id=TARGET,
+            account_id=ACCOUNT,
+        ),
+        DAY,
+    )
+    assert result.job_id is not None
+    job = store.claim(WORKER, Pool.GENERAL, DAY)
+    assert job is not None
+    seen: list[int] = []
+
+    def handler(ctx: StageContext) -> StageResult:
+        seen.append(len(store.job_stage_rows(ctx.job_id)))
+        return StageResult("done")
+
+    registry = Registry()
+    _register(registry, JobKind.RESOLVE_TARGET, Pool.GENERAL, handler)
+    execute(job, registry, _deps(store))
+
+    assert seen == [0]
+    assert len(store.job_stage_rows(job.id)) == 1
+
+
+@pytest.mark.parametrize("with_run", [True, False])
+def test_a_confidential_cleanup_job_captures_no_log_and_stores_no_row_under_its_run(
+    with_run: bool,
+) -> None:
+    """Covers scheduler-events R20.4, R21.4: a cleanup leaves nothing behind in any store."""
+    store = _store()
+    _job, run = _claimed_run_job(store, "resolving")
+    cleanup_job = _unclaimable_follow_up(store, run, JobKind.CONFIDENTIAL_CLEANUP)
+    if not with_run:
+        cleanup_job = replace(cleanup_job, run_id=None)
+    blobs = _blobs()
+    blobs["main"].put(f"logs/{run.id}/resolving.log", b"earlier stage log")
+
+    def handler(ctx: StageContext) -> StageResult:
+        ctx.logger.info("deleting the run's data")
+        blobs["main"].delete_prefix(f"logs/{run.id}/")
+        return StageResult("completed")
+
+    registry = Registry()
+    _register(registry, JobKind.CONFIDENTIAL_CLEANUP, Pool.GENERAL, handler)
+    recorder = _Recorder(store)
+    row = execute(cleanup_job, registry, _deps(cast(SchedulerStore, recorder), blobs=blobs))
+
+    assert row.log_store is None and row.log_key is None
+    assert blobs["main"].list_prefix("") == []
+    assert blobs["reports"].list_prefix("") == []
+    assert recorder.rows == ([] if with_run else [row])
