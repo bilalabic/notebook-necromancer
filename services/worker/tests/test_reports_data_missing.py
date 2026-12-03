@@ -177,6 +177,13 @@ def test_budget_exceeded_never_holds_a_measured_verdict() -> None:
         )
 
 
+@pytest.mark.parametrize("verdict", ["data_missing", "replicated", "partial", "not_replicated"])
+def test_budget_exceeded_refuses_every_verdict_but_not_checked(verdict: str) -> None:
+    """Covers reports R9.3: data_missing outranks budget_exceeded, so the pair is invalid input."""
+    with pytest.raises(ValueError, match="budget"):
+        result_comparison([claim(verdict=verdict, reason="budget_exceeded")], OverallStatus.WORKING)
+
+
 def test_unmeasured_verdict_shows_no_produced_value() -> None:
     """Covers reports R8.1."""
     row = _rows(
@@ -354,15 +361,21 @@ _ANY_VERDICT = st.sampled_from(
 _ANY_KIND = st.sampled_from(["numeric", "figure", "qualitative"])
 
 
+_REASONS = ["compared", "level_below_2", "unmapped"]
+
+
 @st.composite
 def _claims(draw: st.DrawFn, verdicts: st.SearchStrategy[str]) -> ClaimResultView:
+    verdict = draw(verdicts)
+    # Precedence puts data_missing ahead of budget_exceeded: only not_checked carries that reason.
+    reasons = [*_REASONS, "budget_exceeded"] if verdict == "not_checked" else _REASONS
     return ClaimResultView(
         run_id=RUN,
         claim_id=str(uuid.uuid4()),
         claim=draw(_SAFE_TEXT),
         kind=draw(_ANY_KIND),
-        verdict=draw(verdicts),
-        reason=draw(st.sampled_from(["compared", "budget_exceeded", "level_below_2", "unmapped"])),
+        verdict=verdict,
+        reason=draw(st.sampled_from(reasons)),
         confidence=draw(st.sampled_from(["measured", "low"])),
         final_call=draw(st.sampled_from(["measurement", "human"])),
         run_data_missing=draw(st.booleans()),
