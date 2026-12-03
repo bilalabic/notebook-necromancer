@@ -48,6 +48,54 @@ def test_sandbox_dockerfile_froms_and_copy_from_are_digest_pinned() -> None:
         assert _DIGEST.search(image), f"{image} is not pinned by digest"
 
 
+def _instructions(path: Path) -> list[tuple[str, str]]:
+    """(keyword, arguments) per Dockerfile instruction, continuation lines joined."""
+    joined = re.sub(r"\\\r?\n", " ", path.read_text(encoding="utf-8"))
+    found: list[tuple[str, str]] = []
+    for line in joined.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        keyword, _, rest = stripped.partition(" ")
+        found.append((keyword.upper(), rest.strip()))
+    return found
+
+
+def _env_values() -> dict[str, str]:
+    values: dict[str, str] = {}
+    for keyword, rest in _instructions(SANDBOX / "Dockerfile"):
+        if keyword == "ENV":
+            for name, value in re.findall(r"(\w+)=(\S+)", rest):
+                values[name] = value
+    return values
+
+
+def test_sandbox_dockerfile_has_no_entrypoint() -> None:
+    """Covers code-pulse R9.7, R20.1: no ENTRYPOINT swallows a container's Cmd."""
+    keywords = {keyword for keyword, _ in _instructions(SANDBOX / "Dockerfile")}
+    assert "ENTRYPOINT" not in keywords
+
+
+def test_sandbox_dockerfile_path_resolves_python_and_uv() -> None:
+    """Covers code-pulse R9.7, R20.1: `python` is the tool venv and `uv` is on PATH."""
+    path = _env_values()["PATH"].split(":")
+    assert path[0] == "/opt/necro/bin"
+    assert "/usr/local/bin" in path
+    text = (SANDBOX / "Dockerfile").read_text(encoding="utf-8")
+    assert "/usr/local/bin/uv" in text
+
+
+def test_sandbox_dockerfile_installs_paper_python_for_offline_venv() -> None:
+    """Covers code-pulse R20.1: `uv venv` finds the build-time Python and never downloads."""
+    env = _env_values()
+    assert env["UV_PYTHON_INSTALL_DIR"] == "/opt/python"
+    assert env["UV_PYTHON_DOWNLOADS"] == "never"
+    run_lines = [
+        rest for keyword, rest in _instructions(SANDBOX / "Dockerfile") if keyword == "RUN"
+    ]
+    assert any('uv python install "${PAPER_PYTHON}"' in line for line in run_lines)
+
+
 def test_sandbox_dockerfile_runs_non_root() -> None:
     """Covers code-pulse R20.2."""
     text = (SANDBOX / "Dockerfile").read_text(encoding="utf-8")

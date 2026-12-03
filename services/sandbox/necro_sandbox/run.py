@@ -1,8 +1,13 @@
 """In-container runner: executes one notebook with papermill and writes per-cell records.
 
 Imports with the standard library alone; papermill is loaded inside functions only.
-Reads `/input` (read-only snapshot), works in `/work`, writes `/out/executed.ipynb`,
-`/out/cells.json` and `/out/files.json` plus allow-listed files under `/out/files`.
+Copies `/workspace` (the read-only snapshot mount) into the tmpfs `/work`, works there, writes
+`/out/executed.ipynb`, `/out/cells.json` and `/out/files.json` plus allow-listed files under
+`/out/files`.
+
+The notebook runs in a kernel bound to the paper's environment: before papermill starts, the
+runner writes a kernelspec for `/env/bin/python` into a directory it owns and puts that
+directory on its own `JUPYTER_PATH`. The runner itself uses the tool venv (`/opt/necro`).
 """
 
 from __future__ import annotations
@@ -12,17 +17,22 @@ import importlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 from collections.abc import Collection, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 logger = logging.getLogger("necro_sandbox.run")
 
-INPUT_DIR = Path("/input")
+WORKSPACE_DIR = Path("/workspace")
 WORK_DIR = Path("/work")
 OUT_DIR = Path("/out")
+ENV_PYTHON = "/env/bin/python"
+KERNELSPEC_ROOT = Path("/tmp/necro-jupyter")
+DEFAULT_KERNEL_NAME = "necro-env"
+_KERNEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 EXECUTED_NAME = "executed.ipynb"
 CELLS_NAME = "cells.json"
 FILES_NAME = "files.json"
@@ -234,6 +244,41 @@ def _collect_files(work: Path, out: Path) -> None:
     )
 
 
+def write_kernelspec(root: Path, name: str, python: str = ENV_PYTHON) -> Path:
+    """Write `<root>/kernels/<name>/kernel.json` for the interpreter `python`.
+
+    The kernel starts `python -m ipykernel_launcher` and sees the interpreter's `bin`
+    directory first on `PATH`, so shell-outs and `!pip` in cells reach the paper's environment.
+    Returns `root`, which is what `JUPYTER_PATH` needs.
+    """
+    if not _KERNEL_NAME.fullmatch(name):
+        raise ValueError("kernel name not allowed")
+    bin_dir = str(PurePosixPath(python).parent)
+    path = os.environ.get("PATH", "")
+    spec = {
+        "argv": [python, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
+        "display_name": "Paper environment",
+        "language": "python",
+        "env": {
+            "PATH": f"{bin_dir}{os.pathsep}{path}" if path else bin_dir,
+            "VIRTUAL_ENV": str(PurePosixPath(python).parent.parent),
+        },
+    }
+    target = root / "kernels" / name
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "kernel.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
+    return root
+
+
+def activate_kernelspec(name: str, root: Path = KERNELSPEC_ROOT, python: str = ENV_PYTHON) -> None:
+    """Write the kernelspec for `python` and put it first on this process's `JUPYTER_PATH`."""
+    if not Path(python).exists():
+        logger.warning("kernel interpreter %s does not exist", python)
+    write_kernelspec(root, name, python)
+    current = os.environ.get("JUPYTER_PATH", "")
+    os.environ["JUPYTER_PATH"] = f"{root}{os.pathsep}{current}" if current else str(root)
+
+
 def _is_timeout(exc: BaseException) -> bool:
     return isinstance(exc, TimeoutError) or "Timeout" in type(exc).__name__
 
@@ -290,17 +335,19 @@ def run_notebook(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point: copy /input to /work, run the notebook, write /out."""
+    """Entry point: copy /workspace to /work, bind a kernel to /env, run, write /out."""
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     args = list(sys.argv[1:] if argv is None else argv)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     try:
-        shutil.copytree(INPUT_DIR, WORK_DIR, dirs_exist_ok=True)
+        kernel = os.environ.get("NECRO_KERNEL_NAME", DEFAULT_KERNEL_NAME)
+        activate_kernelspec(kernel, KERNELSPEC_ROOT)
+        shutil.copytree(WORKSPACE_DIR, WORK_DIR, dirs_exist_ok=True)
         notebook = _find_notebook(WORK_DIR, args[0] if args else None)
         code = run_notebook(
             notebook,
             OUT_DIR,
-            os.environ.get("NECRO_KERNEL_NAME", "python3"),
+            kernel,
             _env_int("NECRO_CELL_TIMEOUT_S", DEFAULT_CELL_TIMEOUT_S),
             _env_list("NECRO_CELL_IDS"),
         )

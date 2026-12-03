@@ -149,7 +149,7 @@ DEFAULT_PYTHON_IMAGES: tuple[str, ...] = ("3.7", "3.8", "3.9", "3.10", "3.11", "
 DEFAULT_IMAGE_REPOSITORY = "notebook-necromancer/sandbox"
 DEFAULT_INDEX_URL = "https://pypi.org/simple"
 PYTHON_PATH = "/env/bin/python"
-KERNEL_NAME = "python3"
+KERNEL_NAME = "necro-env"  # the kernelspec `necro_sandbox.run` writes for /env/bin/python
 LOOPBACK = "127.0.0.1"
 MAIN_STORE = "main"
 
@@ -202,8 +202,10 @@ def _new_id() -> str:
 class StageServices:
     """Everything the stages need besides the `StageContext`.
 
-    `runs_root` and `data_root` are the worker-side mounts of the `necro_runs` and
-    `necro_data` volumes. Containers see subpaths of the same volumes.
+    `runs_root`, `data_root` and `envs_root` are the worker-side mounts of the `necro_runs`,
+    `necro_data` and `necro_envs` volumes. Containers see subpaths of the same volumes. The
+    environment builder creates each environment's directory under `envs_root` before the
+    install container mounts it; with `envs_root=None` it does not.
     """
 
     papers: PaperStore
@@ -217,6 +219,7 @@ class StageServices:
     writer: RunLevelWriter
     runs_root: Path
     data_root: Path
+    envs_root: Path | None = None
     python_images: tuple[str, ...] = DEFAULT_PYTHON_IMAGES
     notebook_cap: int | None = None
     platform: str = "linux/amd64"
@@ -699,6 +702,7 @@ def _building(ctx: StageContext, svc: StageServices) -> StageResult:
         ),
         index_url=svc.index_url,
         level3=ctx.requested_level >= 3,
+        envs_root=svc.envs_root,
     )
     env_out = build_environment(
         _EnvCtx(run_id, ctx.confidential, ctx.clock, blob),
@@ -1005,6 +1009,7 @@ def _run_current_version(
                 out_subpath=f"{run_id}/cv-install-out",
             ),
             index_url=trial.index_url,
+            envs_root=svc.envs_root,
         )
 
     def levels_for(root: Path, built: EnvironmentRecord) -> LevelsContext:

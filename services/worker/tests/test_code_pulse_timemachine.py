@@ -15,6 +15,7 @@ from necromancer_worker.code_pulse.timemachine import (
     install_command,
     lock_hash,
     parse_lock,
+    venv_command,
     verify_cutoff,
 )
 from necromancer_worker.code_pulse.types import PaperInfo, RevisionChoice, RevisionSource
@@ -153,3 +154,14 @@ def test_lock_hash_ignores_comments_and_depends_on_inputs() -> None:
     assert a != lock_hash("alpha==1\n", "3.10", "linux/amd64")
     assert a != lock_hash("alpha==1\n", "3.9", "linux/arm64")
     assert a != lock_hash("alpha==2\n", "3.9", "linux/amd64")
+
+
+def test_venv_command_uses_the_build_time_python_offline() -> None:
+    """Covers code-pulse R9.1, R20.1: uv venv picks the image's managed Python for /env."""
+    cmd = venv_command("3.9")
+    assert cmd[:2] == ["uv", "venv"]
+    assert cmd[cmd.index("--python") + 1] == "3.9"
+    assert cmd[cmd.index("--python-preference") + 1] == "only-managed"
+    assert "--allow-existing" in cmd
+    assert cmd[-1] == "/env"
+    assert "--index-url" not in cmd

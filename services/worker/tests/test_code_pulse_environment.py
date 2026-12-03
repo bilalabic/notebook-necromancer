@@ -11,7 +11,7 @@ from necromancer_worker.code_pulse.environment import (
     build_environment,
     environment_info,
 )
-from necromancer_worker.code_pulse.sandbox.runner import InstallResult
+from necromancer_worker.code_pulse.sandbox.runner import InstallRequest, InstallResult
 from necromancer_worker.code_pulse.sandbox.spec import RunMounts
 from necromancer_worker.code_pulse.testing import (
     FakeCodePulseStore,
@@ -90,7 +90,7 @@ def test_pinned_chain_records_pinned_path(tmp_path: Path) -> None:
     out = build_environment(ctx, _plan(tmp_path), runner, store, _index())
     assert out.status == "ready" and out.env is not None
     assert out.env.install_path is InstallPath.PINNED
-    assert len(runner.install_requests) == 3
+    assert len(runner.install_requests) == 4
     assert "--exclude-newer" in runner.install_requests[0].cmd  # type: ignore[operator]
     key = lock_hash(LOCK, "3.9", "linux/amd64")
     assert store.find_environment(key) == out.env
@@ -99,6 +99,107 @@ def test_pinned_chain_records_pinned_path(tmp_path: Path) -> None:
     assert out.env.engine_packages == ("ipykernel",)
     assert ctx.blob.items[f"envs/{key}/lock.txt"] == LOCK.encode()
     assert f"envs/{key}/install-pinned.log" in ctx.blob.items
+
+
+def test_chain_creates_the_env_venv_with_the_paper_python_before_installing(
+    tmp_path: Path,
+) -> None:
+    """Covers code-pulse R9.1, R9.5: /env exists, made with the paper's Python, before installs."""
+    runner = FakeSandboxRunner()
+    out = build_environment(_Ctx(), _plan(tmp_path), runner, FakeCodePulseStore(), _index())
+    assert out.env is not None
+    requests = runner.install_requests
+    assert [r.name for r in requests] == [
+        "compile-pinned",
+        "venv-pinned",
+        "install-pinned",
+        "engine-pinned",
+    ]
+    compile_cmd, venv_cmd, install_cmd, engine_cmd = (list(r.cmd or ()) for r in requests)
+    assert venv_cmd[:4] == ["uv", "venv", "--python", "3.9"]
+    assert "--python-preference" in venv_cmd and "only-managed" in venv_cmd
+    assert venv_cmd[-1] == "/env"
+    # Compile has no /env mount, so it asks for the version; the installs use the venv.
+    assert compile_cmd[compile_cmd.index("--python") + 1] == "3.9"
+    for cmd in (install_cmd, engine_cmd):
+        assert cmd[cmd.index("--python") + 1] == "/env/bin/python"
+    key = out.env.lock_hash
+    assert requests[0].mounts.env_subpath is None
+    for request in requests[1:]:
+        assert request.mounts.env_subpath == key and not request.mounts.env_read_only
+    # ipykernel is an engine package, installed into /env by the last step.
+    assert out.env.engine_packages == ("ipykernel",)
+    assert "ipykernel" in (tmp_path / "out" / "engine.txt").read_text(encoding="utf-8")
+
+
+def test_venv_failure_is_an_environment_failure_with_its_log(tmp_path: Path) -> None:
+    """Covers code-pulse R9.3, R9.5."""
+    runner = FakeSandboxRunner(install_results=[_ok(), _fail("no python 3.9")])
+    store = FakeCodePulseStore()
+    ctx = _Ctx()
+    out = build_environment(ctx, _plan(tmp_path, cutoff=None), runner, store, _index())
+    assert out.status == "failed" and out.error_class == "environment"
+    assert out.reason == "venv-unpinned_failed"
+    assert out.install_log == "no python 3.9"
+    assert [r.name for r in runner.install_requests] == ["compile-unpinned", "venv-unpinned"]
+    key = lock_hash(LOCK, "3.9", "linux/amd64")
+    saved = store.find_environment(key)
+    assert saved is not None and saved.status == "failed"
+
+
+class _DirCheckingRunner(FakeSandboxRunner):
+    """Records whether the environment directory existed when each install container ran."""
+
+    def __init__(self, envs_root: Path) -> None:
+        super().__init__()
+        self.envs_root = envs_root
+        self.existed: dict[str, bool] = {}
+
+    def run_install(self, req: InstallRequest) -> InstallResult:
+        if req.mounts.env_subpath is not None:
+            self.existed[req.name] = (self.envs_root / req.mounts.env_subpath).is_dir()
+        return super().run_install(req)
+
+
+def test_environment_directory_exists_before_any_container_mounts_it(tmp_path: Path) -> None:
+    """Covers code-pulse R9.7: Docker refuses a volume subpath that does not exist."""
+    envs = tmp_path / "envs"
+    envs.mkdir()
+    runner = _DirCheckingRunner(envs)
+    out = build_environment(
+        _Ctx(), _plan(tmp_path, envs_root=envs), runner, FakeCodePulseStore(), _index()
+    )
+    assert out.env is not None
+    assert runner.existed == {"venv-pinned": True, "install-pinned": True, "engine-pinned": True}
+    assert (envs / out.env.lock_hash).is_dir()
+
+
+def test_confidential_environment_directory_uses_the_salted_key(tmp_path: Path) -> None:
+    """Covers code-pulse R19.4: the directory follows the stored key, not the plain lock hash."""
+    envs = tmp_path / "envs"
+    envs.mkdir()
+    out = build_environment(
+        _Ctx("run-c", True),
+        _plan(tmp_path, envs_root=envs),
+        FakeSandboxRunner(),
+        FakeCodePulseStore(),
+        _index(),
+    )
+    assert out.env is not None
+    assert [p.name for p in envs.iterdir()] == [out.env.lock_hash]
+    assert out.env.lock_hash != lock_hash(LOCK, "3.9", "linux/amd64")
+
+
+def test_cache_hit_creates_no_directory(tmp_path: Path) -> None:
+    """Covers code-pulse R10.1."""
+    envs = tmp_path / "envs"
+    envs.mkdir()
+    store = FakeCodePulseStore()
+    store.save_environment(_ready(lock_hash(LOCK, "3.9", "linux/amd64")))
+    out = build_environment(
+        _Ctx(), _plan(tmp_path, envs_root=envs), FakeSandboxRunner(), store, _index()
+    )
+    assert out.cache_hit and list(envs.iterdir()) == []
 
 
 def test_level3_adds_dill_as_engine_package(tmp_path: Path) -> None:
@@ -141,14 +242,16 @@ def test_pin_after_cutoff_falls_back_to_unpinned(tmp_path: Path) -> None:
 
 def test_pinned_install_failure_falls_back_to_unpinned(tmp_path: Path) -> None:
     """Covers code-pulse R9.2."""
-    runner = FakeSandboxRunner(install_results=[_ok(), _fail(), _ok(), _ok(), _ok()])
+    runner = FakeSandboxRunner(install_results=[_ok(), _ok(), _fail()])  # compile, venv, install
     out = build_environment(_Ctx(), _plan(tmp_path), runner, FakeCodePulseStore(), _index())
     assert out.env is not None and out.env.install_path is InstallPath.UNPINNED
 
 
 def test_all_steps_fail_gives_environment_error_with_log(tmp_path: Path) -> None:
     """Covers code-pulse R9.3."""
-    runner = FakeSandboxRunner(install_results=[_ok(), _fail("pinned"), _ok(), _fail("last log")])
+    runner = FakeSandboxRunner(
+        install_results=[_ok(), _ok(), _fail("pinned"), _ok(), _ok(), _fail("last log")]
+    )
     out = build_environment(_Ctx(), _plan(tmp_path), runner, FakeCodePulseStore(), _index())
     assert out.status == "failed" and out.error_class == "environment"
     assert out.install_log == "last log"
@@ -196,7 +299,7 @@ def test_confidential_build_is_saved_confidential_and_never_offered(tmp_path: Pa
     runner = FakeSandboxRunner()
     second = build_environment(_Ctx("run-p"), _plan(tmp_path), runner, store, _index())
     assert not second.cache_hit and second.env is not None and not second.env.confidential
-    assert len(runner.install_requests) == 3
+    assert len(runner.install_requests) == 4
 
 
 def test_confidential_run_reuses_public_environment(tmp_path: Path) -> None:

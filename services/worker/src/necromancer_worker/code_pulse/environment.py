@@ -1,7 +1,8 @@
 """Install chain and environment cache (code-pulse R9, R10, R19.4, R19.7).
 
 Chain: compile with the cutoff, verify every pin against the index, hash the lock, look the
-hash up in the cache, claim the build, install. The first successful step names the install
+hash up in the cache, claim the build, create the ``/env`` venv with the paper's Python,
+install the lock, install the engine packages. The first successful step names the install
 path: pinned to the publication date, else unpinned, else an environment error. A dependency
 list changed by the repairer runs the same chain and records ``repaired``.
 
@@ -31,6 +32,7 @@ from necromancer_worker.code_pulse.timemachine import (
     install_command,
     lock_hash,
     parse_lock,
+    venv_command,
     verify_cutoff,
 )
 from necromancer_worker.code_pulse.types import EnvironmentRecord, InstallPath
@@ -83,6 +85,10 @@ class EnvPlan:
 
     `out_dir` is the worker-side path of the install container's ``/out``; the worker writes
     the requirements and engine package lists there and reads the compiled lock from it.
+    `envs_root` is the worker-side mount of the ``necro_envs`` volume. The builder creates the
+    environment's directory there before the install container mounts it, because Docker
+    refuses a volume subpath that does not exist. `None` skips that step.
+    `python` is the paper's Python version; the chain creates ``/env`` with it.
     """
 
     image: str
@@ -96,6 +102,7 @@ class EnvPlan:
     index_url: str = "https://pypi.org/simple"
     repaired: bool = False
     level3: bool = False
+    envs_root: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,7 +215,7 @@ def _attempt(
         ctx,
         plan,
         f"compile-{mode}",
-        compile_command(cutoff, plan.python_path, f"/out/{REQUIREMENTS_NAME}", plan.index_url),
+        compile_command(cutoff, plan.python, f"/out/{REQUIREMENTS_NAME}", plan.index_url),
         None,
     )
     if not compiled.ok:
@@ -256,7 +263,10 @@ def _attempt(
     engine = LEVEL3_ENGINE_PACKAGES if plan.level3 else DEFAULT_ENGINE_PACKAGES
     engine_text = "\n".join(engine) + "\n"
     (plan.out_dir / ENGINE_NAME).write_text(engine_text, encoding="utf-8", newline="\n")
+    if plan.envs_root is not None:
+        (plan.envs_root / key).mkdir(parents=True, exist_ok=True)
     steps = (
+        (f"venv-{mode}", venv_command(plan.python)),
         (
             f"install-{mode}",
             install_command(cutoff, plan.python_path, LOCK_OUTPUT_PATH, plan.index_url),

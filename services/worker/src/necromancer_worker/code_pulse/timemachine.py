@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 ERROR_NETWORK = "network_external"
 ERROR_ENVIRONMENT = "environment"
 LOCK_OUTPUT_PATH = "/out/lock.txt"
+ENV_DIR = "/env"
 
 _PIN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*([^\s;\\#]+)")
 
@@ -71,8 +72,31 @@ def _exclude_newer(cutoff: date | None) -> list[str]:
     return ["--exclude-newer", f"{cutoff.isoformat()}T23:59:59Z"]
 
 
+def venv_command(python: str, target: str = ENV_DIR) -> list[str]:
+    """Argument list that creates the environment venv with the paper's Python.
+
+    `python` is a version such as ``3.9``. The sandbox image installed that Python with ``uv``
+    at build time, so only managed Pythons are considered and nothing is downloaded.
+    ``--allow-existing`` lets a retry reuse a directory left by a failed build.
+    """
+    return [
+        "uv",
+        "venv",
+        "--python",
+        python,
+        "--python-preference",
+        "only-managed",
+        "--allow-existing",
+        target,
+    ]
+
+
 def compile_command(cutoff: date | None, python: str, req_file: str, index_url: str) -> list[str]:
-    """Argument list for ``uv pip compile``; no ``--exclude-newer`` without a cutoff."""
+    """Argument list for ``uv pip compile``; no ``--exclude-newer`` without a cutoff.
+
+    `python` is a version request (``3.9``) or an interpreter path. The compile container has
+    no ``/env`` mount, so the environment builder passes the version.
+    """
     return [
         "uv",
         "pip",

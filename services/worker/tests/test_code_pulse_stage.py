@@ -22,6 +22,7 @@ from necromancer_worker.code_pulse.ports import CriticalCells
 from necromancer_worker.code_pulse.repair_service import plan_key
 from necromancer_worker.code_pulse.sandbox.runner import InstallRequest, InstallResult
 from necromancer_worker.code_pulse.stage import (
+    KERNEL_NAME,
     PortNotWired,
     StageServices,
     configure,
@@ -173,6 +174,7 @@ def _make_rig(
     default_link: LinkResult | None = None,
     runner_kwargs: Mapping[str, Any] | None = None,
     critical: Mapping[str, CriticalCells] | None = None,
+    envs_root: Path | None = None,
 ) -> Rig:
     repo_files = (
         files
@@ -209,6 +211,7 @@ def _make_rig(
         writer=writer,
         runs_root=tmp_path / "runs",
         data_root=tmp_path / "data",
+        envs_root=envs_root,
         levels=LevelsConfig(sample_records=2),
     )
     configure(lambda ctx: services)
@@ -254,6 +257,28 @@ def test_building_completes_and_writes_the_plan(tmp_path: Path) -> None:
     manifest = json.loads((tmp_path / "data" / RUN / "manifest.json").read_text("utf-8"))
     assert [item["url"] for item in manifest["files"]] == [DATA_URL]
     assert plan["extra_hosts"] == {"data.example.org": "127.0.0.1"}
+
+
+def test_plan_binds_the_kernel_and_python_to_the_env_venv(tmp_path: Path) -> None:
+    """Covers code-pulse R9.1, R14.1: the notebook kernel and the install chain use /env."""
+    rig = _make_rig(tmp_path)
+    assert rig.build().outcome == "completed"
+    plan = json.loads(rig.blobs.get(plan_key(RUN)))
+    assert plan["python_path"] == "/env/bin/python"
+    assert plan["kernel_name"] == KERNEL_NAME == "necro-env"
+    names = [r.name for r in rig.runner.install_requests]
+    assert names == ["compile-pinned", "venv-pinned", "install-pinned", "engine-pinned"]
+    venv = list(rig.runner.install_requests[1].cmd or ())
+    assert venv[venv.index("--python") + 1] == plan["python"]
+
+
+def test_environment_directory_is_created_under_envs_root(tmp_path: Path) -> None:
+    """Covers code-pulse R9.7: the necro_envs subpath exists before the install container."""
+    envs = tmp_path / "envs"
+    envs.mkdir()
+    rig = _make_rig(tmp_path, envs_root=envs)
+    assert rig.build().outcome == "completed"
+    assert [p.name for p in envs.iterdir()] == [rig.store.code_run(RUN).lock_hash]
 
 
 def test_lost_code_ends_as_data_missing_with_reason(tmp_path: Path) -> None:

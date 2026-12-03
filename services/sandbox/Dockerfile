@@ -22,8 +22,14 @@ COPY necro_sandbox/ /opt/necro_pkg/necro_sandbox/
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin necro \
     && chmod -R a+rX /opt
 
-ENV PYTHONPATH=/opt/necro_pkg
+# No ENTRYPOINT: every container's Cmd defines its process (`uv ...` for installs, `python -m
+# necro_sandbox.run` for notebooks). `python` is the tool venv, `uv` is /usr/local/bin/uv, and the
+# paper's environment is reached by absolute path (/env/bin/python), never through PATH.
+# UV_PYTHON_DOWNLOADS=never keeps `uv venv` offline: only the Python installed above is used.
+ENV PATH=/opt/necro/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PYTHONPATH=/opt/necro_pkg \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy
 
 USER 10001:10001
 WORKDIR /work
-ENTRYPOINT ["/opt/necro/bin/python", "-m", "necro_sandbox.run"]
