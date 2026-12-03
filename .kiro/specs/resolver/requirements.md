@@ -6,14 +6,14 @@ The resolver turns what a user wants to monitor (a paper, a person, an instituti
 
 Not covered here: checking whether links are alive and recovering dead ones (link-pulse); choosing the revision to run, fetching it at run time, the static scan and data pre-download (code-pulse); handling `drive.mount` and other platform-bound lines (repair-loop recipes); the add-target screens, the sub-unit approval screen and `targets` itself (web-panel); queueing, schedules and stage records (scheduler-events); the Wayback, Software Heritage, Zenodo, arXiv and OpenAlex clients (necromancer-mcp; the resolver uses them). The Crossref, ROR, DataCite, GitHub and Kaggle clients live in `services/worker` under this spec. Repos that need GPUs and R, Stata or Julia notebooks are out of scope.
 
-Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which paper), `paper_texts` (location of the stored paper text), `subunit_author_matches` (matched author list awaiting or holding approval), `authorships` (paper, author name, ORCID iD when OpenAlex has it; read by web-panel's author approval) and `institution_candidates` (ROR search results read by the panel). Reads `targets` and `subunit_approvals` (web-panel) and `jobs` / `runs` (scheduler-events). Writes its stage result through scheduler-events' run state machine. Tests cite these requirements as `Covers resolver R<n>`; a single criterion is cited as `R<n>.<m>`.
+Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which paper), `paper_texts` (location of the stored paper text), `subunit_author_matches` (matched author list awaiting or holding approval), `authorships` (paper, author name, ORCID iD when OpenAlex has it; read by web-panel for sub-unit approval and for removal requests, O1) and `institution_candidates` (ROR search results read by the panel). Reads `targets` and `subunit_approvals` (web-panel) and `jobs` / `runs` (scheduler-events). Writes its stage result through scheduler-events' run state machine. Tests cite these requirements as `Covers resolver R<n>`; a single criterion is cited as `R<n>.<m>`.
 
 ## Glossary
 
 - **Target input:** the string a user pastes or enters when adding a target.
 - **Normalized identifier:** the canonical form of a DOI (lowercase, no `https://doi.org/` or `doi:` prefix), an arXiv ID (no version suffix, no `arXiv:` prefix), an ORCID iD (`0000-0000-0000-000X` form), a ROR ID (9-character form) or a GitHub login (lowercase).
 - **Code link discovery order:** (1) GitHub URLs in the arXiv text, (2) DataCite relations (including Zenodo–GitHub releases), (3) Crossref records, (4) the paper's own "code availability" section.
-- **Resolution result:** the outcome the resolver records for a target or paper: `resolved`, `paper_not_found`, `author_not_matched`, `institution_not_found`, `unsupported_input`, `awaiting_approval`, `code_link_not_found`, `not_accessible`, `could_not_check`.
+- **Resolution result:** the outcome the resolver records for a target or paper: `resolved`, `paper_not_found`, `author_not_matched`, `institution_not_found`, `unsupported_input`, `awaiting_approval`, `code_link_not_found`, `not_accessible`, `source_unavailable` (an external source was down after retries; `could_not_check` is reserved for link states, O6).
 
 ## Requirements
 
@@ -29,10 +29,12 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 4. IF an ORCID iD fails the ISO 7064 11,2 checksum THEN the system SHALL return the validation error `invalid_orcid` and create nothing.
 5. WHEN the input is a `github.com/<login>` profile URL THEN the system SHALL classify it as a person input and return the normalized GitHub login.
 6. WHEN the input is a ROR ID or a `ror.org` URL THEN the system SHALL classify it as an institution input and return the normalized ROR ID.
-7. WHEN the input is a `kaggle.com/code/<owner>/<slug>` URL, a `colab.research.google.com` notebook URL, or a `github.com/<owner>/<repo>/blob/<ref>/<path>.ipynb` or `raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>.ipynb` URL THEN the system SHALL classify it as a notebook input with source `kaggle`, `colab` or `github`, and for `github` SHALL return the normalized repo URL, the ref and the path separately.
+7. WHEN the input is a `kaggle.com/code/<owner>/<slug>` URL, a `colab.research.google.com` notebook URL that does not point to GitHub (a Drive-hosted notebook), or a `github.com/<owner>/<repo>/blob/<ref>/<path>.ipynb` or `raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>.ipynb` URL THEN the system SHALL classify it as a notebook input with source `kaggle`, `colab` or `github`; a `colab.research.google.com/github/...` URL is source `github` per criterion 9; for `github` the system SHALL return the normalized repo URL, the ref and the path separately.
 8. IF the input matches none of the forms above THEN the system SHALL return the validation error `unsupported_input` and create nothing.
+9. WHEN the input is an `nbviewer.org/github/<owner>/<repo>/blob/<ref>/<path>.ipynb` URL or a `colab.research.google.com/github/<owner>/<repo>/blob/<ref>/<path>.ipynb` URL THEN the system SHALL classify it as a notebook input with source `github` and return the same normalized repo URL, ref and path as the equivalent `github.com` blob URL.
+10. WHEN the input is a Colab URL that does not point to GitHub (a Drive-hosted notebook) THEN the system SHALL classify it as a notebook input with source `colab`.
 
-**Test:** property-based (Hypothesis) - generated identifiers (including GitHub `.ipynb` blob and raw URLs) in every accepted spelling normalize to one canonical form, normalization is idempotent, and invalid ORCID checksums are always rejected.
+**Test:** property-based (Hypothesis) - generated identifiers (including GitHub `.ipynb` blob, raw, nbviewer and Colab-GitHub URLs) in every accepted spelling normalize to one canonical form, the four GitHub notebook spellings of one file give identical (repo, ref, path), Drive-hosted Colab URLs give source `colab`, normalization is idempotent, and invalid ORCID checksums are always rejected.
 
 ### R2: Fetch paper metadata from OpenAlex and Crossref
 
@@ -45,10 +47,12 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 3. WHEN a paper has an arXiv ID THEN the system SHALL also store the date of its first arXiv version.
 4. WHEN a source gives only a year or a year and month as the publication date THEN the system SHALL store the date together with its precision (`year`, `month` or `day`).
 5. IF neither OpenAlex nor Crossref (nor arXiv, for an arXiv ID) knows the identifier THEN the system SHALL record the resolution result `paper_not_found` and create no `papers` row.
-6. IF OpenAlex or Crossref is unavailable after retries THEN the system SHALL record the resolution result `could_not_check` naming the unavailable service, and SHALL NOT record `paper_not_found`.
+6. IF OpenAlex or Crossref is unavailable after retries THEN the system SHALL record the resolution result `source_unavailable` naming the unavailable service, and SHALL NOT record `paper_not_found`.
 7. WHEN a paper's OpenAlex record is read THEN the system SHALL store one `authorships` row per author of the paper with the paper ID, the author name, the author position, the OpenAlex author ID and the ORCID iD when OpenAlex has one, and SHALL keep one row per paper and author on repeated resolution.
+8. WHEN a paper's dates are stored THEN the system SHALL set `publication_date` to the journal publication date (OpenAlex, Crossref fallback) when one is known, else to the first arXiv version date, and SHALL store `publication_date_source` as `journal` or `preprint` accordingly.
+9. THE system SHALL store ORCID iDs in `authorships` in normalized form (R1.3) and grant web-panel's database role read access to `authorships`, so that a removal request (web-panel, O1) can be matched against the paper's authors by exact ORCID iD.
 
-**Test:** integration - with recorded OpenAlex, Crossref and arXiv responses, the stored `papers` row has the expected fields and precision and the `authorships` rows match the recorded authors (ORCID empty where OpenAlex has none); a faked outage yields `could_not_check`, never `paper_not_found`.
+**Test:** integration - with recorded OpenAlex, Crossref and arXiv responses, the stored `papers` row has the expected fields and precision and the `authorships` rows match the recorded authors (ORCID normalized, empty where OpenAlex has none); a paper with a journal date gets source `journal`, an arXiv-only paper gets its first-version date with source `preprint`; a faked outage yields `source_unavailable`, never `paper_not_found`; migration/RLS test - the panel role can select `authorships`.
 
 ### R3: One paper row per paper
 
@@ -89,11 +93,11 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 2. IF no OpenAlex institution carries the ROR ID THEN the system SHALL record the resolution result `institution_not_found` and add no papers.
 3. WHEN an `institution_search` job carries a ROR ID THEN the system SHALL write the ROR record's child organizations (faculties, departments, labs) with their ROR IDs, names and parent ROR ID to `institution_candidates`, linked to the job ID.
 4. WHEN a sub-unit target has its own ROR ID THEN the system SHALL resolve it as an institution target per criterion 1 using the sub-unit's ROR ID.
-5. WHEN a ROR ID lookup fails because ROR is unavailable after retries THEN the system SHALL record `could_not_check` naming ROR.
+5. WHEN a ROR ID lookup fails because ROR is unavailable after retries THEN the system SHALL record `source_unavailable` naming ROR.
 6. WHEN an `institution_search` job carries a name query THEN the system SHALL query the ROR name search and write each returned organization (ROR ID, name, country, parent ROR ID if any) to `institution_candidates`, linked to the job ID, up to a configurable count (default 20, proposal).
-7. WHEN an `institution_search` job finishes THEN the system SHALL set the job's result to `found` (at least one candidate), `no_match` (ROR returned none) or `could_not_check` (ROR unavailable after retries).
+7. WHEN an `institution_search` job finishes THEN the system SHALL set the job's result to `found` (at least one candidate), `no_match` (ROR returned none) or `source_unavailable` (ROR unavailable after retries).
 
-**Test:** integration - with recorded ROR and OpenAlex responses, a ROR ID yields its works; an `institution_search` job by ROR ID writes the child list and one by name writes the ranked candidates to `institution_candidates` with result `found`; an empty ROR answer gives `no_match` and an outage `could_not_check`; a child ROR ID yields only the child's works.
+**Test:** integration - with recorded ROR and OpenAlex responses, a ROR ID yields its works; an `institution_search` job by ROR ID writes the child list and one by name writes the ranked candidates to `institution_candidates` with result `found`; an empty ROR answer gives `no_match` and an outage `source_unavailable`; a child ROR ID yields only the child's works.
 
 ### R6: Sub-units without their own ROR record
 
@@ -118,7 +122,7 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 1. WHEN a person, institution or approved sub-unit target is checked THEN the system SHALL list its works again and add every paper not yet linked to the target.
 2. WHEN a refresh no longer returns a paper that is linked to the target THEN the system SHALL keep the `papers` row, its `target_papers` link and its history.
 3. WHEN a refresh adds papers THEN the system SHALL record the number of added papers and their IDs on the target's resolution record.
-4. IF the bibliographic source is unavailable during a refresh THEN the system SHALL keep the target's existing paper list unchanged and record `could_not_check` naming the service.
+4. IF the bibliographic source is unavailable during a refresh THEN the system SHALL keep the target's existing paper list unchanged and record `source_unavailable` naming the service.
 
 **Test:** integration - a second recorded OpenAlex response with one extra and one missing work adds one paper and removes none; a faked outage leaves the list unchanged.
 
@@ -133,9 +137,10 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 3. WHEN a DataCite relation points to a Zenodo software record created from a GitHub release THEN the system SHALL store both the Zenodo record and the GitHub repository it names as code artifacts.
 4. WHEN a GitHub URL is stored THEN the system SHALL normalize it to `https://github.com/<owner>/<repo>` (lowercased owner and repo, no `.git` suffix) and keep any path inside the repo as a separate field.
 5. IF no source yields a code URL THEN the system SHALL record the resolution result `code_link_not_found` for the paper.
-6. IF a source in the order is unavailable after retries and no later source yields a code URL THEN the system SHALL record `could_not_check` naming the unavailable source instead of `code_link_not_found`.
+6. IF a source in the order is unavailable after retries and no later source yields a code URL THEN the system SHALL record `source_unavailable` naming the unavailable source instead of `code_link_not_found`.
+7. WHEN the stored paper text is a PDF (no arXiv source) THEN the system SHALL extract its text with `pypdf` and use it for discovery step 4 (code availability section) and for R9.3; IF the PDF cannot be parsed THEN the system SHALL skip those steps and continue.
 
-**Test:** property-based (Hypothesis) - GitHub URL extraction and normalization from generated text is idempotent and never yields a non-repo URL; integration - recorded responses for each step exercise the order and the not-found and outage results.
+**Test:** property-based (Hypothesis) - GitHub URL extraction and normalization from generated text is idempotent and never yields a non-repo URL; integration - recorded responses for each step exercise the order and the not-found and outage results; a synthetic PDF with a code availability section yields its GitHub URL at step 4, and a corrupt PDF skips step 4 without failing.
 
 ### R9: Find data and supplementary links
 
@@ -161,9 +166,9 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 2. IF the arXiv source is not available but an open-access PDF location is known from OpenAlex THEN the system SHALL download and store that PDF with kind `pdf`.
 3. IF no arXiv source and no open-access PDF exists THEN the system SHALL record the paper text status `unavailable` for the paper.
 4. THE system SHALL grant read access on `paper_texts` to the verifier's and the resolver's database roles only, and the repairer's role SHALL have no privileges on it.
-5. THE system SHALL store paper texts in an object-storage location that the repairer's storage credentials cannot read.
+5. THE system SHALL store paper texts in a dedicated blob store (its own root or bucket and its own credentials) that is injected only into the resolver's and the verifier's dependencies, so that the repairer's storage configuration cannot read it.
 
-**Test:** migration/RLS test - the repairer role gets a permission error on `paper_texts` and on the paper-text storage location; integration - recorded arXiv and OpenAlex responses produce the expected kind or `unavailable`.
+**Test:** migration/RLS test - the repairer role gets a permission error on `paper_texts`; unit - the repairer's blob store configuration resolves to a different root or bucket and credentials than the paper-text store, and a read of a stored paper-text key through the repairer's store fails; integration - recorded arXiv and OpenAlex responses produce the expected kind or `unavailable`.
 
 ### R11: Journal submissions
 
@@ -191,8 +196,10 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 3. WHEN a notebook input is resolved THEN the system SHALL store the notebook as an `artifacts` row of kind `notebook` with source `kaggle`, `colab` or `github`.
 4. WHEN a Kaggle notebook lists data sources in its metadata THEN the system SHALL store each data source as an `artifacts` row of kind `data` with source `kaggle`.
 5. WHEN a GitHub `.ipynb` notebook input is resolved THEN the system SHALL store an `artifacts` row of kind `notebook` with source `github`, the normalized repo URL and the notebook path, plus an `artifacts` row of kind `code` for the repo, and SHALL use the commit date of the newest commit touching that path (R15.8) as the publication date.
+6. WHEN a Kaggle notebook or a Drive-hosted Colab notebook is resolved THEN the system SHALL record `revision_source = current` on its `notebook` artifact, since these hosts keep no fetchable history; for a GitHub notebook it SHALL leave `revision_source` empty (code-pulse owns the value set `publication_date` | `earliest_commit` | `current` and records the selected git revision in its own `engine.code_runs`, never on `artifacts`).
+7. WHEN a notebook-only paper's dates are stored THEN the system SHALL set `publication_date_source` to `notebook_commit` for a GitHub notebook (the date of the newest commit touching the path) and to `notebook_version` for a Kaggle or Drive-hosted Colab notebook (the date of the fetched version).
 
-**Test:** integration - recorded Kaggle CLI output, a recorded Colab download and a local bare git repository produce the expected paper and artifact rows and publication dates.
+**Test:** integration - recorded Kaggle CLI output, a recorded Colab download and a local bare git repository produce the expected paper and artifact rows, publication dates, `revision_source = current` for Kaggle and Drive Colab and empty for GitHub, and `publication_date_source` `notebook_commit` (GitHub) or `notebook_version` (Kaggle, Drive Colab).
 
 ### R13: Kaggle adapter
 
@@ -206,8 +213,9 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 4. THE adapter SHALL NOT write Kaggle credentials to any log, stage record, report or file, and SHALL NOT pass them to the sandbox.
 5. IF Kaggle credentials are missing THEN the adapter SHALL return `kaggle_credentials_missing` without retrying.
 6. IF the notebook or data source does not exist or is not accessible to the credentials THEN the adapter SHALL return `not_accessible` naming the item.
+7. THE adapter SHALL read the Kaggle credential only from the environment variable `KAGGLE_API_TOKEN` and pass it to the Kaggle CLI only through the subprocess environment.
 
-**Test:** unit - with a faked Kaggle CLI, the adapter returns the expected files, a captured log and stage record contain no credential value, and missing credentials return `kaggle_credentials_missing` after exactly one call.
+**Test:** unit - with a faked Kaggle CLI, the adapter returns the expected files, a captured log, the CLI argument list and the stage record contain no credential value, the token reaches the CLI only as `KAGGLE_API_TOKEN` in its environment, and a missing `KAGGLE_API_TOKEN` returns `kaggle_credentials_missing` after exactly one call.
 
 ### R14: Colab adapter
 
@@ -216,12 +224,13 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 #### Acceptance Criteria
 
 1. WHEN code-pulse asks for a Colab notebook stored on Google Drive THEN the adapter SHALL download it as an `.ipynb` file.
-2. WHEN code-pulse asks for a Colab notebook that points to a GitHub file (`colab.research.google.com/github/...`) THEN the adapter SHALL download that file from GitHub.
+2. IF the Colab adapter is asked for a URL that points to GitHub (`colab.research.google.com/github/...`) THEN it SHALL return `not_supported` without any request; such notebooks are source `github` (R1.9) and are always served by the git/GitHub adapter.
 3. IF the downloaded file is not a valid nbformat 4 notebook THEN the adapter SHALL return `invalid_notebook`.
 4. IF the notebook is private or deleted THEN the adapter SHALL return `not_accessible`.
 5. THE adapter SHALL return the notebook content unchanged, leaving `drive.mount` and other platform-bound lines to repair-loop recipes.
+6. WHEN a Colab URL points to GitHub THEN the system SHALL fetch it through the git/GitHub adapter (R15.8) at the commit code-pulse selects, never through the Colab adapter.
 
-**Test:** unit - recorded Drive and GitHub responses yield byte-identical notebooks; an HTML login page yields `invalid_notebook` or `not_accessible`.
+**Test:** unit - recorded Drive responses yield byte-identical notebooks; an HTML login page yields `invalid_notebook` or `not_accessible`; a Colab-GitHub URL given to the Colab adapter returns `not_supported` with no request, and the resolver routes it to the git adapter.
 
 ### R15: git/GitHub and Software Heritage snapshot adapters
 
@@ -237,8 +246,10 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 6. THE adapters SHALL only read: they SHALL NOT push, open pull requests, create forks or write to any repository.
 7. WHERE a GitHub token is configured the adapter SHALL send it only to the GitHub API, and SHALL NOT log it or pass it to the sandbox.
 8. WHEN code-pulse or the resolver asks for a notebook at a repo, ref and path THEN the git/GitHub adapter SHALL return the file at that path from the snapshot of criterion 3 and the ID and date of the newest commit on the ref touching that path, or `not_found` if the path does not exist at the ref.
+9. WHEN code-pulse asks for the commit for a publication date THEN the git/GitHub adapter SHALL return the newest commit on the default branch with a commit date on or before the end of that date (UTC), with reason `on_or_before_publication`; IF no such commit exists THEN it SHALL return the earliest commit on the default branch with reason `no_commit_before_publication`.
+10. WHEN the repository has no commits THEN the adapter of criterion 9 SHALL return `not_found`.
 
-**Test:** integration - a local bare git repository and recorded GitHub and Software Heritage responses yield the expected commit IDs, files, per-path commit dates and SWHID; a missing path yields `not_found`; unit - the adapter module exposes no write operation and logs contain no token.
+**Test:** integration - a local bare git repository and recorded GitHub and Software Heritage responses yield the expected commit IDs, files, per-path commit dates and SWHID; a missing path yields `not_found`; a commit on the publication day itself is selected; a repo whose first commit is after the date yields its earliest commit with reason `no_commit_before_publication`; an empty repo yields `not_found`; property-based (Hypothesis) - for generated commit histories and dates the selected commit is the newest one on or before the date, else the earliest; unit - the adapter module exposes no write operation and logs contain no token.
 
 ### R16: External call rules for resolver clients
 
@@ -251,10 +262,10 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 3. WHEN a call fails with a network error, a timeout, HTTP 429 or HTTP 5xx THEN the system SHALL retry it with exponential backoff (default, proposal: 1 s base, factor 2, at most 5 attempts).
 4. IF a call fails with HTTP 4xx other than 429 THEN the system SHALL NOT retry it.
 5. THE system SHALL cache Crossref, ROR and DataCite responses for a configurable time (default 24 h, proposal) and SHALL NOT cache failed calls.
-6. WHEN retries are exhausted THEN the system SHALL record the result as `could_not_check` with the service name, never as a not-found result.
+6. WHEN retries are exhausted THEN the system SHALL record the result as `source_unavailable` with the service name, never as a not-found result.
 7. THE system SHALL treat text from arXiv sources, PDFs and repositories as data only: URL extraction SHALL be the only processing applied to it and no LLM SHALL be called by the resolver.
 
-**Test:** unit - with a faked clock and stubbed responses, retry counts, waits, cache hits and the `could_not_check` mapping match the configuration; an import test shows the resolver does not import the model adapter.
+**Test:** unit - with a faked clock and stubbed responses, retry counts, waits, cache hits and the `source_unavailable` mapping match the configuration; an import test shows the resolver does not import the model adapter.
 
 ### R17: Resolve newly added targets as jobs
 
@@ -265,16 +276,12 @@ Tables: owns `papers`, `artifacts`, `target_papers` (which targets reach which p
 1. WHEN a `resolve_target` job runs THEN the system SHALL resolve the target by its kind (paper per R2, person per R4, institution or sub-unit per R5 and R6, notebook per R12), write the reached papers to `target_papers`, and store the resolution result and the number of papers on the target's resolution record.
 2. WHEN a `resolve_target` job ends with result `resolved` THEN the system SHALL record the job as done so that scheduler-events can enqueue the target's first checks.
 3. WHEN a `resolve_target` job ends with `awaiting_approval`, `paper_not_found`, `author_not_matched`, `institution_not_found` or `unsupported_input` THEN the system SHALL store that result on the target's resolution record and add no papers.
-4. IF a `resolve_target` job ends with `could_not_check` THEN the system SHALL report the failure to scheduler-events as error class `network_external` so the job is retried with backoff.
+4. IF a `resolve_target` job ends with `source_unavailable` THEN the system SHALL report the failure to scheduler-events as error class `network_external` so the job is retried with backoff.
 5. WHEN the same `resolve_target` job runs again for an unchanged target and unchanged source responses THEN the system SHALL leave `papers`, `target_papers`, `authorships` and `artifacts` row counts unchanged.
 
 **Test:** integration - with recorded responses, `resolve_target` jobs for each target kind write the expected resolution result and paper links; an outage is reported as `network_external`; a second run changes no row counts.
 
 ## Open questions
 
-1. Which date is `publication_date` for a paper that has both an arXiv preprint and a journal version. - Recommendation: store both; `publication_date` is the OpenAlex publication date (Crossref fallback) and code-pulse may use the stored first-arXiv-version date; product.md says "publication date" and code usually exists by the preprint.
-2. Whether a sub-unit refresh should surface newly matching authors for a second approval. - Recommendation: no automatic additions (product.md: "the user approves the list once"); record new matches for later and let the panel show them only if web-panel asks for it.
-3. Confirm (D12, owned here; other specs cite this question): GitHub `.ipynb` URLs are accepted as notebook inputs next to Kaggle and Colab (R1.7, R12.5), handled by the git adapter as repo + path. - Recommendation: confirm; the landing page invites "paste a notebook" and most paper notebooks live on GitHub.
-4. Using the "data availability" section of the paper text (R9.3) is an inference from the code availability step. - Recommendation: keep it; dead data links are the main failure cause in product.md's evidence and metadata relations often miss them.
-5. Notebook-only targets (R12) need a `papers` row because every run belongs to a paper. - Recommendation: keep one row per notebook with DOI and arXiv ID empty; it gives notebook targets the same history and board row as papers.
-6. Large institutions can list tens of thousands of works. - Recommendation: no cap in the resolver; listing is cheap and pulse cost is bounded by scheduler-events' daily run limit and priorities.
+1. Cost: should an institution target cap how many works it monitors (large universities list tens of thousands)? - Default applied: no cap in the resolver (R5.1 reads all pages); pulse cost is bounded by scheduler-events' daily run limit (R17) and priorities.
+2. Wording: a notebook-only target has no publication; its reference date is the notebook's newest commit (GitHub) or the fetched version's date (Kaggle, Drive Colab), shown with the source label. - Default applied: `publication_date_source` `notebook_commit` or `notebook_version` (R12.7), never `preprint` or `journal`.
