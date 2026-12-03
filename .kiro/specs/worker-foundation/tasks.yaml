@@ -32,8 +32,8 @@ agents:
       6. tests/test_core_project.py: every dependency in pyproject.toml is pinned with ==.
       7. Read the repo-root .env.example (it holds placeholders only) and append, with empty
          values, every variable listed in design.md "core.settings": the worker-foundation table
-         (NECRO_*, including NECRO_BLOB_STORES and the NECRO_BLOB_MAIN_* and
-         NECRO_BLOB_PAPER_TEXTS_* store variables) and the resolver and code-pulse table
+         (NECRO_*, including NECRO_BLOB_STORES and the NECRO_BLOB_MAIN_*,
+         NECRO_BLOB_PAPER_TEXTS_* and NECRO_BLOB_REPORTS_* store variables) and the resolver and code-pulse table
          (RESOLVER_*, CODE_PULSE_*, NECRO_GATE_URL, NECRO_EGRESS_URL). Keep the existing
          KAGGLE_API_TOKEN line; do not add KAGGLE_USERNAME or KAGGLE_KEY; skip any variable that
          is already present. Never write a real value.
