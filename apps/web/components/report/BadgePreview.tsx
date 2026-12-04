@@ -1,24 +1,35 @@
-import { badgeDate } from "@/lib/format";
+import Link from "next/link";
+
 import { CopyButton } from "@/components/common/CopyButton";
+import { BADGE_CRITERIA_PATH, badgeMarkdownSnippet, formatBadgeText } from "@/lib/badge";
 
 /**
- * The README badge as text: "Necromancer" and the label with the date of the run that produced
- * it. Outlined, with both halves in the same ground, so it reads without the colour.
+ * The README badge preview and copyable embed snippet: "Necromancer" and the label with the date
+ * of the run that produced it. Outlined, with both halves in the same ground, so it reads without
+ * the colour. When `paperId` is given, the copy button copies the Markdown snippet pointing at
+ * `/badge/[paperId]` and `/p/[paperId]`.
  */
 export function BadgePreview({
   label,
   date,
   headingId = "badge-title",
+  paperId,
+  siteBaseUrl,
 }: {
   label: string;
-  /** `YYYY-MM-DD` of the run behind the label. */
+  /** `YYYY-MM-DD` or ISO instant of the run behind the label. */
   date: string | null;
   headingId?: string;
+  /** Public paper identifier used to build the embeddable Markdown snippet. */
+  paperId?: string;
+  /** Optional origin override for absolute badge and paper links. */
+  siteBaseUrl?: string;
 }) {
-  const right = date ? `${label}, ${badgeDate(date)}` : label;
-  const full = `Necromancer: ${right}`;
+  const { right, full } = formatBadgeText(label, date);
+  const markdown = paperId ? badgeMarkdownSnippet(paperId, label, date, siteBaseUrl) : null;
+
   return (
-    <section aria-labelledby={headingId}>
+    <section aria-labelledby={headingId} className="min-w-0">
       <h3 id={headingId} className="text-lg">
         Badge
       </h3>
@@ -32,9 +43,23 @@ export function BadgePreview({
         </span>
         <span className="bg-surface px-2.5 py-1.5 text-ink">{right}</span>
       </p>
+      {markdown ? (
+        <pre className="scroll-x mt-3 max-w-full min-w-0 rounded-md border border-rule bg-well px-3 py-2 text-xs text-ink [--scroll-cover:var(--well)]">
+          <code>{markdown}</code>
+        </pre>
+      ) : null}
       <div>
-        <CopyButton text={full} label="Copy badge text" className="mt-3" />
+        <CopyButton
+          text={markdown ?? full}
+          label={markdown ? "Copy badge Markdown" : "Copy badge text"}
+          className="mt-3"
+        />
       </div>
+      <p className="mt-2.5 text-sm text-ink-soft">
+        <Link className="link" href={BADGE_CRITERIA_PATH}>
+          Badge criteria
+        </Link>
+      </p>
     </section>
   );
 }
