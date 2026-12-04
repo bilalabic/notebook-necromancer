@@ -119,17 +119,32 @@ class PgSubmissionTargets:
             ).fetchone()
         return row is not None
 
-    def ensure_target(self, owner_id: str, identifier: str, space_id: str) -> str:
-        """Insert the editor's paper target in the space, or reuse the row of the same key."""
+    def ensure_target(self, space_id: str, submission_id: str) -> str:
+        """Insert the submission's paper target in the space, or reuse the row of its key.
+
+        The key is web-panel's unique ``(journal_space_id, submission_id)``; the owner is the
+        space's ``intake_owner_id``. ``DO NOTHING`` needs only the insert and select grants.
+        """
         with self._conn.transaction():
-            row = self._conn.execute(
-                "INSERT INTO public.targets (owner_id, type, identifier, journal_space_id)"
-                " VALUES (%s::uuid, 'paper', %s, %s::uuid)"
-                " ON CONFLICT (owner_id, type, identifier)"
-                " DO UPDATE SET identifier = EXCLUDED.identifier"
-                " RETURNING id::text",
-                (owner_id, identifier, space_id),
+            owner = self._conn.execute(
+                "SELECT intake_owner_id::text FROM public.journal_spaces WHERE id = %s::uuid",
+                (space_id,),
             ).fetchone()
+            if owner is None or owner[0] is None:
+                raise RuntimeError("the journal space has no intake owner")
+            row = self._conn.execute(
+                "INSERT INTO public.targets"
+                " (owner_id, type, identifier, submission_id, journal_space_id)"
+                " VALUES (%s::uuid, 'paper', %s, %s, %s::uuid)"
+                " ON CONFLICT DO NOTHING RETURNING id::text",
+                (owner[0], submission_id, submission_id, space_id),
+            ).fetchone()
+            if row is None:
+                row = self._conn.execute(
+                    "SELECT id::text FROM public.targets"
+                    " WHERE journal_space_id = %s::uuid AND submission_id = %s",
+                    (space_id, submission_id),
+                ).fetchone()
         if row is None:
             raise RuntimeError("public.targets returned no row")
         return str(row[0])

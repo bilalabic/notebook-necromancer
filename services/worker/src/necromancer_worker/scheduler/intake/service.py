@@ -56,6 +56,7 @@ __all__ = [
     "IntakeRecord",
     "IntakeRecordStore",
     "IntakeResponse",
+    "MemoryTargetRow",
     "PgIntakeRecords",
     "SubmissionTargets",
     "handle_submission",
@@ -66,7 +67,6 @@ _log = logging.getLogger(__name__)
 MAIN_STORE: Final = "main"
 PAPER_TEXTS_STORE: Final = "paper_texts"
 TARGET_TYPE: Final = "paper"
-IDENTIFIER_PREFIX: Final = "submission:"
 REF_SCHEME: Final = "necro-intake://"
 
 STATUS_ACCEPTED: Final = 202
@@ -131,9 +131,13 @@ class SubmissionTargets(Protocol):
         """Return whether the account is an editor of the journal space."""
         ...
 
-    def ensure_target(self, owner_id: str, identifier: str, space_id: str) -> str:
-        """Insert the paper target ``identifier`` owned by ``owner_id`` in the space, or reuse
-        the row of the same unique key; return its ID."""
+    def ensure_target(self, space_id: str, submission_id: str) -> str:
+        """Insert the submission's paper target in the space, or reuse the row of the same
+        ``(journal_space_id, submission_id)`` key; return its ID.
+
+        The row is ``type = 'paper'``, ``identifier = submission_id``, ``submission_id`` and
+        ``journal_space_id`` set, and ``owner_id`` = the space's ``intake_owner_id``.
+        """
         ...
 
 
@@ -302,9 +306,7 @@ def _accept(
     deps: IntakeDeps, intake_id: str, payload: SubmissionPayload, now: datetime
 ) -> IntakeResponse:
     ref = _store_objects(deps, intake_id, payload)
-    target_id = deps.targets.ensure_target(
-        payload.editor_id, f"{IDENTIFIER_PREFIX}{payload.submission_id}", payload.journal_space_id
-    )
+    target_id = deps.targets.ensure_target(payload.journal_space_id, payload.submission_id)
     record = IntakeRecord(
         id=intake_id,
         submission_id=payload.submission_id,
@@ -405,33 +407,60 @@ class InMemoryIntakeRecords:
             return tuple(self._rows.values())
 
 
+@dataclass(frozen=True)
+class MemoryTargetRow:
+    """One ``public.targets`` row as the intake writes it (web-panel's column names)."""
+
+    id: str
+    owner_id: str
+    type: str
+    identifier: str
+    submission_id: str | None
+    journal_space_id: str | None
+    active: bool = True
+
+
 class InMemorySubmissionTargets:
     """Dictionary-backed ``SubmissionTargets`` for tests."""
 
     def __init__(self, id_factory: Callable[[], str] = new_id) -> None:
         self._editors: set[tuple[str, str]] = set()
-        self._targets: dict[tuple[str, str, str], tuple[str, str]] = {}
+        self._owners: dict[str, str] = {}
+        self._targets: dict[tuple[str, str], MemoryTargetRow] = {}
         self._new_id = id_factory
 
     def add_editor(self, space_id: str, editor_id: str) -> None:
         """Make ``editor_id`` an editor of ``space_id``."""
         self._editors.add((space_id, editor_id))
 
+    def set_intake_owner(self, space_id: str, owner_id: str) -> None:
+        """Set ``journal_spaces.intake_owner_id`` of ``space_id``."""
+        self._owners[space_id] = owner_id
+
     def is_space_editor(self, space_id: str, editor_id: str) -> bool:
         return (space_id, editor_id) in self._editors
 
-    def ensure_target(self, owner_id: str, identifier: str, space_id: str) -> str:
-        key = (owner_id, TARGET_TYPE, identifier)
-        found = self._targets.get(key)
+    def ensure_target(self, space_id: str, submission_id: str) -> str:
+        found = self._targets.get((space_id, submission_id))
         if found is not None:
-            return found[0]
-        target_id = self._new_id()
-        self._targets[key] = (target_id, space_id)
-        return target_id
+            return found.id
+        owner_id = self._owners.get(space_id)
+        if owner_id is None:
+            raise RuntimeError("the journal space has no intake owner")
+        row = MemoryTargetRow(
+            id=self._new_id(),
+            owner_id=owner_id,
+            type=TARGET_TYPE,
+            identifier=submission_id,
+            submission_id=submission_id,
+            journal_space_id=space_id,
+        )
+        self._targets[(space_id, submission_id)] = row
+        return row.id
 
-    def targets(self) -> Mapping[tuple[str, str, str], tuple[str, str]]:
-        """Return ``(owner, type, identifier) -> (target ID, journal space ID)``."""
-        return dict(self._targets)
+    def targets(self) -> tuple[MemoryTargetRow, ...]:
+        """Return every stored target row, oldest first."""
+        return tuple(self._targets.values())
 
 
 # -- Postgres ---------------------------------------------------------------------------------

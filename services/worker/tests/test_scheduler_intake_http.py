@@ -77,6 +77,7 @@ def make_deps(*, private_key: bool = True, env: dict[str, str] | None = None) ->
             )
     targets = InMemorySubmissionTargets()
     targets.add_editor(SPACE, EDITOR)
+    targets.set_intake_owner(SPACE, "44444444-4444-4444-8444-444444444444")
     return IntakeDeps(
         store=store,
         records=InMemoryIntakeRecords(),

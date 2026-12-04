@@ -41,6 +41,7 @@ NOW = datetime(2026, 12, 3, 5, 0, tzinfo=UTC)
 SECRET = "synthetic-webhook-secret"
 SPACE = "22222222-2222-4222-8222-222222222222"
 EDITOR = "33333333-3333-4333-8333-333333333333"
+INTAKE_OWNER = "44444444-4444-4444-8444-444444444444"
 OUTSIDER = "44444444-4444-4444-8444-444444444444"
 CODE = b"print('synthetic code')"
 TEXT = b"synthetic manuscript"
@@ -130,6 +131,7 @@ def make_world(
     records = InMemoryIntakeRecords()
     targets = InMemorySubmissionTargets()
     targets.add_editor(SPACE, EDITOR)
+    targets.set_intake_owner(SPACE, INTAKE_OWNER)
     main = main or MemoryBlobStore()
     texts = MemoryBlobStore()
     settings = SchedulerSettings.from_env({"SUBMISSION_WEBHOOK_SECRET": SECRET, **(env or {})})
@@ -162,7 +164,7 @@ def send(
 def nothing_stored(world: World) -> bool:
     return (
         world.records.rows() == ()
-        and world.targets.targets() == {}
+        and world.targets.targets() == ()
         and world.main.list_prefix("") == []
         and world.texts.list_prefix("") == []
         and world.store.jobs() == ()
@@ -258,14 +260,46 @@ def test_a_code_link_only_submission_has_no_objects_and_no_manuscript_ref() -> N
     assert world.store.jobs()[0].payload["manuscript_ref"] is None
 
 
-def test_the_target_is_a_paper_owned_by_the_editor_in_the_space() -> None:
+def test_the_target_is_a_paper_keyed_by_the_submission_in_the_space() -> None:
     """Covers scheduler-events R16.7."""
     world = make_world()
     accepted(world)
     (row,) = world.records.rows()
-    assert world.targets.targets() == {
-        (EDITOR, "paper", "submission:sub-1"): (row.target_id, SPACE)
-    }
+    (target,) = world.targets.targets()
+    assert target.id == row.target_id
+    assert (target.type, target.identifier, target.submission_id) == ("paper", "sub-1", "sub-1")
+    assert target.journal_space_id == SPACE
+    assert target.active is True
+
+
+def test_the_target_owner_is_the_intake_owner_of_the_space_not_the_editor() -> None:
+    """Covers scheduler-events R16.7."""
+    world = make_world()
+    accepted(world)
+    (target,) = world.targets.targets()
+    assert target.owner_id == INTAKE_OWNER
+    assert target.owner_id != EDITOR
+    (job,) = world.store.jobs()
+    assert job.account_id == EDITOR
+
+
+def test_the_target_row_satisfies_the_web_panel_check() -> None:
+    """Covers scheduler-events R16.7.
+
+    web-panel's ``public.targets`` requires ``(submission_id is null) = (journal_space_id is
+    null)`` and the unique keys ``(owner_id, type, identifier)`` and
+    ``(journal_space_id, submission_id)``.
+    """
+    world = make_world()
+    accepted(world)
+    accepted(world, payload(submission_id="sub-2"))
+    rows = world.targets.targets()
+    assert len(rows) == 2
+    for row in rows:
+        assert (row.submission_id is None) == (row.journal_space_id is None)
+        assert row.submission_id is not None
+    assert len({(r.owner_id, r.type, r.identifier) for r in rows}) == 2
+    assert len({(r.journal_space_id, r.submission_id) for r in rows}) == 2
 
 
 def test_the_run_of_the_job_carries_the_space_and_no_paper() -> None:
@@ -286,13 +320,14 @@ def test_a_replay_returns_the_same_job_and_target_and_stores_nothing_new() -> No
     """Covers scheduler-events R16.5, R16.7."""
     world = make_world()
     first = accepted(world)
+    (first_target,) = world.targets.targets()
     objects = (world.main.list_prefix(""), world.texts.list_prefix(""))
     second = send(world)
     assert (first.status, second.status) == (202, 200)
     assert second.body == first.body
     assert len(world.store.jobs()) == 1
     assert len(world.records.rows()) == 1
-    assert len(world.targets.targets()) == 1
+    assert world.targets.targets() == (first_target,)
     assert (world.main.list_prefix(""), world.texts.list_prefix("")) == objects
 
 
