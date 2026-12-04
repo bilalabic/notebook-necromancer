@@ -1,0 +1,1 @@
+.env.example çift satırı: python C:/Users/bilal/projects/KiroWeen/dedupe_env_example.py C:/Users/bilal/workspace/necro-wt/repair-loop-part1 komutunu çalıştır (fix_env_example.py'yi çalıştırma)
