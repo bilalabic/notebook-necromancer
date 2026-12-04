@@ -5,10 +5,11 @@
 // fields and inserts the synthetic panel rows (channel_destinations, journal_spaces,
 // journal_space_editors, targets, subunit_approvals); seedEngineRows() inserts synthetic papers,
 // artifacts, authorships, target links/resolutions, jobs, runs, stages, reports, findings, badges
-// and resurrection specs linked to the seeded targets. Later steps add public/demo/removed rows,
-// heartbeats and removal requests, prepending any new tables to SEEDED_TABLES, children first, so
-// resetSeededRows() clears them cleanly. The e2e database is disposable (`supabase db reset`), so
-// a reset deletes every row of the listed tables.
+// and resurrection specs linked to the seeded targets; seedPublicRows() adds public, demo,
+// unchecked, confidential-recent and removed-candidate papers with runs, notebooks, findings and
+// a fresh worker heartbeat. Later steps prepend any new tables (such as removal_requests) to
+// SEEDED_TABLES, children first, so resetSeededRows() clears them cleanly. The e2e database is
+// disposable (`supabase db reset`), so a reset deletes every row of the listed tables.
 import { randomBytes } from "node:crypto";
 
 import { adminClient, type Credentials } from "./helpers";
@@ -88,6 +89,38 @@ export const SEED_ENGINE = {
   ownerSubunitAuthorId: "A0000000001",
 } as const;
 
+/** Fixed identifiers for synthetic public/demo/unchecked/confidential/removed fixtures (t08+). */
+export const SEED_PUBLIC = {
+  demoPaperId: "00000000-0000-4000-8000-000000000404",
+  uncheckedPaperId: "00000000-0000-4000-8000-000000000405",
+  confidentialRecentPaperId: "00000000-0000-4000-8000-000000000406",
+  removedPaperId: "00000000-0000-4000-8000-000000000407",
+  demoPaperDoi: "10.0000/seed-demo-paper-1",
+  uncheckedArxivId: "2603.00001",
+  removedPaperDoi: "10.0000/seed-removed-paper-1",
+  demoCodeArtifactId: "00000000-0000-4000-8000-000000000503",
+  demoNotebook1Id: "00000000-0000-4000-8000-000000000504",
+  demoNotebook2Id: "00000000-0000-4000-8000-000000000505",
+  uncheckedNotebookId: "00000000-0000-4000-8000-000000000506",
+  confidentialRecentNotebookId: "00000000-0000-4000-8000-000000000507",
+  removedNotebookId: "00000000-0000-4000-8000-000000000508",
+  demoRunJobId: "00000000-0000-4000-8000-000000000605",
+  confidentialRecentJobId: "00000000-0000-4000-8000-000000000606",
+  removedRunJobId: "00000000-0000-4000-8000-000000000607",
+  demoRunId: "00000000-0000-4000-8000-000000000704",
+  confidentialRecentRunId: "00000000-0000-4000-8000-000000000705",
+  removedRunId: "00000000-0000-4000-8000-000000000706",
+  demoReportId: "00000000-0000-4000-8000-000000000904",
+  confidentialRecentReportId: "00000000-0000-4000-8000-000000000905",
+  removedReportId: "00000000-0000-4000-8000-000000000906",
+  demoFixedFindingId: "00000000-0000-4000-8000-000000000a03",
+  demoFailedFindingId: "00000000-0000-4000-8000-000000000a04",
+  confidentialRecentFindingId: "00000000-0000-4000-8000-000000000a05",
+  removedFindingId: "00000000-0000-4000-8000-000000000a06",
+  removedRequestId: "00000000-0000-4000-8000-000000000b01",
+  heartbeatWorkerId: "seed-general-worker-1",
+} as const;
+
 /**
  * The password of every seeded user. global-setup generates a random one per run and exports it
  * in E2E_SEED_PASSWORD, which the worker processes inherit.
@@ -109,6 +142,7 @@ export function newSeedPassword(): string {
 
 /** Tables that seedRows fills and resetSeededRows clears, children first. Later steps prepend theirs. */
 export const SEEDED_TABLES: readonly { table: string; key: string }[] = [
+  { table: "worker_heartbeats", key: "worker_id" },
   { table: "badges", key: "paper_id" },
   { table: "resurrection_specs", key: "run_id" },
   { table: "findings", key: "id" },
@@ -134,6 +168,15 @@ export const SEEDED_TABLES: readonly { table: string; key: string }[] = [
 /** Delete every seeded row and every seeded auth user. Safe to run on an empty database. */
 export async function resetSeededRows(): Promise<void> {
   const admin = adminClient();
+  // Clean removal_requests when t09's migration is applied without failing pre-t09.
+  const clearRemovals = await admin.from("removal_requests").delete().not("id", "is", null);
+  if (
+    clearRemovals.error &&
+    clearRemovals.error.code !== "42P01" &&
+    clearRemovals.error.code !== "PGRST205"
+  ) {
+    throw new Error(`Reset of removal_requests failed: ${clearRemovals.error.message}`);
+  }
   for (const { table, key } of SEEDED_TABLES) {
     const { error } = await admin.from(table).delete().not(key, "is", null);
     if (error) throw new Error(`Reset of ${table} failed: ${error.message}`);
@@ -672,10 +715,356 @@ export async function seedEngineRows(): Promise<void> {
   ]);
 }
 
-/** Reset, then seed auth users, panel rows and engine rows. Later steps extend this. */
+/**
+ * Seed public/demo, never-checked, confidential-recent and removed papers with runs, notebooks,
+ * findings and a fresh worker heartbeat (web-panel t08).
+ */
+export async function seedPublicRows(): Promise<void> {
+  const now = Date.now();
+  const twoDaysAgo = new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString();
+  const oneDayAgo = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+  const nowIso = new Date(now).toISOString();
+
+  await seedRows("papers", [
+    {
+      id: SEED_PUBLIC.demoPaperId,
+      doi: SEED_PUBLIC.demoPaperDoi,
+      title: "Synthetic Demo Public Reproducibility Paper",
+      publication_date: "2026-03-01",
+      publication_date_precision: "day",
+      publication_date_source: "journal",
+      confidential: false,
+    },
+    {
+      id: SEED_PUBLIC.uncheckedPaperId,
+      arxiv_id: SEED_PUBLIC.uncheckedArxivId,
+      title: "Synthetic Never-Checked Public Preprint",
+      publication_date: "2026-03-10",
+      publication_date_precision: "day",
+      publication_date_source: "preprint",
+      confidential: false,
+    },
+    {
+      id: SEED_PUBLIC.confidentialRecentPaperId,
+      submission_id: "SUB-SEED-RECENT-CONF",
+      title: "Synthetic Recent Confidential Paper",
+      confidential: true,
+    },
+    {
+      id: SEED_PUBLIC.removedPaperId,
+      doi: SEED_PUBLIC.removedPaperDoi,
+      title: "Synthetic Removed Public Paper",
+      publication_date: "2026-03-12",
+      publication_date_precision: "day",
+      publication_date_source: "journal",
+      confidential: false,
+    },
+  ]);
+
+  await seedRows("artifacts", [
+    {
+      id: SEED_PUBLIC.demoCodeArtifactId,
+      paper_id: SEED_PUBLIC.demoPaperId,
+      kind: "code",
+      source: "github",
+      url: "https://github.com/example-org/seed-demo-repo",
+      normalized_url: "https://github.com/example-org/seed-demo-repo",
+      discovery_step: "github_repo",
+    },
+    {
+      id: SEED_PUBLIC.demoNotebook1Id,
+      paper_id: SEED_PUBLIC.demoPaperId,
+      kind: "notebook",
+      source: "github",
+      url: "https://github.com/example-org/seed-demo-repo/blob/main/fig1.ipynb",
+      normalized_url: "https://github.com/example-org/seed-demo-repo/blob/main/fig1.ipynb",
+      repo_path: "fig1.ipynb",
+      discovery_step: "github_tree",
+    },
+    {
+      id: SEED_PUBLIC.demoNotebook2Id,
+      paper_id: SEED_PUBLIC.demoPaperId,
+      kind: "notebook",
+      source: "github",
+      url: "https://github.com/example-org/seed-demo-repo/blob/main/fig2.ipynb",
+      normalized_url: "https://github.com/example-org/seed-demo-repo/blob/main/fig2.ipynb",
+      repo_path: "fig2.ipynb",
+      discovery_step: "github_tree",
+    },
+    {
+      id: SEED_PUBLIC.uncheckedNotebookId,
+      paper_id: SEED_PUBLIC.uncheckedPaperId,
+      kind: "notebook",
+      source: "github",
+      url: "https://github.com/example-org/seed-unchecked/blob/main/main.ipynb",
+      normalized_url: "https://github.com/example-org/seed-unchecked/blob/main/main.ipynb",
+      repo_path: "main.ipynb",
+      discovery_step: "github_tree",
+    },
+    {
+      id: SEED_PUBLIC.confidentialRecentNotebookId,
+      paper_id: SEED_PUBLIC.confidentialRecentPaperId,
+      kind: "notebook",
+      source: "code",
+      url: "https://example.test/submissions/sub-seed-recent/main.ipynb",
+      normalized_url: "https://example.test/submissions/sub-seed-recent/main.ipynb",
+      repo_path: "main.ipynb",
+      discovery_step: "submission_bundle",
+    },
+    {
+      id: SEED_PUBLIC.removedNotebookId,
+      paper_id: SEED_PUBLIC.removedPaperId,
+      kind: "notebook",
+      source: "github",
+      url: "https://github.com/example-org/seed-removed/blob/main/removed.ipynb",
+      normalized_url: "https://github.com/example-org/seed-removed/blob/main/removed.ipynb",
+      repo_path: "removed.ipynb",
+      discovery_step: "github_tree",
+    },
+  ]);
+
+  await seedRows("runs", [
+    {
+      id: SEED_PUBLIC.demoRunId,
+      paper_id: SEED_PUBLIC.demoPaperId,
+      job_id: SEED_PUBLIC.demoRunJobId,
+      run_type: "code_pulse",
+      requested_level: 2,
+      achieved_level: 2,
+      stage: "reported",
+      confidential: false,
+      outcome: "repaired",
+      reason_code: "dependency_repaired",
+      closed_reason: "reported",
+      created_at: twoDaysAgo,
+      closed_at: twoDaysAgo,
+      elapsed_s: 38.0,
+      cost_usd: 0.03,
+    },
+    {
+      id: SEED_PUBLIC.confidentialRecentRunId,
+      paper_id: SEED_PUBLIC.confidentialRecentPaperId,
+      job_id: SEED_PUBLIC.confidentialRecentJobId,
+      journal_space_id: SEED_PANEL.journalSpaceId,
+      run_type: "code_pulse",
+      requested_level: 2,
+      achieved_level: 2,
+      stage: "reported",
+      confidential: true,
+      outcome: "repaired",
+      closed_reason: "reported",
+      created_at: oneDayAgo,
+      closed_at: oneDayAgo,
+      elapsed_s: 41.0,
+      cost_usd: 0.05,
+    },
+    {
+      id: SEED_PUBLIC.removedRunId,
+      paper_id: SEED_PUBLIC.removedPaperId,
+      job_id: SEED_PUBLIC.removedRunJobId,
+      run_type: "code_pulse",
+      requested_level: 1,
+      achieved_level: 1,
+      stage: "reported",
+      confidential: false,
+      outcome: "repaired",
+      closed_reason: "reported",
+      created_at: oneDayAgo,
+      closed_at: oneDayAgo,
+      elapsed_s: 29.0,
+      cost_usd: 0.02,
+    },
+  ]);
+
+  await seedRows("reports", [
+    {
+      id: SEED_PUBLIC.demoReportId,
+      run_id: SEED_PUBLIC.demoRunId,
+      paper_id: SEED_PUBLIC.demoPaperId,
+      run_type: "code_pulse",
+      schema_version: 1,
+      report: {
+        schema_version: 1,
+        summary: {
+          overall_status: "repairable",
+          reason_code: "dependency_repaired",
+          public_label: "Reproducible with a tested fix",
+          achieved_level: 2,
+          achieved_level_label: "Replicated on critical cells",
+          publication_date: "2026-03-01",
+          publication_date_source: "journal",
+        },
+        findings: [],
+        result_comparison: { claims: [] },
+        links: { dead: [], could_not_check: [], recovered: [], alive: [], outages: [] },
+      },
+      overall_status: "repairable",
+      reason_code: "dependency_repaired",
+      public_label: "Reproducible with a tested fix",
+      achieved_level: 2,
+      confidential: false,
+      checked_at: twoDaysAgo,
+      pdf_state: "pending",
+      pdf_key: null,
+    },
+    {
+      id: SEED_PUBLIC.confidentialRecentReportId,
+      run_id: SEED_PUBLIC.confidentialRecentRunId,
+      paper_id: SEED_PUBLIC.confidentialRecentPaperId,
+      run_type: "code_pulse",
+      schema_version: 1,
+      report: {
+        schema_version: 1,
+        overall_status: "repairable",
+        public_label: null,
+        findings: [],
+      },
+      overall_status: "repairable",
+      public_label: null,
+      achieved_level: 2,
+      confidential: true,
+      checked_at: oneDayAgo,
+      pdf_state: "pending",
+      pdf_key: null,
+    },
+    {
+      id: SEED_PUBLIC.removedReportId,
+      run_id: SEED_PUBLIC.removedRunId,
+      paper_id: SEED_PUBLIC.removedPaperId,
+      run_type: "code_pulse",
+      schema_version: 1,
+      report: {
+        schema_version: 1,
+        overall_status: "repairable",
+        public_label: "Reproducible with a tested fix",
+        findings: [],
+      },
+      overall_status: "repairable",
+      public_label: "Reproducible with a tested fix",
+      achieved_level: 1,
+      confidential: false,
+      checked_at: oneDayAgo,
+      pdf_state: "pending",
+      pdf_key: null,
+    },
+  ]);
+
+  await seedRows("findings", [
+    {
+      id: SEED_PUBLIC.demoFixedFindingId,
+      run_id: SEED_PUBLIC.demoRunId,
+      stage: "repairing",
+      what_broke: "Synthetic demo pin mismatch",
+      why: "API changed in newer minor release",
+      before_snippet: "np.float(1)",
+      after_snippet: "float(1)",
+      fix_status: "works_in_sandbox",
+      class: "plumbing",
+      priority: "high",
+      finding_key: "seed-demo-finding-works",
+    },
+    {
+      id: SEED_PUBLIC.demoFailedFindingId,
+      run_id: SEED_PUBLIC.demoRunId,
+      stage: "repairing",
+      what_broke: "Synthetic demo failed repair attempt",
+      why: "Alternate package still errored",
+      before_snippet: "import legacy_x",
+      after_snippet: "import legacy_y",
+      fix_status: "failed_in_sandbox",
+      class: "plumbing",
+      priority: "low",
+      finding_key: "seed-demo-finding-failed",
+    },
+    {
+      id: SEED_PUBLIC.confidentialRecentFindingId,
+      run_id: SEED_PUBLIC.confidentialRecentRunId,
+      stage: "repairing",
+      what_broke: "Synthetic confidential tested fix",
+      why: "Must never be counted in public_counters",
+      before_snippet: "old_call()",
+      after_snippet: "new_call()",
+      fix_status: "works_in_sandbox",
+      class: "plumbing",
+      priority: "medium",
+      finding_key: "seed-conf-recent-finding-works",
+    },
+    {
+      id: SEED_PUBLIC.removedFindingId,
+      run_id: SEED_PUBLIC.removedRunId,
+      stage: "repairing",
+      what_broke: "Synthetic removed paper tested fix",
+      why: "Must not count once removed",
+      before_snippet: "old_fn()",
+      after_snippet: "new_fn()",
+      fix_status: "works_in_sandbox",
+      class: "plumbing",
+      priority: "medium",
+      finding_key: "seed-removed-finding-works",
+    },
+  ]);
+
+  await seedRows("badges", [
+    {
+      paper_id: SEED_PUBLIC.demoPaperId,
+      report_id: SEED_PUBLIC.demoReportId,
+      badge_text: "Necromancer: Reproducible with a tested fix",
+      level_label: "Replicated on critical cells",
+      checked_at: twoDaysAgo,
+      issuer: "Notebook Necromancer, Ilynt Labs",
+      criteria_path: "/badge/criteria",
+    },
+    {
+      paper_id: SEED_PUBLIC.removedPaperId,
+      report_id: SEED_PUBLIC.removedReportId,
+      badge_text: "Necromancer: Reproducible with a tested fix",
+      level_label: "Code runs",
+      checked_at: oneDayAgo,
+      issuer: "Notebook Necromancer, Ilynt Labs",
+      criteria_path: "/badge/criteria",
+    },
+  ]);
+
+  // Seed one fresh running non-private-key heartbeat so engine_status() reflects an active worker
+  // while confidential private-key checks still see private_key_configured = false.
+  await seedRows("worker_heartbeats", [
+    {
+      worker_id: SEED_PUBLIC.heartbeatWorkerId,
+      pool: "general",
+      host: "seed-host",
+      version: "0.0.0-seed",
+      started_at: nowIso,
+      last_seen_at: nowIso,
+      current_job_id: null,
+      state: "running",
+      private_key_configured: false,
+    },
+  ]);
+
+  // Mark SEED_PUBLIC.removedPaperId as author-removed when t09's removal_requests table exists.
+  const admin = adminClient();
+  const removal = await admin.from("removal_requests").insert({
+    id: SEED_PUBLIC.removedRequestId,
+    paper_id: SEED_PUBLIC.removedPaperId,
+    requester_user_id: USER_DEFINITIONS.owner.id,
+    contact_email: "author@seed.example.test",
+    ip_hash: "seed-removed-paper-ip-hash",
+    status: "accepted_author",
+  });
+  if (
+    removal.error &&
+    removal.error.code !== "42P01" &&
+    removal.error.code !== "PGRST205"
+  ) {
+    throw new Error(`Seeding removal_requests failed: ${removal.error.message}`);
+  }
+}
+
+/** Reset, then seed auth users, panel rows, engine rows and public rows. */
 export async function seedAll(): Promise<void> {
   await resetSeededRows();
   await seedAuthUsers();
   await seedPanelRows();
   await seedEngineRows();
+  await seedPublicRows();
 }
