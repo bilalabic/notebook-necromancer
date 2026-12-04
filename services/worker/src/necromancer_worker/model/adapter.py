@@ -156,6 +156,18 @@ class ModelAdapter:
             created_at=self._clock.now(),
         )
         self._calls.record(row)
+        if result.incomplete_reason is not None:
+            _LOG.warning(
+                "model call incomplete (purpose=%s tier=%s project=%s reason=%s "
+                "input_tokens=%d output_tokens=%d max_output_tokens=%d)",
+                request.purpose.value,
+                request.tier.value,
+                project.value,
+                result.incomplete_reason,
+                result.input_tokens,
+                result.output_tokens,
+                request.max_output_tokens,
+            )
         _LOG.info(
             "model call done (purpose=%s tier=%s project=%s input_tokens=%d output_tokens=%d)",
             request.purpose.value,
@@ -171,6 +183,7 @@ class ModelAdapter:
             output_tokens=result.output_tokens,
             model_id=model_id,
             call_id=row.id,
+            incomplete_reason=result.incomplete_reason,
         )
 
     def quota_state(self, tier: Tier, confidential: bool) -> QuotaState:

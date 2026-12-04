@@ -108,6 +108,21 @@ def _text_format(schema: Mapping[str, JsonValue]) -> dict[str, Any]:
     }
 
 
+def _is_unsupported_reasoning(exc: openai.BadRequestError) -> bool:
+    """Return whether a 400 error rejected the ``reasoning`` parameter for this model."""
+    body = exc.body
+    if isinstance(body, Mapping):
+        inner = body.get("error")
+        payload: Mapping[str, Any] = inner if isinstance(inner, Mapping) else body
+        param = payload.get("param")
+        if isinstance(param, str) and param.startswith("reasoning"):
+            return True
+        message = payload.get("message")
+        if isinstance(message, str) and "reasoning" in message.lower():
+            return True
+    return "reasoning" in str(exc.message).lower()
+
+
 def _tool_call(item: Any) -> ToolCall:
     try:
         arguments = json.loads(item.arguments) if item.arguments else {}
@@ -187,6 +202,8 @@ class OpenAIProvider:
             kwargs["tools"] = [_tool_param(tool) for tool in request.tools]
         if request.json_schema is not None:
             kwargs["text"] = _text_format(request.json_schema)
+        if request.reasoning_effort is not None:
+            kwargs["reasoning"] = {"effort": request.reasoning_effort}
 
         client = openai.OpenAI(
             api_key=api_key.reveal(),
@@ -195,7 +212,13 @@ class OpenAIProvider:
             http_client=self._http_client,
         )
         try:
-            response = client.responses.create(**kwargs)
+            try:
+                response = client.responses.create(**kwargs)
+            except openai.BadRequestError as exc:
+                if "reasoning" not in kwargs or not _is_unsupported_reasoning(exc):
+                    raise
+                fallback = {k: v for k, v in kwargs.items() if k != "reasoning"}
+                response = client.responses.create(**fallback)
         except (openai.AuthenticationError, openai.PermissionDeniedError) as exc:
             raise KeyUnavailable(
                 f"the provider rejected the key (HTTP {exc.status_code})"
@@ -214,7 +237,15 @@ class OpenAIProvider:
         return result
 
     @staticmethod
-    def _map(response: Any) -> ProviderResult:
+    def _incomplete_reason(response: Any) -> str | None:
+        if getattr(response, "status", None) != "incomplete":
+            return None
+        details = getattr(response, "incomplete_details", None)
+        reason = getattr(details, "reason", None)
+        return str(reason) if reason else "incomplete"
+
+    @classmethod
+    def _map(cls, response: Any) -> ProviderResult:
         calls = tuple(
             _tool_call(item)
             for item in response.output
@@ -226,4 +257,5 @@ class OpenAIProvider:
             tool_calls=calls,
             input_tokens=int(usage.input_tokens) if usage is not None else 0,
             output_tokens=int(usage.output_tokens) if usage is not None else 0,
+            incomplete_reason=cls._incomplete_reason(response),
         )

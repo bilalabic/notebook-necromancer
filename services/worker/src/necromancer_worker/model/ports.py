@@ -30,6 +30,7 @@ class ProviderResult:
     tool_calls: tuple[ToolCall, ...]
     input_tokens: int
     output_tokens: int
+    incomplete_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

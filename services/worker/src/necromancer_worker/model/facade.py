@@ -29,6 +29,7 @@ from necromancer_worker.model.pg_store import PgModelCallStore, PgTokenCounterSt
 from necromancer_worker.model.ports import ModelProvider
 from necromancer_worker.model.settings import ModelSettings
 from necromancer_worker.model.types import (
+    DEFAULT_MAX_OUTPUT_TOKENS,
     ImagePart,
     KeyUnavailable,
     Message,
@@ -37,6 +38,7 @@ from necromancer_worker.model.types import (
     ModelResponse,
     Purpose,
     QuotaExceeded,
+    ReasoningEffort,
     TextPart,
     Tier,
 )
@@ -56,7 +58,8 @@ class Prompt:
     system: str
     user: str
     images: tuple[ImagePart, ...] = ()
-    max_output_tokens: int = 2048
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    reasoning_effort: ReasoningEffort | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +85,7 @@ class ModelRefused:
     """The call was refused or failed; ``reason`` tells the caller what to do next."""
 
     reason: RefusalReason
+    truncated: bool = False
 
 
 def _reject_constant(name: str) -> JsonValue:
@@ -121,6 +125,12 @@ class ModelFacade:
         response = self._call(ctx, purpose, prompt, tier, schema)
         if isinstance(response, ModelRefused):
             return response
+        if response.incomplete_reason is not None:
+            return self._invalid_json(
+                purpose,
+                incomplete_reason=response.incomplete_reason,
+                output_tokens=response.output_tokens,
+            )
         try:
             data: JsonValue = json.loads(response.text, parse_constant=_reject_constant)
         except ValueError:
@@ -166,6 +176,7 @@ class ModelFacade:
             messages=_messages(prompt),
             max_output_tokens=prompt.max_output_tokens,
             json_schema=schema,
+            reasoning_effort=prompt.reasoning_effort,
         )
         try:
             return self._adapter.call(request)
@@ -179,9 +190,30 @@ class ModelFacade:
         return ModelRefused(reason)
 
     @staticmethod
-    def _invalid_json(purpose: Purpose) -> ModelRefused:
+    def _invalid_json(
+        purpose: Purpose,
+        *,
+        incomplete_reason: str | None = None,
+        output_tokens: int | None = None,
+    ) -> ModelRefused:
+        if incomplete_reason is not None:
+            _LOG.warning(
+                "model call refused (purpose=%s reason=invalid_json incomplete_reason=%s "
+                "output_tokens=%s)",
+                purpose.value,
+                incomplete_reason,
+                output_tokens,
+            )
+            return ModelRefused("invalid_json", truncated=incomplete_reason == "max_output_tokens")
         _LOG.warning("model call refused (purpose=%s reason=invalid_json)", purpose.value)
         return ModelRefused("invalid_json")
+
+    def close(self) -> None:
+        """Close the database connection owned by the adapter's stores, if any."""
+        conn = getattr(getattr(self._adapter, "_calls", None), "_conn", None)
+        close_fn = getattr(conn, "close", None)
+        if callable(close_fn):
+            close_fn()
 
 
 def facade_from_env(env: Mapping[str, str] | None, role: DbRole) -> ModelFacade:

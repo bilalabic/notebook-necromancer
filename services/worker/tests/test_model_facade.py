@@ -190,19 +190,32 @@ def test_valid_json_returns_json_reply_with_tokens() -> None:
 
 
 def test_json_request_carries_schema_and_messages() -> None:
-    """Covers repair-loop R16.6: the schema, prompt text and images reach the provider."""
+    """Covers repair-loop R16.6: the schema, prompt text, images and reasoning reach provider."""
     image = ImagePart(data=b"synthetic-bytes", media_type="image/png")
-    prompt = Prompt(system="sys", user="usr", images=(image,), max_output_tokens=300)
+    prompt = Prompt(
+        system="sys",
+        user="usr",
+        images=(image,),
+        max_output_tokens=300,
+        reasoning_effort="low",
+    )
     rig = Rig()
     rig.facade.complete_json(_ctx(), Purpose.FIGURE_COMPARISON, SCHEMA, prompt)
     (call,) = rig.provider.calls
     request = call.request
     assert request.json_schema == SCHEMA
     assert request.max_output_tokens == 300
+    assert request.reasoning_effort == "low"
     assert request.purpose is Purpose.FIGURE_COMPARISON
     assert [m.role for m in request.messages] == ["system", "user"]
     assert request.messages[1].parts[1] == image
     assert request.tools == ()
+
+
+def test_prompt_default_max_output_tokens_is_4096() -> None:
+    """Covers repair-loop R16.6: facade prompts default to 4096 output tokens."""
+    assert PROMPT.max_output_tokens == 4096
+    assert PROMPT.reasoning_effort is None
 
 
 def test_text_request_has_no_schema() -> None:
@@ -239,6 +252,40 @@ def test_invalid_json_still_counts_the_tokens() -> None:
     rig = Rig([_result("nope")])
     rig.facade.complete_json(_ctx(), Purpose.CELL_LABELING, SCHEMA, PROMPT)
     assert len(rig.calls.rows) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "incomplete_reason", "expected_truncated"),
+    [
+        ('{"label": "cut', "max_output_tokens", True),
+        ('{"label": "looks_valid"}', "max_output_tokens", True),
+        ("", "max_output_tokens", True),
+        ('{"label": "filtered"}', "content_filter", False),
+    ],
+)
+def test_incomplete_json_reply_is_refused_with_truncated_flag(
+    text: str,
+    incomplete_reason: str,
+    expected_truncated: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Covers repair-loop R16.6: incomplete Responses API replies are refused and flagged."""
+    rig = Rig(
+        [
+            ProviderResult(
+                text=text,
+                tool_calls=(),
+                input_tokens=40,
+                output_tokens=2048,
+                incomplete_reason=incomplete_reason,
+            )
+        ]
+    )
+    with caplog.at_level(logging.WARNING):
+        reply = rig.facade.complete_json(_ctx(), Purpose.CLAIM_EXTRACTION, SCHEMA, PROMPT)
+    assert reply == ModelRefused("invalid_json", truncated=expected_truncated)
+    assert len(rig.calls.rows) == 1
+    assert f"incomplete_reason={incomplete_reason}" in caplog.text
 
 
 def test_invalid_schema_raises_before_sending() -> None:
