@@ -1,9 +1,9 @@
-"""Production adapters over code-pulse and the link checker.
+"""Production adapters over code-pulse, PyPI, the link checker and the finding sink.
 
-Covers repair-loop R5.1, R6.2, R6.3, R9.1, R11.4, R12.1, R12.3.
+Covers repair-loop R5.1, R6.1, R6.2, R6.3, R8.1, R9.1, R9.4, R11.4, R12.1, R12.3.
 
 This is the only module under ``repair/`` that imports ``necromancer_worker.code_pulse``. It
-implements four ports from ``repair.ports``:
+implements six ports from ``repair.ports``:
 
 * ``CodePulseTrials`` (``TrialRunner``): delegates sandbox trials, single-cell runs and
   recovered-data pre-downloads to ``code_pulse.repair_service`` with code-pulse's ``TrialDeps``
@@ -17,6 +17,10 @@ implements four ports from ``repair.ports``:
 * ``LinkCheckerRecovery`` (``RecoveryChecker``): reads ``public.artifacts`` as
   ``necro_code_pulse`` and resolves a ``LinkChecker`` factory callable at call time, mapping
   ``LinkResult`` to ``RecoveryResult`` including ``recovery_ref``.
+* ``PyPiPackageVersions`` (``PackageVersions``): fetches PyPI release JSON via ``core.http``
+  with timeout, rate limit, network-error backoff and a 24 h cache.
+* ``RegistryFindingSink`` (``FindingSink``): maps ``RepairFinding`` to ``CARD_SCHEMA`` cards
+  and writes them through ``registry.finding_sink.add_finding`` resolved at call time.
 """
 
 from __future__ import annotations
@@ -27,9 +31,10 @@ import logging
 import tarfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import UTC, date
-from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import psycopg
 
@@ -62,18 +67,24 @@ from necromancer_worker.code_pulse.types import (
 from necromancer_worker.code_pulse.types import (
     CellStatus as CodePulseCellStatus,
 )
+from necromancer_worker.core.cache import DiskCache
 from necromancer_worker.core.clock import Clock, SystemClock
 from necromancer_worker.core.db import DbRole, connect
-from necromancer_worker.core.stage import ErrorClass
+from necromancer_worker.core.http import HttpClient, HttpPolicy, Unavailable
+from necromancer_worker.core.settings import env_float, env_str
+from necromancer_worker.core.stage import ErrorClass, JsonValue
 from necromancer_worker.repair.ports import (
     ArtifactRef,
     CellOutcome,
     CellStatus,
+    FindingSinkMissing,
     LinkState,
     PredownloadOutcome,
     PredownloadStatus,
     RecoveryResult,
     RecoveryStatus,
+    Release,
+    RepairFinding,
     TrialResult,
 )
 from necromancer_worker.repair.tools import MAX_STDOUT_CHARS
@@ -82,6 +93,7 @@ from necromancer_worker.repair.types import (
     EnvironmentInfo,
     FailingStep,
     FixBundle,
+    FixStatus,
     RepairCell,
 )
 
@@ -913,11 +925,213 @@ class LinkCheckerRecovery:
         return _to_recovery_result(result)
 
 
+# -- PyPiPackageVersions ---------------------------------------------------------------------
+
+PYPI_JSON_BASE: Final[str] = "https://pypi.org/pypi"
+PYPI_CACHE_TTL: Final[timedelta] = timedelta(hours=24)
+
+
+def _parse_upload_time(entry: Mapping[str, Any]) -> datetime | None:
+    raw = entry.get("upload_time_iso_8601") or entry.get("upload_time")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+class PyPiPackageVersions:
+    """``PackageVersions`` over PyPI JSON via ``core.http`` with a 24 h cache (R6.1)."""
+
+    def __init__(
+        self,
+        http: HttpClient,
+        *,
+        base_url: str = PYPI_JSON_BASE,
+        cache_ttl: timedelta = PYPI_CACHE_TTL,
+    ) -> None:
+        self._http = http
+        self._base_url = base_url.rstrip("/")
+        self._cache_ttl = cache_ttl
+
+    @classmethod
+    def from_env(
+        cls,
+        env: Mapping[str, str] | None = None,
+        *,
+        clock: Clock | None = None,
+    ) -> PyPiPackageVersions:
+        """Build a cached ``core.http.HttpClient`` for PyPI from ``env``."""
+        source: Mapping[str, str] = {} if env is None else env
+        active_clock: Clock = SystemClock() if clock is None else clock
+        timeout_s = env_float(source, "NECRO_HTTP_TIMEOUT_S", 10.0)
+        cache_dir = Path(env_str(source, "NECRO_CACHE_DIR", ".cache/necromancer"))
+        cache = DiskCache(cache_dir / "pypi.sqlite", active_clock)
+        http = HttpClient(HttpPolicy(timeout_s=timeout_s), clock=active_clock, cache=cache)
+        return cls(http)
+
+    def close(self) -> None:
+        """Close the underlying HTTP client."""
+        self._http.close()
+
+    def releases(self, name: str) -> Sequence[Release] | Unavailable:
+        """Return each release of ``name`` with its earliest file upload time."""
+        pkg = name.strip()
+        if not pkg:
+            return ()
+        url = f"{self._base_url}/{quote(pkg, safe='')}/json"
+        response = self._http.get(
+            url,
+            headers={"Accept": "application/json"},
+            cache_ttl=self._cache_ttl,
+        )
+        if isinstance(response, Unavailable):
+            return response
+        if response.status_code == 404:
+            return ()
+        if response.status_code != 200:
+            return Unavailable(
+                url=url, kind="server_error", attempts=1, last_status=response.status_code
+            )
+        try:
+            payload = response.json()
+        except ValueError:
+            return Unavailable(
+                url=url, kind="server_error", attempts=1, last_status=response.status_code
+            )
+        raw_releases = payload.get("releases") if isinstance(payload, Mapping) else None
+        if not isinstance(raw_releases, Mapping):
+            return Unavailable(
+                url=url, kind="server_error", attempts=1, last_status=response.status_code
+            )
+        found: list[Release] = []
+        for version, files in raw_releases.items():
+            if not isinstance(version, str) or not version.strip() or not isinstance(files, list):
+                continue
+            times = [
+                ts
+                for item in files
+                if isinstance(item, Mapping) and (ts := _parse_upload_time(item)) is not None
+            ]
+            if times:
+                found.append(Release(version=version.strip(), uploaded_at=min(times)))
+        found.sort(key=lambda item: (item.uploaded_at, item.version))
+        return tuple(found)
+
+
+# -- RegistryFindingSink ---------------------------------------------------------------------
+
+CARD_STAGE_REPAIRING: Final[str] = "repairing"
+SCIENTIFIC_ATTENTION_TEXT: Final[str] = "needs the author's attention"
+CARD_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "what_broke",
+        "why",
+        "evidence",
+        "before",
+        "after",
+        "fix_status",
+        "class",
+        "priority",
+        "stage",
+        "run_id",
+    }
+)
+_MAX_EVIDENCE_LINES: Final[int] = 40
+
+
+def _bounded_excerpt(text: str) -> str:
+    masked = mask(text)
+    lines = masked.splitlines()
+    if len(lines) <= _MAX_EVIDENCE_LINES:
+        return masked
+    return "\n".join(lines[:_MAX_EVIDENCE_LINES])
+
+
+def finding_to_card(finding: RepairFinding) -> dict[str, JsonValue]:
+    """Map ``RepairFinding`` to a ``CARD_SCHEMA`` card with the exact ten keys."""
+    is_scientific = finding.finding_class == "scientific"
+    card_class = "scientific" if is_scientific else "plumbing"
+
+    what_broke = finding.what_broke.strip() or "Repair finding"
+    if finding.data_file and finding.data_file not in what_broke:
+        what_broke = f"{what_broke} ({finding.data_file})"
+
+    why = finding.why.strip()
+    if is_scientific and SCIENTIFIC_ATTENTION_TEXT not in why.lower():
+        why = (
+            f"{why} This {SCIENTIFIC_ATTENTION_TEXT}."
+            if why
+            else f"This {SCIENTIFIC_ATTENTION_TEXT}."
+        )
+    if finding.address and finding.address not in why:
+        source_note = f" ({finding.source})" if finding.source else ""
+        suffix = f"Recovered address: {finding.address}{source_note}."
+        why = f"{why} {suffix}" if why else suffix
+    if finding.source and finding.source not in why:
+        suffix = f"Recovery source: {finding.source}."
+        why = f"{why} {suffix}" if why else suffix
+
+    before = mask(finding.before) if finding.before is not None else None
+    allow_after = not is_scientific and (
+        finding.fix_status is None or finding.fix_status is FixStatus.WORKS_IN_SANDBOX
+    )
+    after = mask(finding.after) if allow_after and finding.after is not None else None
+
+    log_location = mask(finding.log_location.strip()) or f"{CARD_STAGE_REPAIRING}:{finding.run_id}"
+    priority = "high" if is_scientific else finding.priority
+    fix_status: str | None = finding.fix_status.value if finding.fix_status is not None else None
+    return {
+        "what_broke": mask(what_broke),
+        "why": mask(why),
+        "evidence": {
+            "excerpt": _bounded_excerpt(finding.excerpt),
+            "log_location": log_location,
+        },
+        "before": before,
+        "after": after,
+        "fix_status": fix_status,
+        "class": card_class,
+        "priority": priority,
+        "stage": CARD_STAGE_REPAIRING,
+        "run_id": finding.run_id,
+    }
+
+
+class RegistryFindingSink:
+    """``FindingSink`` writing ``CARD_SCHEMA`` cards to ``registry.finding_sink`` (R8.1, R9.4)."""
+
+    def __init__(self, registry: Any) -> None:
+        self._registry = registry
+
+    def write(self, finding: RepairFinding) -> None:
+        """Resolve ``registry.finding_sink`` at call time and call ``add_finding``."""
+        if self._registry is None:
+            raise FindingSinkMissing("no finding sink is registered")
+        sink = getattr(self._registry, "finding_sink", None)
+        if sink is None or not hasattr(sink, "add_finding"):
+            raise FindingSinkMissing("no finding sink is registered")
+        sink.add_finding(finding.run_id, finding_to_card(finding))
+
+
 __all__ = [
+    "CARD_KEYS",
+    "CARD_STAGE_REPAIRING",
+    "PYPI_CACHE_TTL",
+    "PYPI_JSON_BASE",
+    "SCIENTIFIC_ATTENTION_TEXT",
     "CodePulseImportMap",
     "CodePulseTrials",
     "LinkCheckerFactory",
     "LinkCheckerMissing",
     "LinkCheckerRecovery",
     "PgCellSource",
+    "PyPiPackageVersions",
+    "RegistryFindingSink",
+    "finding_to_card",
 ]
