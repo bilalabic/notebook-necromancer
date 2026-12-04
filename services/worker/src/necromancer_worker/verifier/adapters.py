@@ -110,6 +110,7 @@ class FacadeModel:
         *,
         model_ids: Mapping[ModelTier, str] | None = None,
     ) -> None:
+        self._facade: ModelFacade | None = facade if isinstance(facade, ModelFacade) else None
         self._complete_json: Callable[..., Any] = (
             facade.complete_json if isinstance(facade, ModelFacade) else facade
         )
@@ -125,6 +126,11 @@ class FacadeModel:
             model_ids={"extract": settings.model_small, "repair": settings.model_large},
         )
 
+    def close(self) -> None:
+        """Close the database connection owned by the underlying facade, if any."""
+        if self._facade is not None:
+            self._facade.close()
+
     def __call__(
         self,
         ctx: StageContext,
@@ -134,11 +140,22 @@ class FacadeModel:
         *,
         tier: ModelTier = "extract",
     ) -> ModelReply | ModelRefused:
-        facade_prompt = FacadePrompt(
-            system=prompt.system,
-            user=prompt.user,
-            images=tuple(ImagePart(data=img, media_type="image/png") for img in prompt.images),
-        )
+        images = tuple(ImagePart(data=img, media_type="image/png") for img in prompt.images)
+        if prompt.max_output_tokens is not None:
+            facade_prompt = FacadePrompt(
+                system=prompt.system,
+                user=prompt.user,
+                images=images,
+                max_output_tokens=prompt.max_output_tokens,
+                reasoning_effort=prompt.reasoning_effort,
+            )
+        else:
+            facade_prompt = FacadePrompt(
+                system=prompt.system,
+                user=prompt.user,
+                images=images,
+                reasoning_effort=prompt.reasoning_effort,
+            )
         try:
             reply = self._complete_json(ctx, Purpose(purpose), schema, facade_prompt, tier=tier)
         except QuotaExceeded:
@@ -149,7 +166,7 @@ class FacadeModel:
             return ModelRefused("provider_error")
 
         if isinstance(reply, FacadeModelRefused):
-            return ModelRefused(reply.reason)
+            return ModelRefused(reply.reason, truncated=reply.truncated)
         model_id = getattr(reply, "model_id", None) or self._model_ids.get(tier, tier)
         return ModelReply(
             data=reply.data,

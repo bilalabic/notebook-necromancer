@@ -505,6 +505,27 @@ def test_build_deps_wires_registry_finding_sink_with_verifier_role() -> None:
     verifier_wiring.close_deps(deps)
     assert dummy.closed is True
 
+
+def test_close_deps_closes_model_port_connection() -> None:
+    """Covers verifier R12: close_deps closes a model port that owns a DB connection."""
+    dummy = _DummyConn()
+    model_closed = False
+
+    class _ClosableModel(FakeModel):
+        def close(self) -> None:
+            nonlocal model_closed
+            model_closed = True
+
+    registry = Registry()
+    providers = VerifierProviders(
+        connect_verifier=lambda _env: cast(Any, dummy),
+        model=lambda _env: _ClosableModel(),
+    )
+    deps = build_deps(_ctx(), {}, registry, providers=providers)
+    verifier_wiring.close_deps(deps)
+    assert dummy.closed is True
+    assert model_closed is True
+
     # Confirm RegistryError directly propagates as SinkUnavailable.
     empty = Registry()
     with pytest.raises(RegistryError):

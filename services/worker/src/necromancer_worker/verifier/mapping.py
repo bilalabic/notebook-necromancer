@@ -32,12 +32,14 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Final
 
 from necromancer_worker.core.stage import JsonValue, StageContext
 from necromancer_worker.verifier.ports import (
     CellView,
     ModelRefused,
     Prompt,
+    ReasoningEffort,
     RefusalReason,
     VerifierDeps,
 )
@@ -436,6 +438,8 @@ def map_claims(
 _RETRYABLE_REFUSALS: frozenset[RefusalReason] = frozenset(
     {"quota_deferred", "key_unavailable", "provider_error"}
 )
+CLAIM_MAPPING_MAX_OUTPUT_TOKENS: Final = 8192
+CLAIM_MAPPING_REASONING_EFFORT: Final[ReasoningEffort] = "low"
 
 _LOCATOR_SCHEMA: dict[str, JsonValue] = {
     "type": ["object", "null"],
@@ -549,7 +553,12 @@ def _build_prompt(claims: Sequence[Claim], sources: Sequence[tuple[CellView, str
         ],
         "cells": [{"cell_id": cell.cell_id, "source": text} for cell, text in sources],
     }
-    return Prompt(system=_SYSTEM_PROMPT, user=json.dumps(payload, ensure_ascii=False))
+    return Prompt(
+        system=_SYSTEM_PROMPT,
+        user=json.dumps(payload, ensure_ascii=False),
+        max_output_tokens=CLAIM_MAPPING_MAX_OUTPUT_TOKENS,
+        reasoning_effort=CLAIM_MAPPING_REASONING_EFFORT,
+    )
 
 
 def _parse_proposals(data: JsonValue) -> list[_Proposal]:

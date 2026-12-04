@@ -176,6 +176,8 @@ def test_model_proposal_maps_with_llm_method_and_source_locator() -> None:
     assert outcome.refusal is None
     call = setup.model.calls[0]
     assert (call.purpose, call.tier, call.image_count) == ("claim_mapping", "extract", 0)
+    assert call.prompt.max_output_tokens == 8192
+    assert call.prompt.reasoning_effort == "low"
 
 
 def test_request_has_no_output_text_and_no_paper_value() -> None:

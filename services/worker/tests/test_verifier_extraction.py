@@ -23,6 +23,8 @@ from necromancer_worker.core.settings import WorkerSettings
 from necromancer_worker.core.stage import JsonValue, StageContext
 from necromancer_worker.verifier.config import VerifierSettings
 from necromancer_worker.verifier.extraction import (
+    CLAIM_EXTRACTION_MAX_OUTPUT_TOKENS,
+    CLAIM_EXTRACTION_REASONING_EFFORT,
     CLAIM_SCHEMA,
     chunk_paper_text,
     extract_claims,
@@ -235,6 +237,8 @@ def test_model_call_uses_extraction_purpose_small_tier_and_the_stage_context(
     assert call.job_id == "job-77"
     assert call.confidential is confidential
     assert call.image_count == 0
+    assert call.prompt.max_output_tokens == CLAIM_EXTRACTION_MAX_OUTPUT_TOKENS == 8192
+    assert call.prompt.reasoning_effort == CLAIM_EXTRACTION_REASONING_EFFORT == "low"
 
 
 def test_paper_text_is_sent_as_data_in_the_user_prompt() -> None:
@@ -622,3 +626,103 @@ def test_chunks_respect_the_limit_and_keep_all_non_space_text(
 
     assert all(len(chunk) <= limit for chunk in chunks)
     assert "".join("".join(chunks).split()) == "".join(paper.text.split())
+
+
+def test_large_multi_section_paper_splits_under_default_settings() -> None:
+    """R1.1: a 22-section ~76k-char synthetic paper splits into manageable chunks by default."""
+    sections = tuple(
+        (
+            f"Section {i}",
+            f"Synthetic result {i} reached 0.{i:02d} on benchmark {i}. " + ("word " * 680),
+        )
+        for i in range(1, 23)
+    )
+    stored = _source(*sections)
+    expected_chunks = chunk_paper_text(
+        PaperText(
+            text="\n\n".join(f"{t}\n{b}" for t, b in sections),
+            sections=tuple(Section(t, f"{t}\n{b}") for t, b in sections),
+            figures=(),
+        ),
+        VerifierSettings().max_text_chars,
+    )
+    assert len(expected_chunks) >= 3
+
+    replies = [
+        _reply(_claim(f"result {idx}", value_text=f"0.{idx:02d}", source_location=f"Section {idx}"))
+        for idx in range(1, len(expected_chunks) + 1)
+    ]
+    model = _model(*replies)
+    outcome = extract_claims(_ctx(), stored, _deps(model))
+
+    assert outcome.status == "extracted"
+    assert len(model.calls) == len(expected_chunks)
+    for call in model.calls:
+        body = call.prompt.user.removeprefix("BEGIN PAPER TEXT\n").removesuffix("\nEND PAPER TEXT")
+        assert len(body) <= VerifierSettings().max_text_chars
+        assert call.prompt.max_output_tokens == CLAIM_EXTRACTION_MAX_OUTPUT_TOKENS
+        assert call.prompt.reasoning_effort == "low"
+    assert len(outcome.claims) == len(expected_chunks)
+    assert len({c.claim_id for c in outcome.claims}) == len(expected_chunks)
+
+
+def test_truncated_chunk_splits_and_recovers_both_halves_in_order(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """R1.1, R1.2, R14.2: a truncated chunk splits cleanly and logs no claim or paper text."""
+    caplog.set_level(logging.WARNING, logger=LOGGER_NAME)
+    stored = _source(
+        ("First", f"The first score was 0.42 {MARKER}. " + ("alpha " * 120)),
+        ("Second", "The second score was 0.91. " + ("beta " * 120)),
+    )
+    model = _model(
+        ModelRefused("invalid_json", truncated=True),
+        _reply(_claim("first metric", value_text="0.42", source_location="First")),
+        _reply(_claim("second metric", value_text="0.91", source_location="Second")),
+    )
+
+    outcome = extract_claims(_ctx(), stored, _deps(model))
+
+    assert outcome.status == "extracted"
+    assert [c.value_text for c in outcome.claims] == ["0.42", "0.91"]
+    assert len(model.calls) == 3
+    first_sub = model.calls[1].prompt.user
+    second_sub = model.calls[2].prompt.user
+    assert "0.42" in first_sub and "0.91" not in first_sub
+    assert "0.91" in second_sub and "0.42" not in second_sub
+    assert "truncated" in caplog.text
+    assert MARKER not in caplog.text
+
+
+def test_repeated_truncation_stops_at_max_split_depth() -> None:
+    """R1.2: persistent truncation is bounded and discards cleanly without looping."""
+    stored = _source(("Dense", "alpha " * 3000))
+    # Depth 0 (1 call) -> depth 1 (2 calls) -> depth 2 (4 calls) -> depth 3 (8 calls, no split).
+    model = _model(*([ModelRefused("invalid_json", truncated=True)] * 15))
+    store = InMemoryVerifierStore()
+
+    outcome = extract_claims(_ctx(), stored, _deps(model, store))
+
+    assert outcome.status == "no_claims_extracted"
+    assert len(model.calls) == 15
+    assert store.extraction_status(stored.sha256) == "no_claims_extracted"
+
+
+def test_quota_refusal_during_split_subchunk_defers_and_stores_nothing() -> None:
+    """Design Error handling: a retryable refusal inside a split chunk stores no partial result."""
+    stored = _source(
+        ("First", "The first score was 0.42. " + ("alpha " * 120)),
+        ("Second", "The second score was 0.91. " + ("beta " * 120)),
+    )
+    store = InMemoryVerifierStore()
+    model = _model(
+        ModelRefused("invalid_json", truncated=True),
+        _reply(_claim("first metric", value_text="0.42")),
+        ModelRefused("quota_deferred"),
+    )
+
+    outcome = extract_claims(_ctx(), stored, _deps(model, store))
+
+    assert (outcome.status, outcome.reason) == ("deferred", "quota_deferred")
+    assert store.claims_for_paper("paper-1") == ()
+    assert store.extraction_status(stored.sha256) is None
