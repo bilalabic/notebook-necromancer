@@ -104,6 +104,7 @@ class SnapshotOutcome:
     reason_code: ReasonCode | None = None
     error_class: str | None = None
     finding: Mapping[str, str] | None = None
+    snapshot_id: str | None = None
 
 
 def decide_code_address(link: LinkResult | None, paper: PaperInfo) -> AddressDecision:
@@ -191,7 +192,11 @@ def fetch_snapshot(
 
 
 def _record_missing(ctx: SnapshotContext, ports: Ports) -> None:
-    ports.store.update_code_run(ctx.run_id, reason_code=ReasonCode.CODE_UNAVAILABLE)
+    ports.store.update_code_run(
+        ctx.run_id,
+        level0_label=MISSING_CODE_LABEL,
+        reason_code=ReasonCode.CODE_UNAVAILABLE,
+    )
 
 
 def _fetch(
@@ -238,4 +243,5 @@ def _fetch(
         recovered=decision.recovered,
         recovery_source=decision.recovery_source,
         notebook_path=notebook_path,
+        snapshot_id=snapshot_id,
     )

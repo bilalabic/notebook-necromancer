@@ -20,6 +20,7 @@ from necromancer_worker.code_pulse.types import (
     EnvironmentRecord,
     ExecutionResult,
     InstallPath,
+    ReasonCode,
     RevisionChoice,
     RevisionSource,
 )
@@ -46,9 +47,10 @@ _DIRECT_COLUMNS: dict[str, str] = {
 }
 _JSON_COLUMNS = frozenset({"scan", "sample_applied"})
 _REVISION_COLUMNS = ("revision_sha", "revision_date", "revision_source", "revision_reason")
-_NOT_PERSISTED = frozenset({"snapshot_id", "reason_code"})
 # Owned by put_cells so that notebooks and cells always change together.
 _PUT_CELLS_ONLY = frozenset({"notebooks", "skipped_notebooks"})
+# Cap in-memory pending snapshot ids held between fetch_snapshot and put_cells.
+_MAX_PENDING_SNAPSHOTS = 1024
 
 
 def _split_package(spec: str) -> dict[str, str | None]:
@@ -79,6 +81,18 @@ class PgCodePulseStore:
 
     def __init__(self, conn: Any) -> None:
         self._conn = conn
+        self._pending_snapshots: dict[str, str] = {}
+
+    def _remember_snapshot(self, run_id: str, snapshot_id: str | None) -> None:
+        if snapshot_id is None:
+            self._pending_snapshots.pop(run_id, None)
+            return
+        if (
+            run_id not in self._pending_snapshots
+            and len(self._pending_snapshots) >= _MAX_PENDING_SNAPSHOTS
+        ):
+            self._pending_snapshots.pop(next(iter(self._pending_snapshots)))
+        self._pending_snapshots[run_id] = snapshot_id
 
     @classmethod
     def connect(cls, env: Mapping[str, str] | None = None) -> PgCodePulseStore:
@@ -152,6 +166,7 @@ class PgCodePulseStore:
                 run_id,
                 {"notebooks": list(notebooks), "skipped_notebooks": list(skipped_notebooks)},
             )
+        self._pending_snapshots.pop(run_id, None)
 
     # -- code_runs ---------------------------------------------------------------------
 
@@ -174,9 +189,12 @@ class PgCodePulseStore:
             if source is not None
             else None
         )
+        resolved_snapshot_id = (
+            snapshot_id if snapshot_id is not None else self._pending_snapshots.get(run_id)
+        )
         return CodeRun(
             run_id=run_id,
-            snapshot_id=snapshot_id,
+            snapshot_id=resolved_snapshot_id,
             revision=revision,
             achieved_level=level,
             lock_hash=lock_hash,
@@ -188,11 +206,14 @@ class PgCodePulseStore:
     def update_code_run(self, run_id: str, **fields: object) -> None:
         """Set the given fields of the run's record, creating the row when missing.
 
-        Accepts `revision` (a `RevisionChoice` or None) and the direct columns of
-        `engine.code_runs`. `snapshot_id` is derived from `cells` and `reason_code` is not
-        stored by this table set, so both are refused. `notebooks` belong to `put_cells`.
+        Accepts `revision` (a `RevisionChoice` or None), direct columns of `engine.code_runs`,
+        `snapshot_id` (retained until `put_cells` persists it on `engine.cells`), and
+        `reason_code` (owned by the scheduler's `engine.runs` table and not stored here).
+        `notebooks`, `skipped_notebooks` and unknown field names are refused.
         """
         columns: dict[str, Any] = {}
+        has_snapshot = False
+        pending_snapshot: str | None = None
         for name, value in fields.items():
             if name == "revision":
                 choice = value
@@ -202,8 +223,15 @@ class PgCodePulseStore:
                 if choice is not None:
                     values = (choice.sha, choice.committed_at, str(choice.source), choice.reason)
                 columns.update(zip(_REVISION_COLUMNS, values, strict=True))
-            elif name in _NOT_PERSISTED:
-                raise ValueError(f"code_runs does not store {name!r}")
+            elif name == "snapshot_id":
+                if value is not None and not isinstance(value, str):
+                    raise TypeError("snapshot_id must be a str or None")
+                has_snapshot = True
+                pending_snapshot = value
+            elif name == "reason_code":
+                if value is not None and not isinstance(value, (ReasonCode, str)):
+                    raise TypeError("reason_code must be a ReasonCode, str or None")
+                logger.debug("skipping non-column code_runs field %s (owned by engine.runs)", name)
             elif name in _DIRECT_COLUMNS:
                 is_json = name in _JSON_COLUMNS and value is not None
                 columns[name] = json.dumps(value) if is_json else value
@@ -211,6 +239,8 @@ class PgCodePulseStore:
                 raise ValueError(f"unknown code_runs field {name!r}")
         with self._tx() as conn:
             self._upsert_code_run(conn, run_id, columns)
+        if has_snapshot:
+            self._remember_snapshot(run_id, pending_snapshot)
 
     def set_achieved_level(self, run_id: str, level: int | None) -> None:
         """Set `engine.code_runs.achieved_level` only (never the scheduler's runs table)."""
@@ -347,5 +377,6 @@ class PgCodePulseStore:
         with self._tx() as conn:
             for statement in statements:
                 total += max(conn.execute(statement, [run_id]).rowcount, 0)
+        self._pending_snapshots.pop(run_id, None)
         logger.info("deleted %d code-pulse rows of a run", total)
         return total
