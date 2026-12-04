@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Idempotent setup of the engine host: Ubuntu Server 24.04 LTS (arm64) on an EC2 t4g.large.
+# Idempotent setup of the engine host: Ubuntu Server 24.04 or 26.04 LTS (arm64) on an EC2 t4g.large.
 # Run as root (sudo) over SSH. Safe to run again; each step checks its own state.
 #
 #   sudo bash setup.sh --ref origin/main --env-file /root/necro.env [--start]
 #   sudo bash setup.sh --ref v0.1.0 --ssm-prefix /necro/prod --region eu-central-1 --start
+#   sudo bash setup.sh --ref origin/main --skip-env
 #
 # Options:
 #   --ref REF          git ref to check out: origin/<branch>, a tag or a commit SHA (required)
@@ -13,8 +14,9 @@
 #                      role to allow ssm:GetParametersByPath on P and kms:Decrypt on its key)
 #   --region R         AWS region for --ssm-prefix (default: the instance's region)
 #   --swap-gb N        swap file size in GB (default 4)
+#   --skip-env         provision host without creating .env (cannot combine with --start/--env-file/--ssm-prefix)
 #   --start            start the service when the setup is done
-# Without --env-file and --ssm-prefix an existing .env is kept; with none, the script stops.
+# Without --env-file, --ssm-prefix or --skip-env an existing .env is kept; with none, the script stops.
 # Secrets are never printed.
 set -euo pipefail
 
@@ -22,7 +24,7 @@ APP_DIR=/opt/notebook-necromancer
 APP_USER=necro
 REPO_URL=https://github.com/bilalabic/notebook-necromancer.git
 SWAP_GB=4
-REF="" ENV_FILE="" SSM_PREFIX="" REGION="" START=0
+REF="" ENV_FILE="" SSM_PREFIX="" REGION="" START=0 SKIP_ENV=0
 
 log() { printf 'setup: %s\n' "$*"; }
 die() { printf 'setup: ERROR: %s\n' "$*" >&2; exit 1; }
@@ -35,8 +37,9 @@ while [ $# -gt 0 ]; do
     --ssm-prefix) SSM_PREFIX="${2:?--ssm-prefix needs a value}"; shift 2 ;;
     --region) REGION="${2:?--region needs a value}"; shift 2 ;;
     --swap-gb) SWAP_GB="${2:?--swap-gb needs a value}"; shift 2 ;;
+    --skip-env) SKIP_ENV=1; shift ;;
     --start) START=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -46,9 +49,14 @@ done
 [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--ref has characters outside A-Z a-z 0-9 . _ / -"
 [[ "$SWAP_GB" =~ ^[0-9]+$ ]] || die "--swap-gb must be a number"
 [ -z "$ENV_FILE" ] || [ -z "$SSM_PREFIX" ] || die "use --env-file or --ssm-prefix, not both"
+if [ "$SKIP_ENV" -eq 1 ]; then
+  [ "$START" -eq 0 ] || die "--skip-env cannot be combined with --start"
+  [ -z "$ENV_FILE" ] || die "--skip-env cannot be combined with --env-file"
+  [ -z "$SSM_PREFIX" ] || die "--skip-env cannot be combined with --ssm-prefix"
+fi
 
 . /etc/os-release
-[ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = "24.04" ] || die "expected Ubuntu 24.04, found ${PRETTY_NAME:-unknown}"
+[ "${ID:-}" = ubuntu ] && [[ "${VERSION_ID:-}" =~ ^(24\.04|26\.04)$ ]] || die "expected Ubuntu 24.04 or 26.04, found ${PRETTY_NAME:-unknown}"
 [ "$(dpkg --print-architecture)" = arm64 ] || log "WARNING: not arm64 ($(dpkg --print-architecture)); the plan assumes a t4g.large"
 
 # 1. Docker Engine and the compose plugin from Docker's apt repository.
@@ -136,16 +144,18 @@ elif [ -n "$SSM_PREFIX" ]; then
   mv "$tmp" "$APP_DIR/.env"
   trap - EXIT
   log "wrote .env from SSM parameters under $SSM_PREFIX ($(wc -l <"$APP_DIR/.env") variables)"
-elif [ ! -f "$APP_DIR/.env" ]; then
-  die "no .env: pass --env-file or --ssm-prefix"
-else
+elif [ -f "$APP_DIR/.env" ]; then
   chown "$APP_USER:$APP_USER" "$APP_DIR/.env"
   chmod 600 "$APP_DIR/.env"
   log "kept the existing .env"
+elif [ "$SKIP_ENV" -eq 1 ]; then
+  log "skipping .env install (--skip-env); install .env before starting necromancer.service"
+else
+  die "no .env: pass --env-file or --ssm-prefix"
 fi
 
 # 7. The compose files must resolve before the service is enabled.
-sudo -u "$APP_USER" "$APP_DIR/scripts/deploy/ec2/compose.sh" config --quiet
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$APP_DIR/scripts/deploy/ec2/compose.sh" config --quiet)
 log "compose configuration is valid"
 
 # 8. systemd unit.

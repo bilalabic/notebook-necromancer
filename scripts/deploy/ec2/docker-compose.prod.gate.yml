@@ -1,12 +1,13 @@
-# Second production override, used only when the root docker-compose.yml defines the `gate` and
-# `egress` services (code-pulse, PR #7). compose.sh adds it automatically in that case; on a
-# root file without those services it is left out, because an override may not introduce a
-# service that has no image or build.
-#
-# The root file builds the sandbox image for amd64 and arm64. The box has no emulation, so it
-# builds only for its own platform (arm64); `!override` replaces the list instead of extending it.
+# Second production override, layered by compose.sh when the root docker-compose.yml defines the
+# `gate` and `egress` services. The root file already builds images for the host architecture
+# (arm64 on t4g.large, amd64 locally/CI), so no platform override is needed here.
 services:
   gate:
+    # Add the host Docker socket GID (auto-detected by compose.sh) as a supplementary group so the
+    # unprivileged `gate` user can connect to /var/run/docker.sock regardless of the host's docker
+    # group id, without risking a build-time GID collision in gate.Dockerfile.
+    group_add:
+      - "${DOCKER_GID:-999}"
     mem_limit: 256m
     cpus: 0.5
     logging:
@@ -23,8 +24,3 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
-
-  sandbox:
-    build:
-      platforms: !override
-        - linux/arm64
