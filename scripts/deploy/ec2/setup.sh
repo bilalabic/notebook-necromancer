@@ -154,9 +154,20 @@ else
   die "no .env: pass --env-file or --ssm-prefix"
 fi
 
-# 7. The compose files must resolve before the service is enabled.
+# 7. Engine data volumes (worker and sandbox run as uid/gid 10001) and compose validation.
+for vol in necro_runs necro_envs necro_data; do
+  if ! docker volume inspect "$vol" >/dev/null 2>&1; then
+    docker volume create \
+      --label com.docker.compose.project=notebook-necromancer \
+      --label "com.docker.compose.volume=$vol" \
+      "$vol" >/dev/null
+  fi
+  mp="$(docker volume inspect -f '{{.Mountpoint}}' "$vol")"
+  [ -n "$mp" ] && [ -d "$mp" ] || die "volume mountpoint not found for $vol"
+  chown 10001:10001 "$mp"
+done
 (cd "$APP_DIR" && sudo -u "$APP_USER" "$APP_DIR/scripts/deploy/ec2/compose.sh" config --quiet)
-log "compose configuration is valid"
+log "engine volumes ready and compose configuration is valid"
 
 # 8. systemd unit.
 install -m 644 "$APP_DIR/scripts/deploy/ec2/necromancer.service" /etc/systemd/system/necromancer.service
