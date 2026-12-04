@@ -1,0 +1,22 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Paper, notebook or run
+      description: A DOI, repository URL or run id, if it applies.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste only the relevant lines. Remove any key or token first.
+      render: shell
