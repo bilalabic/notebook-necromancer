@@ -449,6 +449,7 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
     await expect(page.getByRole("heading", { level: 1, name: "Your pulse board" })).toBeVisible();
 
     const rows = page.locator("table tbody tr");
+    await expect(rows.first()).toBeVisible();
     const rowCount = await rows.count();
     expect(rowCount).toBeGreaterThanOrEqual(5);
 
@@ -520,35 +521,43 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
     await page.goto("/board");
 
     const rows = page.locator("table tbody tr");
+    await expect(rows.first()).toBeVisible();
     expect(await rows.count()).toBeGreaterThanOrEqual(5);
 
     // Filter by status label chip.
-    await page
-      .getByRole("navigation", { name: "Filter by label" })
-      .getByRole("link", { name: /Reproducible with a tested fix/ })
-      .click();
+    const labelNav = page.getByRole("navigation", { name: "Filter by label" });
+    await labelNav.getByRole("link", { name: /Reproducible with a tested fix/ }).click();
+    await expect(page).toHaveURL(/label=fix/);
     await expect(page.locator("table")).toContainText(TITLES.fixed);
     await expect(page.locator("table")).not.toContainText(TITLES.repro);
     await expect(page.locator("table")).not.toContainText(TITLES.unrepFailed);
     await expect(page.locator("table")).not.toContainText(TITLES.unavailable);
     await expect(page.locator("table")).not.toContainText(TITLES.unchecked);
 
-    // Reset back to full board, then filter by dedicated target (exact count = 2).
-    await page
-      .getByRole("navigation", { name: "Filter by label" })
-      .getByRole("link", { name: /All papers/ })
-      .click();
+    // Reset back to full board and wait for the client-side navigation to clear the hidden label
+    // input before submitting the target filter form (avoids submitting stale label=fix).
+    const allPapersLink = labelNav.getByRole("link", { name: /All papers/ });
+    await allPapersLink.click();
+    await expect(allPapersLink).toHaveAttribute("aria-current", "true");
+    await expect(page.locator('form[action="/board"] input[name="label"]')).toHaveCount(0);
+
     await page.getByLabel("Target", { exact: true }).selectOption(FIXTURE.secondOwnerTargetId);
     await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page).toHaveURL(new RegExp(`target=${FIXTURE.secondOwnerTargetId}`));
     await expect(rows).toHaveCount(2);
     await expect(page.locator("table")).toContainText(TITLES.unavailable);
     await expect(page.locator("table")).toContainText(TITLES.unchecked);
 
     // Filter by target + verification level (Level 2 inside target 1 -> exact count = 1).
-    await page.getByRole("link", { name: "Reset filters" }).click();
+    const resetLink = page.getByRole("link", { name: "Reset filters" });
+    await resetLink.click();
+    await expect(page).toHaveURL(/\/board$/);
+    await expect(resetLink).toHaveCount(0);
+
     await page.getByLabel("Target", { exact: true }).selectOption(FIXTURE.firstOwnerTargetId);
     await page.getByLabel("Verification level", { exact: true }).selectOption("2");
     await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page).toHaveURL(new RegExp(`target=${FIXTURE.firstOwnerTargetId}.*level=2`));
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText(TITLES.repro);
 
@@ -556,6 +565,7 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
     await page.getByLabel("Verification level", { exact: true }).selectOption("all");
     await page.getByLabel("Open findings", { exact: true }).selectOption("open");
     await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page).toHaveURL(/findings=open/);
     await expect(rows).toHaveCount(2);
     await expect(page.locator("table")).toContainText(TITLES.fixed);
     await expect(page.locator("table")).toContainText(TITLES.unrepFailed);
@@ -563,6 +573,7 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
 
     await page.getByLabel("Open findings", { exact: true }).selectOption("none");
     await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page).toHaveURL(/findings=none/);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText(TITLES.repro);
   });
