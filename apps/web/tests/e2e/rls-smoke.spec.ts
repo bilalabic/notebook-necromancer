@@ -55,11 +55,28 @@ function findSupabaseDbContainer(): string | null {
   return cachedDockerContainer;
 }
 
-function runSql(statement: string): PsqlResult {
-  const dbUrl =
+function resolvedDbUrl(): string {
+  return (
     process.env.SUPABASE_DB_URL ??
     process.env.DB_URL ??
-    "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+    "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+  );
+}
+
+function localSupabaseAdminUrl(dbUrl: string): string | null {
+  try {
+    const parsed = new URL(dbUrl);
+    const isLocalHost = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+    if (!isLocalHost || parsed.username !== "postgres") return null;
+    parsed.username = "supabase_admin";
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function runSql(statement: string, dbUrlOverride?: string, dockerUser = "postgres"): PsqlResult {
+  const dbUrl = dbUrlOverride ?? resolvedDbUrl();
   const psqlArgs = ["-v", "ON_ERROR_STOP=1", "-Atq", "-X", "-f", "-"];
 
   try {
@@ -90,7 +107,7 @@ function runSql(statement: string): PsqlResult {
   try {
     const stdout = execFileSync(
       "docker",
-      ["exec", "-i", container, "psql", "-U", "postgres", "-d", "postgres", ...psqlArgs],
+      ["exec", "-i", container, "psql", "-U", dockerUser, "-d", "postgres", ...psqlArgs],
       {
         input: `${statement}\n`,
         encoding: "utf8",
@@ -468,6 +485,43 @@ test.describe("Covers web-panel R4, R8.8, R16.3: RLS isolation, target writes an
   });
 });
 
+const SAFE_PG_IDENT = /^[a-z_][a-z0-9_]*$/;
+
+/**
+ * Execute a read/write statement inside a rolled-back transaction as a specific Postgres role.
+ * On Postgres 16+ (including supabase/postgres where `postgres` is non-superuser), `SET LOCAL ROLE`
+ * requires the `SET` membership option on the target role. Granting it with `INHERIT FALSE, SET TRUE`
+ * via an explicit grantee identifier inside the rolled-back transaction leaves no catalog changes
+ * behind and never uses `GRANT ... TO CURRENT_USER`. When a local Supabase stack created the role as
+ * `supabase_admin` (so `postgres` lacks `ADMIN OPTION`), retries `SET LOCAL ROLE` through the local
+ * `supabase_admin` connection while still executing the test statement strictly as `role`.
+ */
+function runAsRole(role: string, query: string, preamble = ""): PsqlResult {
+  if (!SAFE_PG_IDENT.test(role)) {
+    throw new Error(`Invalid Postgres role name: ${role}`);
+  }
+  const grantSetOption =
+    "DO $$ DECLARE v_user name := current_user; " +
+    `BEGIN IF NOT pg_has_role(v_user, '${role}', 'SET') THEN ` +
+    `EXECUTE format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE', '${role}', v_user); ` +
+    "END IF; END $$; ";
+  const primary = runSql(
+    `BEGIN; ${grantSetOption}${preamble}SET LOCAL ROLE ${role}; ${query} ROLLBACK;`,
+  );
+  if (primary.ok || !/permission denied to (?:grant|set) role/i.test(primary.stderr)) {
+    return primary;
+  }
+  const adminUrl = localSupabaseAdminUrl(resolvedDbUrl());
+  if (!adminUrl) {
+    return primary;
+  }
+  return runSql(
+    `BEGIN; ${preamble}SET LOCAL ROLE ${role}; ${query} ROLLBACK;`,
+    adminUrl,
+    "supabase_admin",
+  );
+}
+
 test.describe("Covers web-panel R4, R8.8, R16.3: engine-role column grants, verifier isolation and Realtime", () => {
   test("necro_reporter selects only the granted columns on targets and journal_spaces and reads channel_destinations", () => {
     const allowedTargetCols = runSql(
@@ -488,43 +542,38 @@ test.describe("Covers web-panel R4, R8.8, R16.3: engine-role column grants, veri
     expect(allowedSpaceCols.ok, allowedSpaceCols.stderr).toBe(true);
     expect(allowedSpaceCols.stdout).toBe("channel,destination_id,id,name");
 
-    const reporterTargetRead = runSql(
-      "BEGIN; SET LOCAL ROLE necro_reporter; " +
-        `SELECT id, channel, destination_id, journal_space_id FROM public.targets WHERE id = '${SEED_PANEL.ownerPaperTargetId}'; ` +
-        "ROLLBACK;",
+    const reporterTargetRead = runAsRole(
+      "necro_reporter",
+      `SELECT id, channel, destination_id, journal_space_id FROM public.targets WHERE id = '${SEED_PANEL.ownerPaperTargetId}';`,
     );
     expect(reporterTargetRead.ok, reporterTargetRead.stderr).toBe(true);
     expect(reporterTargetRead.stdout).toContain(SEED_PANEL.ownerPaperTargetId);
     expect(reporterTargetRead.stdout).toContain(SEED_PANEL.ownerDestinationId);
 
-    const reporterForbiddenTargetCol = runSql(
-      "BEGIN; SET LOCAL ROLE necro_reporter; " +
-        "SELECT owner_id FROM public.targets LIMIT 1; " +
-        "ROLLBACK;",
+    const reporterForbiddenTargetCol = runAsRole(
+      "necro_reporter",
+      "SELECT owner_id FROM public.targets LIMIT 1;",
     );
     expect(reporterForbiddenTargetCol.ok).toBe(false);
-    expect(reporterForbiddenTargetCol.stderr).toMatch(/permission denied/i);
+    expect(reporterForbiddenTargetCol.stderr).toMatch(/permission denied for (table|relation)/i);
 
-    const reporterSpaceRead = runSql(
-      "BEGIN; SET LOCAL ROLE necro_reporter; " +
-        `SELECT id, name, channel, destination_id FROM public.journal_spaces WHERE id = '${SEED_PANEL.journalSpaceId}'; ` +
-        "ROLLBACK;",
+    const reporterSpaceRead = runAsRole(
+      "necro_reporter",
+      `SELECT id, name, channel, destination_id FROM public.journal_spaces WHERE id = '${SEED_PANEL.journalSpaceId}';`,
     );
     expect(reporterSpaceRead.ok, reporterSpaceRead.stderr).toBe(true);
     expect(reporterSpaceRead.stdout).toContain(SEED_PANEL.journalSpaceId);
 
-    const reporterForbiddenSpaceCol = runSql(
-      "BEGIN; SET LOCAL ROLE necro_reporter; " +
-        "SELECT intake_owner_id FROM public.journal_spaces LIMIT 1; " +
-        "ROLLBACK;",
+    const reporterForbiddenSpaceCol = runAsRole(
+      "necro_reporter",
+      "SELECT intake_owner_id FROM public.journal_spaces LIMIT 1;",
     );
     expect(reporterForbiddenSpaceCol.ok).toBe(false);
-    expect(reporterForbiddenSpaceCol.stderr).toMatch(/permission denied/i);
+    expect(reporterForbiddenSpaceCol.stderr).toMatch(/permission denied for (table|relation)/i);
 
-    const reporterDestRead = runSql(
-      "BEGIN; SET LOCAL ROLE necro_reporter; " +
-        `SELECT channel, value FROM public.channel_destinations WHERE id = '${SEED_PANEL.ownerDestinationId}'; ` +
-        "ROLLBACK;",
+    const reporterDestRead = runAsRole(
+      "necro_reporter",
+      `SELECT channel, value FROM public.channel_destinations WHERE id = '${SEED_PANEL.ownerDestinationId}';`,
     );
     expect(reporterDestRead.ok, reporterDestRead.stderr).toBe(true);
     expect(reporterDestRead.stdout).toContain("SyntheticToken1234");
@@ -534,50 +583,45 @@ test.describe("Covers web-panel R4, R8.8, R16.3: engine-role column grants, veri
     const editor = seedUserOf("editor");
 
     // necro_scheduler sees only submission targets directly and can insert submission targets.
-    const schedTargets = runSql(
-      "BEGIN; SET LOCAL ROLE necro_scheduler; " +
-        "SELECT count(*) FILTER (WHERE journal_space_id IS NULL), count(*) FILTER (WHERE journal_space_id IS NOT NULL) " +
-        "FROM public.targets; " +
-        "ROLLBACK;",
+    const schedTargets = runAsRole(
+      "necro_scheduler",
+      "SELECT count(*) FILTER (WHERE journal_space_id IS NULL), count(*) FILTER (WHERE journal_space_id IS NOT NULL) " +
+        "FROM public.targets;",
     );
     expect(schedTargets.ok, schedTargets.stderr).toBe(true);
     const [nonSubCount, subCount] = schedTargets.stdout.split("\n").pop()!.split("|").map(Number);
     expect(nonSubCount).toBe(0);
     expect(subCount).toBeGreaterThanOrEqual(1);
 
-    const schedInsertSubmission = runSql(
-      "BEGIN; SET LOCAL ROLE necro_scheduler; " +
-        "INSERT INTO public.targets (owner_id, type, identifier, journal_space_id, submission_id) " +
+    const schedInsertSubmission = runAsRole(
+      "necro_scheduler",
+      "INSERT INTO public.targets (owner_id, type, identifier, journal_space_id, submission_id) " +
         `VALUES ('${editor.id}', 'paper', 'SUB-SMOKE-TEST', '${SEED_PANEL.journalSpaceId}', 'SUB-SMOKE-TEST') ` +
-        "RETURNING confidential; " +
-        "ROLLBACK;",
+        "RETURNING confidential;",
     );
     expect(schedInsertSubmission.ok, schedInsertSubmission.stderr).toBe(true);
     expect(schedInsertSubmission.stdout).toContain("t");
 
-    const schedInsertPublicDenied = runSql(
-      "BEGIN; SET LOCAL ROLE necro_scheduler; " +
-        "INSERT INTO public.targets (owner_id, type, identifier) " +
-        `VALUES ('${editor.id}', 'paper', '10.0000/sched-denied'); ` +
-        "ROLLBACK;",
+    const schedInsertPublicDenied = runAsRole(
+      "necro_scheduler",
+      "INSERT INTO public.targets (owner_id, type, identifier) " +
+        `VALUES ('${editor.id}', 'paper', '10.0000/sched-denied');`,
     );
     expect(schedInsertPublicDenied.ok).toBe(false);
     expect(schedInsertPublicDenied.stderr).toMatch(/row-level security policy/i);
 
-    const schedSpaces = runSql(
-      "BEGIN; SET LOCAL ROLE necro_scheduler; " +
-        `SELECT count(*) FROM public.journal_spaces WHERE id = '${SEED_PANEL.journalSpaceId}'; ` +
-        "ROLLBACK;",
+    const schedSpaces = runAsRole(
+      "necro_scheduler",
+      `SELECT count(*) FROM public.journal_spaces WHERE id = '${SEED_PANEL.journalSpaceId}';`,
     );
     expect(schedSpaces.ok, schedSpaces.stderr).toBe(true);
     expect(schedSpaces.stdout.split("\n").pop()).toBe("1");
 
     // necro_resolver reads targets and subunit_approvals.
-    const resolverRead = runSql(
-      "BEGIN; SET LOCAL ROLE necro_resolver; " +
-        `SELECT (SELECT count(*) FROM public.targets WHERE id = '${SEED_PANEL.ownerSubunitTargetId}'), ` +
-        `(SELECT count(*) FROM public.subunit_approvals WHERE target_id = '${SEED_PANEL.ownerSubunitTargetId}'); ` +
-        "ROLLBACK;",
+    const resolverRead = runAsRole(
+      "necro_resolver",
+      `SELECT (SELECT count(*) FROM public.targets WHERE id = '${SEED_PANEL.ownerSubunitTargetId}'), ` +
+        `(SELECT count(*) FROM public.subunit_approvals WHERE target_id = '${SEED_PANEL.ownerSubunitTargetId}');`,
     );
     expect(resolverRead.ok, resolverRead.stderr).toBe(true);
     expect(resolverRead.stdout.split("\n").pop()).toBe("1|1");
@@ -608,13 +652,11 @@ test.describe("Covers web-panel R4, R8.8, R16.3: engine-role column grants, veri
     // owns_channel_destination enforces destination ownership for targets_insert_authenticated without
     // exposing channel_destinations rows to authenticated (R4.11, R8.8).
     const owner = seedUserOf("owner");
-    const destOwnership = runSql(
-      "BEGIN; " +
-        `SELECT set_config('request.jwt.claims', '{"sub":"${owner.id}","role":"authenticated"}', true); ` +
-        "SET LOCAL ROLE authenticated; " +
-        `SELECT public.owns_channel_destination('${SEED_PANEL.ownerDestinationId}'), ` +
-        `public.owns_channel_destination('${SEED_PANEL.editorDestinationId}'); ` +
-        "ROLLBACK;",
+    const destOwnership = runAsRole(
+      "authenticated",
+      `SELECT public.owns_channel_destination('${SEED_PANEL.ownerDestinationId}'), ` +
+        `public.owns_channel_destination('${SEED_PANEL.editorDestinationId}');`,
+      `SELECT set_config('request.jwt.claims', '{"sub":"${owner.id}","role":"authenticated"}', true); `,
     );
     expect(destOwnership.ok, destOwnership.stderr).toBe(true);
     expect(destOwnership.stdout.split("\n").pop()).toBe("t|f");

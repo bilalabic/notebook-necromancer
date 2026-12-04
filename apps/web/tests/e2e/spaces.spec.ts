@@ -36,24 +36,27 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
     const okTitle = `Synthetic Confidential Manuscript ${suffix}`;
 
     try {
-      const targetInsert = await admin.from("targets").insert([
-        {
-          id: okTargetId,
-          owner_id: editor.id,
-          type: "paper",
-          identifier: okSubId,
-          journal_space_id: SEED_PANEL.journalSpaceId,
-          submission_id: okSubId,
-        },
-        {
-          id: failedTargetId,
-          owner_id: editor.id,
-          type: "paper",
-          identifier: failedSubId,
-          journal_space_id: SEED_PANEL.journalSpaceId,
-          submission_id: failedSubId,
-        },
-      ]);
+      const targetInsert = await admin.from("targets").insert(
+        [
+          {
+            id: okTargetId,
+            owner_id: editor.id,
+            type: "paper",
+            identifier: okSubId,
+            journal_space_id: SEED_PANEL.journalSpaceId,
+            submission_id: okSubId,
+          },
+          {
+            id: failedTargetId,
+            owner_id: editor.id,
+            type: "paper",
+            identifier: failedSubId,
+            journal_space_id: SEED_PANEL.journalSpaceId,
+            submission_id: failedSubId,
+          },
+        ],
+        { defaultToNull: false },
+      );
       expect(targetInsert.error).toBeNull();
 
       const paperInsert = await admin.from("papers").insert({
@@ -70,70 +73,82 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
       });
       expect(linkInsert.error).toBeNull();
 
-      const jobsInsert = await admin.from("jobs").insert([
-        {
-          id: okJobId,
-          kind: "code_pulse",
-          phase: "closed",
-          status: "done",
-          target_id: okTargetId,
-          paper_id: okPaperId,
-          run_id: okRunId,
-          journal_space_id: SEED_PANEL.journalSpaceId,
-          request_source: "submission",
-          requested_level: 2,
-          confidential: true,
-          requesting_account: editor.id,
-          priority: 10,
-        },
-        {
-          id: failedJobId,
-          kind: "code_pulse",
-          phase: "closed",
-          status: "check_failed",
-          target_id: failedTargetId,
-          run_id: failedRunId,
-          journal_space_id: SEED_PANEL.journalSpaceId,
-          request_source: "submission",
-          requested_level: 1,
-          confidential: true,
-          requesting_account: editor.id,
-          priority: 10,
-          updated_at: "2026-12-03T11:30:00Z",
-        },
-      ]);
+      const jobsInsert = await admin.from("jobs").insert(
+        [
+          {
+            id: okJobId,
+            kind: "code_pulse",
+            phase: "closed",
+            status: "done",
+            target_id: okTargetId,
+            paper_id: okPaperId,
+            run_id: okRunId,
+            journal_space_id: SEED_PANEL.journalSpaceId,
+            request_source: "submission",
+            requested_level: 2,
+            confidential: true,
+            requesting_account: editor.id,
+            priority: 10,
+            payload: {},
+            updated_at: "2026-12-04T09:00:00Z",
+          },
+          {
+            id: failedJobId,
+            kind: "code_pulse",
+            phase: "closed",
+            status: "check_failed",
+            target_id: failedTargetId,
+            paper_id: null,
+            run_id: failedRunId,
+            journal_space_id: SEED_PANEL.journalSpaceId,
+            request_source: "submission",
+            requested_level: 1,
+            confidential: true,
+            requesting_account: editor.id,
+            priority: 10,
+            payload: {},
+            updated_at: "2026-12-03T11:30:00Z",
+          },
+        ],
+        { defaultToNull: false },
+      );
       expect(jobsInsert.error).toBeNull();
 
-      const runsInsert = await admin.from("runs").insert([
-        {
-          id: okRunId,
-          paper_id: okPaperId,
-          job_id: okJobId,
-          target_id: okTargetId,
-          journal_space_id: SEED_PANEL.journalSpaceId,
-          run_type: "code_pulse",
-          requested_level: 2,
-          achieved_level: 2,
-          stage: "reported",
-          confidential: true,
-          outcome: "working",
-          closed_reason: "reported",
-        },
-        {
-          id: failedRunId,
-          paper_id: null,
-          job_id: failedJobId,
-          target_id: failedTargetId,
-          journal_space_id: SEED_PANEL.journalSpaceId,
-          run_type: "code_pulse",
-          requested_level: 1,
-          stage: "queued",
-          confidential: true,
-          outcome: null,
-          closed_reason: "check_failed",
-          failed_at: "2026-12-03T11:30:00Z",
-        },
-      ]);
+      const runsInsert = await admin.from("runs").insert(
+        [
+          {
+            id: okRunId,
+            paper_id: okPaperId,
+            job_id: okJobId,
+            target_id: okTargetId,
+            journal_space_id: SEED_PANEL.journalSpaceId,
+            run_type: "code_pulse",
+            requested_level: 2,
+            achieved_level: 2,
+            stage: "reported",
+            confidential: true,
+            outcome: "working",
+            closed_reason: "reported",
+            failed_at: null,
+          },
+          {
+            id: failedRunId,
+            paper_id: null,
+            job_id: failedJobId,
+            target_id: failedTargetId,
+            journal_space_id: SEED_PANEL.journalSpaceId,
+            run_type: "code_pulse",
+            requested_level: 1,
+            achieved_level: null,
+            stage: "queued",
+            confidential: true,
+            outcome: null,
+            closed_reason: "check_failed",
+            failed_at: "2026-12-03T11:30:00Z",
+          },
+        ],
+        { defaultToNull: false },
+      );
       expect(runsInsert.error).toBeNull();
 
       const reportInsert = await admin.from("reports").insert({
@@ -169,16 +184,18 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
       ).toBeVisible();
 
       // Reported confidential submission shows submission ID, title, run state and report link.
-      await expect(page.getByText(okSubId)).toBeVisible();
-      await expect(page.getByText(okTitle)).toBeVisible();
-      await expect(page.getByRole("link", { name: "Open report" }).first()).toHaveAttribute(
+      const okRow = page.locator("tr", { hasText: okSubId });
+      await expect(okRow).toBeVisible();
+      await expect(okRow).toContainText(okTitle);
+      await expect(okRow.getByRole("link", { name: "Open report" })).toHaveAttribute(
         "href",
         `/reports/${reportId}`,
       );
 
       // Failed submission shows "Check failed on <date>" verbatim (R16.8).
-      await expect(page.getByText(failedSubId)).toBeVisible();
-      await expect(page.getByText("Check failed on 2026-12-03")).toBeVisible();
+      const failedRow = page.locator("tr", { hasText: failedSubId });
+      await expect(failedRow).toBeVisible();
+      await expect(failedRow).toContainText("Check failed on 2026-12-03");
 
       // Confidential space never renders public status labels.
       const submissionsTableText = await page.locator("table").innerText();
@@ -320,14 +337,20 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
       await page.getByRole("radio", { name: "Discord" }).click();
       await page.getByLabel("Discord webhook address").fill("http://evil.example/hook");
       await page.getByRole("button", { name: "Save notification channel" }).click();
-      await expect(page.getByText(/discord\.com\/api\/webhooks/i)).toBeVisible();
+      await expect(page.getByLabel("Discord webhook address")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      await expect(page.locator("p[id$='-destination-error']")).toContainText(
+        /Enter a Discord webhook URL on https:\/\/discord\.com\/api\/webhooks\//i,
+      );
 
       // Valid Discord webhook is saved via admin client and masked to its last 4 chars.
       const discordWebhook =
         "https://discord.com/api/webhooks/123456789012345678/SyntheticSpaceSecret4321";
       await page.getByLabel("Discord webhook address").fill(discordWebhook);
       await page.getByRole("button", { name: "Save notification channel" }).click();
-      await expect(page.getByText("Notification channel saved.")).toBeVisible();
+      await expect(page.getByText("Notification channel saved.", { exact: true })).toBeVisible();
 
       await page.reload();
       await expect(page.getByText("4321").first()).toBeVisible();

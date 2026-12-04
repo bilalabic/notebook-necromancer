@@ -68,35 +68,38 @@ test.describe("Covers web-panel R11: report sections (claims, environment, links
     const missingEmptyPaperId = randomUUID();
     const missingEmptyDoi = `10.0000/report-sections-dm2-${missingEmptyPaperId.slice(0, 8)}`;
 
-    const paperInserts = await admin.from("papers").insert([
-      {
-        id: fullPaperId,
-        doi: fullDoi,
-        title: "Synthetic Full Section Verification Study",
-        publication_date: "2024-08-19",
-        publication_date_precision: "day",
-        publication_date_source: "journal",
-        confidential: false,
-      },
-      {
-        id: missingClaimsPaperId,
-        doi: missingClaimsDoi,
-        title: "Synthetic Unavailable Dataset Study",
-        publication_date: "2024-03-11",
-        publication_date_precision: "day",
-        publication_date_source: "preprint",
-        confidential: false,
-      },
-      {
-        id: missingEmptyPaperId,
-        doi: missingEmptyDoi,
-        title: "Synthetic Empty Claims Missing Study",
-        publication_date: "2024-02-05",
-        publication_date_precision: "day",
-        publication_date_source: "preprint",
-        confidential: false,
-      },
-    ]);
+    const paperInserts = await admin.from("papers").insert(
+      [
+        {
+          id: fullPaperId,
+          doi: fullDoi,
+          title: "Synthetic Full Section Verification Study",
+          publication_date: "2024-08-19",
+          publication_date_precision: "day",
+          publication_date_source: "journal",
+          confidential: false,
+        },
+        {
+          id: missingClaimsPaperId,
+          doi: missingClaimsDoi,
+          title: "Synthetic Unavailable Dataset Study",
+          publication_date: "2024-03-11",
+          publication_date_precision: "day",
+          publication_date_source: "preprint",
+          confidential: false,
+        },
+        {
+          id: missingEmptyPaperId,
+          doi: missingEmptyDoi,
+          title: "Synthetic Empty Claims Missing Study",
+          publication_date: "2024-02-05",
+          publication_date_precision: "day",
+          publication_date_source: "preprint",
+          confidential: false,
+        },
+      ],
+      { defaultToNull: false },
+    );
     expect(paperInserts.error).toBeNull();
     seeded.paperIds.push(fullPaperId, missingClaimsPaperId, missingEmptyPaperId);
 
@@ -105,7 +108,9 @@ test.describe("Covers web-panel R11: report sections (claims, environment, links
       { target_id: SEED_PANEL.ownerPaperTargetId, paper_id: missingClaimsPaperId },
       { target_id: SEED_PANEL.ownerPaperTargetId, paper_id: missingEmptyPaperId },
     ];
-    const tpInsert = await admin.from("target_papers").insert(linksToInsert);
+    const tpInsert = await admin
+      .from("target_papers")
+      .insert(linksToInsert, { defaultToNull: false });
     expect(tpInsert.error).toBeNull();
     seeded.targetPaperLinks.push(...linksToInsert);
 
@@ -113,53 +118,56 @@ test.describe("Covers web-panel R11: report sections (claims, environment, links
     const missingClaimsRunId = randomUUID();
     const missingEmptyRunId = randomUUID();
 
-    const runInserts = await admin.from("runs").insert([
-      {
-        id: fullRunId,
-        paper_id: fullPaperId,
-        job_id: randomUUID(),
-        target_id: SEED_PANEL.ownerPaperTargetId,
-        run_type: "code_pulse",
-        requested_level: 2,
-        achieved_level: 2,
-        stage: "reported",
-        confidential: false,
-        outcome: "working",
-        reason_code: "critical_cells_ok",
-        closed_reason: "reported",
-        closed_at: "2026-12-03T11:30:00Z",
-      },
-      {
-        id: missingClaimsRunId,
-        paper_id: missingClaimsPaperId,
-        job_id: randomUUID(),
-        target_id: SEED_PANEL.ownerPaperTargetId,
-        run_type: "code_pulse",
-        requested_level: 2,
-        achieved_level: 0,
-        stage: "reported",
-        confidential: false,
-        outcome: "data_missing",
-        reason_code: "data_unavailable",
-        closed_reason: "reported",
-        closed_at: "2026-12-03T09:00:00Z",
-      },
-      {
-        id: missingEmptyRunId,
-        paper_id: missingEmptyPaperId,
-        job_id: randomUUID(),
-        target_id: SEED_PANEL.ownerPaperTargetId,
-        run_type: "code_pulse",
-        requested_level: 1,
-        achieved_level: 0,
-        stage: "reported",
-        confidential: false,
-        outcome: "data_missing",
-        reason_code: "code_link_missing",
-        closed_reason: "reported",
-        closed_at: "2026-12-03T08:00:00Z",
-      },
-    ]);
+    const runInserts = await admin.from("runs").insert(
+      [
+        {
+          id: fullRunId,
+          paper_id: fullPaperId,
+          job_id: randomUUID(),
+          target_id: SEED_PANEL.ownerPaperTargetId,
+          run_type: "code_pulse",
+          requested_level: 2,
+          achieved_level: 2,
+          stage: "reported",
+          confidential: false,
+          outcome: "working",
+          reason_code: "critical_cells_ok",
+          closed_reason: "reported",
+          closed_at: "2026-12-03T11:30:00Z",
+        },
+        {
+          id: missingClaimsRunId,
+          paper_id: missingClaimsPaperId,
+          job_id: randomUUID(),
+          target_id: SEED_PANEL.ownerPaperTargetId,
+          run_type: "code_pulse",
+          requested_level: 2,
+          achieved_level: 0,
+          stage: "reported",
+          confidential: false,
+          outcome: "data_missing",
+          reason_code: "data_unavailable",
+          closed_reason: "reported",
+          closed_at: "2026-12-03T09:00:00Z",
+        },
+        {
+          id: missingEmptyRunId,
+          paper_id: missingEmptyPaperId,
+          job_id: randomUUID(),
+          target_id: SEED_PANEL.ownerPaperTargetId,
+          run_type: "code_pulse",
+          requested_level: 1,
+          achieved_level: 0,
+          stage: "reported",
+          confidential: false,
+          outcome: "data_missing",
+          reason_code: "code_link_missing",
+          closed_reason: "reported",
+          closed_at: "2026-12-03T08:00:00Z",
+        },
+      ],
+      { defaultToNull: false },
+    );
     expect(runInserts.error).toBeNull();
     seeded.runIds.push(fullRunId, missingClaimsRunId, missingEmptyRunId);
 
@@ -508,56 +516,59 @@ test.describe("Covers web-panel R11: report sections (claims, environment, links
       resurrection_spec_id: null,
     };
 
-    const reportInserts = await admin.from("reports").insert([
-      {
-        id: fullReportId,
-        run_id: fullRunId,
-        paper_id: fullPaperId,
-        run_type: "code_pulse",
-        schema_version: 1,
-        report: fullReportJson,
-        overall_status: "working",
-        reason_code: "critical_cells_ok",
-        public_label: "Reproducible",
-        achieved_level: 2,
-        confidential: false,
-        checked_at: "2026-12-03T11:30:00Z",
-        pdf_state: "none",
-        pdf_key: null,
-      },
-      {
-        id: dataMissingWithClaimsReportId,
-        run_id: missingClaimsRunId,
-        paper_id: missingClaimsPaperId,
-        run_type: "code_pulse",
-        schema_version: 1,
-        report: dataMissingWithClaimsJson,
-        overall_status: "data_missing",
-        reason_code: "data_unavailable",
-        public_label: "Code or data unavailable",
-        achieved_level: 0,
-        confidential: false,
-        checked_at: "2026-12-03T09:00:00Z",
-        pdf_state: "none",
-        pdf_key: null,
-      },
-      {
-        id: dataMissingEmptyClaimsReportId,
-        run_id: missingEmptyRunId,
-        paper_id: missingEmptyPaperId,
-        run_type: "code_pulse",
-        schema_version: 1,
-        report: dataMissingEmptyClaimsJson,
-        overall_status: "data_missing",
-        reason_code: "code_link_missing",
-        public_label: "Code or data unavailable",
-        achieved_level: 0,
-        confidential: false,
-        checked_at: "2026-12-03T08:00:00Z",
-        pdf_state: "none",
-        pdf_key: null,
-      },
-    ]);
+    const reportInserts = await admin.from("reports").insert(
+      [
+        {
+          id: fullReportId,
+          run_id: fullRunId,
+          paper_id: fullPaperId,
+          run_type: "code_pulse",
+          schema_version: 1,
+          report: fullReportJson,
+          overall_status: "working",
+          reason_code: "critical_cells_ok",
+          public_label: "Reproducible",
+          achieved_level: 2,
+          confidential: false,
+          checked_at: "2026-12-03T11:30:00Z",
+          pdf_state: "pending",
+          pdf_key: null,
+        },
+        {
+          id: dataMissingWithClaimsReportId,
+          run_id: missingClaimsRunId,
+          paper_id: missingClaimsPaperId,
+          run_type: "code_pulse",
+          schema_version: 1,
+          report: dataMissingWithClaimsJson,
+          overall_status: "data_missing",
+          reason_code: "data_unavailable",
+          public_label: "Code or data unavailable",
+          achieved_level: 0,
+          confidential: false,
+          checked_at: "2026-12-03T09:00:00Z",
+          pdf_state: "pending",
+          pdf_key: null,
+        },
+        {
+          id: dataMissingEmptyClaimsReportId,
+          run_id: missingEmptyRunId,
+          paper_id: missingEmptyPaperId,
+          run_type: "code_pulse",
+          schema_version: 1,
+          report: dataMissingEmptyClaimsJson,
+          overall_status: "data_missing",
+          reason_code: "code_link_missing",
+          public_label: "Code or data unavailable",
+          achieved_level: 0,
+          confidential: false,
+          checked_at: "2026-12-03T08:00:00Z",
+          pdf_state: "pending",
+          pdf_key: null,
+        },
+      ],
+      { defaultToNull: false },
+    );
     expect(reportInserts.error).toBeNull();
     seeded.reportIds.push(
       fullReportId,
