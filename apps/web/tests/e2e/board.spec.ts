@@ -538,7 +538,7 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
       .getByRole("navigation", { name: "Filter by label" })
       .getByRole("link", { name: /All papers/ })
       .click();
-    await page.getByLabel("Target").selectOption(FIXTURE.secondOwnerTargetId);
+    await page.getByLabel("Target", { exact: true }).selectOption(FIXTURE.secondOwnerTargetId);
     await page.getByRole("button", { name: "Apply filters" }).click();
     await expect(rows).toHaveCount(2);
     await expect(page.locator("table")).toContainText(TITLES.unavailable);
@@ -546,22 +546,22 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
 
     // Filter by target + verification level (Level 2 inside target 1 -> exact count = 1).
     await page.getByRole("link", { name: "Reset filters" }).click();
-    await page.getByLabel("Target").selectOption(FIXTURE.firstOwnerTargetId);
-    await page.getByLabel("Verification level").selectOption("2");
+    await page.getByLabel("Target", { exact: true }).selectOption(FIXTURE.firstOwnerTargetId);
+    await page.getByLabel("Verification level", { exact: true }).selectOption("2");
     await page.getByRole("button", { name: "Apply filters" }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText(TITLES.repro);
 
     // Filter by open findings inside target 1 (Has open findings -> Beta, Gamma; No open findings -> Alpha).
-    await page.getByLabel("Verification level").selectOption("all");
-    await page.getByLabel("Open findings").selectOption("open");
+    await page.getByLabel("Verification level", { exact: true }).selectOption("all");
+    await page.getByLabel("Open findings", { exact: true }).selectOption("open");
     await page.getByRole("button", { name: "Apply filters" }).click();
     await expect(rows).toHaveCount(2);
     await expect(page.locator("table")).toContainText(TITLES.fixed);
     await expect(page.locator("table")).toContainText(TITLES.unrepFailed);
     await expect(page.locator("table")).not.toContainText(TITLES.repro);
 
-    await page.getByLabel("Open findings").selectOption("none");
+    await page.getByLabel("Open findings", { exact: true }).selectOption("none");
     await page.getByRole("button", { name: "Apply filters" }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText(TITLES.repro);

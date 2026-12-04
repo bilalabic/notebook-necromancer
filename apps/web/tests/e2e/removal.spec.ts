@@ -202,7 +202,12 @@ test.describe("Covers web-panel R10: removal requests and operator review", () =
         await page.getByLabel("E-mail address").fill(email);
         await page.getByRole("button", { name: "Send request" }).click();
         await expect(page.getByRole("dialog")).toContainText("operator reviews it");
-        await page.getByRole("button", { name: "Close" }).click();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Close", exact: true })
+          .first()
+          .click();
+        await expect(page.getByRole("dialog")).toBeHidden();
       }
     } finally {
       await visitorContext.close();
@@ -257,7 +262,12 @@ test.describe("Covers web-panel R10: removal requests and operator review", () =
         await page.getByLabel("E-mail address").fill(`rate-${attempt}@example.test`);
         await page.getByRole("button", { name: "Send request" }).click();
         await expect(page.getByRole("dialog")).toContainText("operator reviews it");
-        await page.getByRole("button", { name: "Close" }).click();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Close", exact: true })
+          .first()
+          .click();
+        await expect(page.getByRole("dialog")).toBeHidden();
       }
 
       await page.getByRole("button", { name: "Request removal" }).click();

@@ -106,7 +106,9 @@ test.describe("Covers web-panel R1, R6: add paper and person targets", () => {
       // Intake slip shows no resolved value before the job writes one.
       const input = page.getByLabel("DOI, arXiv ID or notebook link");
       await input.fill(paperInputs[0].input);
-      await expect(page.getByText("Assigned once the engine resolves the identifier")).toBeVisible();
+      await expect(
+        page.getByText("Assigned once the engine resolves the identifier", { exact: true }),
+      ).toBeVisible();
       await expect(page.getByText("Empty until resolved").first()).toBeVisible();
 
       // R6.5: invalid paper input shows inline error and creates no target.
@@ -176,7 +178,7 @@ test.describe("Covers web-panel R1, R6: add paper and person targets", () => {
       await page.getByRole("tab", { name: "Person", exact: true }).click();
       await page.getByLabel("ORCID iD, GitHub profile or name").fill("0000-0002-1825-0098");
       await page.getByRole("button", { name: "Add target" }).click();
-      await expect(page.getByText(/last character does not match/)).toBeVisible();
+      await expect(page.getByText(/Problem:.*last character does not match/)).toBeVisible();
 
       for (const item of personInputs) {
         await page.goto("/targets/new");

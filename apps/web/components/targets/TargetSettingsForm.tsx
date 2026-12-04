@@ -4,7 +4,6 @@ import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 
 import type {
-  PaperCheckRequestType,
   PaperCheckState,
   TargetSettingsState,
 } from "@/app/targets/[id]/actions";
@@ -400,21 +399,16 @@ export function PaperCheckActions({
   action,
 }: PaperCheckActionsProps) {
   const [state, formAction, pending] = useActionState(action, IDLE_CHECK);
-  const [lastRequested, setLastRequested] = useState<PaperCheckRequestType | null>(null);
 
-  const liveResult = state.status === "done" && state.paperId === paperId ? state.result : null;
-  const criticalQueued =
-    (lastRequested === "critical_cells" &&
-      liveResult &&
-      !("error" in liveResult) &&
-      liveResult.status === "queued") ||
-    openCriticalCells !== null;
-  const fullQueued =
-    (lastRequested === "full_replication" &&
-      liveResult &&
-      !("error" in liveResult) &&
-      liveResult.status === "queued") ||
-    openFullReplication !== null;
+  const doneForPaper = state.status === "done" && state.paperId === paperId ? state : null;
+  const liveResult = doneForPaper ? doneForPaper.result : null;
+  const liveQueuedType =
+    doneForPaper && !("error" in doneForPaper.result) && doneForPaper.result.status === "queued"
+      ? doneForPaper.requestType
+      : null;
+
+  const criticalQueued = liveQueuedType === "critical_cells" || openCriticalCells !== null;
+  const fullQueued = liveQueuedType === "full_replication" || openFullReplication !== null;
 
   const fallbackNotice =
     liveResult ?? openJobToEnqueueResult(openFullReplication ?? openCriticalCells);
@@ -422,7 +416,7 @@ export function PaperCheckActions({
   return (
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <form action={formAction} onSubmit={() => setLastRequested("critical_cells")}>
+        <form action={formAction}>
           <input type="hidden" name="targetId" value={targetId} />
           <input type="hidden" name="paperId" value={paperId} />
           <input type="hidden" name="requestType" value="critical_cells" />
@@ -437,7 +431,7 @@ export function PaperCheckActions({
           </Button>
         </form>
 
-        <form action={formAction} onSubmit={() => setLastRequested("full_replication")}>
+        <form action={formAction}>
           <input type="hidden" name="targetId" value={targetId} />
           <input type="hidden" name="paperId" value={paperId} />
           <input type="hidden" name="requestType" value="full_replication" />

@@ -106,7 +106,7 @@ test.describe("Covers web-panel R8, R8.9: target settings, level requests and no
       const destinationInput = page.getByLabel("Slack webhook address");
       await destinationInput.fill("http://evil.example/not-slack");
       await page.getByRole("button", { name: "Save settings" }).click();
-      await expect(page.getByText(/hooks\.slack\.com/i)).toBeVisible();
+      await expect(page.getByText(/Problem:.*hooks\.slack\.com/i)).toBeVisible();
 
       const afterInvalid = await admin
         .from("targets")
@@ -123,7 +123,7 @@ test.describe("Covers web-panel R8, R8.9: target settings, level requests and no
       const slackSecret = `https://hooks.slack.com/services/T00000000/B00000000/SyntheticSecret5678`;
       await destinationInput.fill(slackSecret);
       await page.getByRole("button", { name: "Save settings" }).click();
-      await expect(page.getByText("Settings saved.")).toBeVisible();
+      await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
 
       // Reload and assert only the last 4 characters appear in the rendered page (never the secret).
       await page.reload();
@@ -173,7 +173,10 @@ test.describe("Covers web-panel R8, R8.9: target settings, level requests and no
       await page.getByRole("radio", { name: "Telegram" }).click();
       await page.getByLabel("Telegram chat ID").fill("-1009998887776");
       await page.getByRole("button", { name: "Save settings" }).click();
-      await expect(page.getByText("Settings saved.")).toBeVisible();
+      await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Monitoring" })).toContainText(
+        "Telegram ending in 7776",
+      );
 
       const afterTelegram = await admin
         .from("targets")
@@ -199,7 +202,8 @@ test.describe("Covers web-panel R8, R8.9: target settings, level requests and no
       // R8.9: choosing None clears channel, destination_id, destination_last4 and deletes the row.
       await page.getByRole("radio", { name: "None" }).click();
       await page.getByRole("button", { name: "Save settings" }).click();
-      await expect(page.getByText("Settings saved.")).toBeVisible();
+      await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Monitoring" })).toContainText("None");
 
       const afterNone = await admin
         .from("targets")
@@ -286,6 +290,7 @@ test.describe("Covers web-panel R8, R8.9: target settings, level requests and no
       await page
         .getByRole("button", { name: `Run critical-cell check for ${paperTitle}` })
         .click();
+      await expect(page.getByText(/Critical-cell check queued/i)).toBeVisible();
       await expect(page.getByText(/Request queued/i)).toBeVisible();
 
       const level2Jobs = await admin
