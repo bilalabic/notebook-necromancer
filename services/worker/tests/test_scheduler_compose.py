@@ -101,6 +101,24 @@ def test_model_keys_only_in_verifier_and_repairer(compose: dict[str, Any]) -> No
             assert keys == set(), name
 
 
+def test_model_prices_forwarded_only_to_model_calling_pools(compose: dict[str, Any]) -> None:
+    """Covers scheduler-events R16.9 and repair-loop R18.4: MODEL_PRICES_JSON reaches only
+    worker-verifier and worker-repairer in both root and EC2 production compose files."""
+    prod = yaml.safe_load(
+        (ROOT / "scripts" / "deploy" / "ec2" / "docker-compose.prod.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert isinstance(prod, dict)
+    for label, data in (("root", compose), ("prod", prod)):
+        for name in SERVICES:
+            env = env_of(data, name)
+            if name in ("worker-verifier", "worker-repairer"):
+                assert env.get("MODEL_PRICES_JSON") == "${MODEL_PRICES_JSON:-}", (label, name)
+            else:
+                assert "MODEL_PRICES_JSON" not in env, (label, name)
+
+
 @pytest.mark.parametrize("name", ["worker", "intake"])
 def test_general_worker_and_intake_have_no_reporter_side_variables(
     compose: dict[str, Any], name: str
