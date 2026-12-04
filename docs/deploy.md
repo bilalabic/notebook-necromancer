@@ -6,13 +6,13 @@ Steps a person must do are marked **[HUMAN]**. Secrets are named here, never sho
 
 ## What is ready and what waits
 
-| Part | State on `main` (2026-12-03) | Effect on this runbook |
+| Part | State on `main` (2026-12-04) | Effect on this runbook |
 | --- | --- | --- |
-| Migrations | worker-foundation (roles, schemas) and resolver (core, private) | Step 1 applies these three files. Later specs add files; rerun step 1 after each lands. |
-| Reports, scheduler-events, web-panel tables | not landed | `seed` import of reports stops with a message until the reports and scheduler-events migrations are applied. |
+| Migrations | 10 files on `main`: worker-foundation, resolver (core, private), engine RLS, code-pulse, repair-loop part 1, scheduler-events (3 files) | Step 1 applies these ten files. Later specs add files; rerun step 1 after each lands. |
+| Reports, web-panel tables | not landed (`scheduler-events` tables landed) | `seed` import of reports stops with a message until the reports migrations are applied. |
 | Web panel | screens read fixtures from `lib/demo/`; no Supabase client yet | The Vercel project builds and serves the fixtures. The variables in step 3 are unused until the web-panel plan wires Supabase. |
-| Worker | `python -m necromancer_worker` exits 2 ("no stage selected"); the `worker` subcommand and pool services come with scheduler-events | The EC2 service would restart in a loop until then. Do steps 1 to 3 and the EC2 setup now; start the service when scheduler-events lands. |
-| Sandbox, gate, egress | open as PR #7 (`kirocrew/task/plan_1796301290726206800`) | `compose.sh` adds `docker-compose.prod.gate.yml` by itself once the root compose defines `gate`. |
+| Worker & pools | `scheduler-events` landed (`worker`, `worker-verifier`, `worker-repairer`, `intake` with per-pool allow-lists); Supavisor + Supabase Storage fixes landed | Workers intentionally refuse to start until `repair-loop` part 2 registers `recipe_learning`. Provision the host now (`--skip-env` or `.env`); start `necromancer.service` once `recipe_learning` lands. |
+| Sandbox, gate, egress | landed on `main` (PR #7, PR #9) | `compose.sh` layers `docker-compose.prod.gate.yml` automatically and passes the host Docker socket GID (`DOCKER_GID`) into `gate`. |
 
 ## 0. Prerequisites
 
@@ -31,7 +31,7 @@ python scripts/deploy/migrate.py --apply    # applies the pending files in order
 
 The script checks every file name, then runs `npx supabase@3.5.0 db push --remote=<ref>` with `--dry-run` or `--yes`. The CLI records each file in `supabase_migrations.schema_migrations`, so a later `supabase db push` agrees with this script. Credentials reach the CLI through the environment only.
 
-Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows the three files, and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
+Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows the ten files, and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
 
 Roll back: migrations are forward-only. A mistake is fixed by a new migration file, never by editing an applied one.
 
@@ -57,21 +57,22 @@ postgresql://necro_resolver.gnwommlromhbsvigidej:<password>@<pooler-host>:5432/p
 
 **[HUMAN]** Copy `<pooler-host>` (`aws-<index>-<region>.pooler.supabase.com`) from the dashboard: **Connect**, **Session pooler**. It cannot be derived from the region. Sources: Supabase docs, [Connect to your database](https://supabase.com/docs/guides/database/connecting-to-postgres) ("Shared pooler, session mode" and "Endpoints and IP versions").
 
-**Blocker until the worker accepts it.** `core.db.connect` on `main` refuses a DSN whose user is not exactly the role name, and it sends `TimeZone` and `statement_timeout` as the `options` startup parameter, which connection poolers commonly reject. Before the engine can start on EC2, `services/worker` needs one change, routed to the orchestrator session that owns it (section 8): accept the user `<role>` or `<role>.<20-letter project ref>`, and apply the time zone and statement timeout with `SET` statements after connecting instead of through `options`. Until then, use the pooler URLs only to test the roles with `psql`.
+**Supported on `main` (as of `eed0686`).** `core.db.connect` accepts `<role>` or `<role>.<project-ref>`, applies `TimeZone=UTC` and `statement_timeout` with post-connect `SET` statements instead of the `options` startup parameter, and disables server-side prepared statements. Always use session mode (port 5432) or a direct connection — never transaction mode (port 6543).
 
 Test from the server: `psql` with one role's URL must connect and `select current_user;` must print the bare role name.
 
 ### 1b. Storage buckets
 
-**[HUMAN]** Supabase Storage: create two private buckets, `main` and `reports`. Storage, S3 connection: create **two** S3 access keys, one for each store. `core.settings` refuses two stores that share an access key id, so one key for both makes the worker stop at start. The page shows the endpoint and region for `NECRO_BLOB_MAIN_S3_ENDPOINT`, `NECRO_BLOB_MAIN_S3_REGION` and `NECRO_BLOB_REPORTS_*`; set `NECRO_BLOB_MAIN_BACKEND=s3` and `NECRO_BLOB_REPORTS_BACKEND=s3`, buckets `main` and `reports`.
+**[HUMAN]** Supabase Storage: create private buckets `main` and `reports` (plus `paper_texts` if hosting all three stores in Supabase Storage; see 1c). Under Storage, S3 connection, create a **separate** S3 access key for each store. `core.settings` refuses two stores that share an access key id, so reusing one key makes the worker stop at start. Set `NECRO_BLOB_<N>_BACKEND=s3`, `NECRO_BLOB_<N>_S3_ENDPOINT=https://gnwommlromhbsvigidej.storage.supabase.co/storage/v1/s3`, `NECRO_BLOB_<N>_S3_REGION`, `NECRO_BLOB_<N>_S3_BUCKET`, and the key pair for each store. `NECRO_BLOB_<N>_S3_ADDRESSING_STYLE` defaults to `path` (required by Supabase Storage and MinIO); leave it unset or set `path` for Supabase Storage, and set `virtual` only when pointing a store at real AWS S3.
 
-Limit: every Supabase Storage key reaches every bucket of the project. The `main` key, which the repairer holds, can therefore also read `reports`, while the reports design (R18.3) keeps the repairer away from the resurrection documents. Moving `reports` to its own AWS S3 bucket with the same recipe as 1c closes that gap; until you decide, it is an open item (section 8).
+Limit: every Supabase Storage S3 key reaches every bucket of the project. The `main` key, which the repairer holds, can therefore also read `reports` (and `paper_texts` if hosted in Supabase Storage), while the design keeps the repairer away from `reports` (R18.3) and `paper_texts` (resolver R10.4, R10.5). Hosting `paper_texts` (and optionally `reports`) in dedicated AWS S3 buckets with the 1c recipe closes that gap; see section 8.
 
-### 1c. The `paper_texts` store: a separate AWS S3 bucket
+### 1c. The `paper_texts` store: Supabase Storage or a separate AWS S3 bucket
 
-**Decision (2026-12-03): `paper_texts` lives in its own private AWS S3 bucket** with its own IAM user, lifecycle and deletion policy, not in Supabase Storage. The store holds paper texts and confidential manuscripts, which can carry target numbers; only the resolver, the verifier and the intake may hold its credentials, never the repairer (resolver R10.4, R10.5).
+The `paper_texts` store holds paper texts and confidential manuscripts, which can carry target numbers; only the general, verifier, and intake services receive its credentials in `docker-compose.yml`, never `worker-repairer` (resolver R10.4, R10.5).
 
-`scripts/deploy/aws_paper_texts.py` prints the documents for one bucket. It calls no AWS API:
+- **Supabase Storage option (quickest, default `path` addressing):** create a private `paper_texts` bucket and a third distinct S3 access key in Supabase Storage, then set `NECRO_BLOB_PAPER_TEXTS_BACKEND=s3`, `NECRO_BLOB_PAPER_TEXTS_S3_ENDPOINT=https://gnwommlromhbsvigidej.storage.supabase.co/storage/v1/s3`, `NECRO_BLOB_PAPER_TEXTS_S3_REGION`, `NECRO_BLOB_PAPER_TEXTS_S3_BUCKET=paper_texts`, and the key pair (`NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE` defaults to `path`). Trade-off: Supabase Storage S3 keys are project-wide (1b) and do not provide bucket-scoped IAM isolation or an S3 lifecycle expiry rule on `intake/`.
+- **Dedicated AWS S3 bucket option (strict IAM isolation + lifecycle backstop):** put `paper_texts` in its own private AWS S3 bucket with its own IAM user, no versioning, SSE-S3 encryption, and a 7-day `intake/` expiry rule, and set `NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE=virtual`. `scripts/deploy/aws_paper_texts.py` prints the three documents for one bucket without calling any AWS API:
 
 ```powershell
 python scripts/deploy/aws_paper_texts.py --bucket <bucket-name> --account-id <12-digit id> --out-dir paper-texts-aws
@@ -102,7 +103,7 @@ aws iam create-access-key --user-name necro-paper-texts
 
 In `us-east-1`, leave out `--create-bucket-configuration`. Put the access key straight into the server's `.env` (or SSM) and nowhere else; CloudShell shows it once.
 
-Worker settings: `NECRO_BLOB_STORES=main,reports,paper_texts`, `NECRO_BLOB_PAPER_TEXTS_BACKEND=s3`, `NECRO_BLOB_PAPER_TEXTS_S3_ENDPOINT=https://s3.<region>.amazonaws.com`, `NECRO_BLOB_PAPER_TEXTS_S3_REGION=<region>`, `NECRO_BLOB_PAPER_TEXTS_S3_BUCKET=<bucket-name>`, `NECRO_BLOB_PAPER_TEXTS_S3_ACCESS_KEY_ID`, `NECRO_BLOB_PAPER_TEXTS_S3_SECRET_ACCESS_KEY`. Only the general and verifier pools may receive the last two (scheduler-events pool table); the repairer pool never does.
+Worker settings for the AWS S3 option: `NECRO_BLOB_PAPER_TEXTS_BACKEND=s3`, `NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE=virtual`, `NECRO_BLOB_PAPER_TEXTS_S3_ENDPOINT=https://s3.<region>.amazonaws.com`, `NECRO_BLOB_PAPER_TEXTS_S3_REGION=<region>`, `NECRO_BLOB_PAPER_TEXTS_S3_BUCKET=<bucket-name>`, `NECRO_BLOB_PAPER_TEXTS_S3_ACCESS_KEY_ID`, `NECRO_BLOB_PAPER_TEXTS_S3_SECRET_ACCESS_KEY`. `docker-compose.yml` sets each service's `NECRO_BLOB_STORES` (`worker` and `intake`: `main,paper_texts`; `worker-verifier`: `main,paper_texts,reports`; `worker-repairer`: `main` only), and `docker-compose.prod.yml` forwards `NECRO_BLOB_<N>_S3_ADDRESSING_STYLE` with the same per-pool scope.
 
 Verify: `aws s3api get-bucket-versioning --bucket "$B"` prints nothing (never enabled); `aws s3api get-public-access-block --bucket "$B"` shows four `true`; an unsigned `curl https://$B.s3.$R.amazonaws.com/` returns `AccessDenied`.
 
@@ -156,7 +157,7 @@ Verify: the production URL loads `/explore`; `/p/<unknown id>` returns 404. Roll
 
 | Setting | Value |
 | --- | --- |
-| AMI | Ubuntu Server 24.04 LTS, 64-bit (Arm), Canonical |
+| AMI | Ubuntu Server 24.04 or 26.04 LTS, 64-bit (Arm), Canonical |
 | Type | t4g.large (2 vCPU, 8 GB, arm64) |
 | Root volume | 40 GiB gp3, encrypted (Docker images, the `necro_envs` and `necro_runs` volumes, and build cache; raise it if `df -h /` passes 70%) |
 | Key pair | an ed25519 key pair you hold |
@@ -175,7 +176,7 @@ Two ways, pick one. Either way the file ends up at `/opt/notebook-necromancer/.e
 - File: write the variables of `.env.example` (production values) on your machine, `scp` it to the server's home directory, pass `--env-file`. Delete the copy afterwards.
 - SSM: one SecureString parameter per variable, the name's last segment being the variable name (`/necro/prod/NECRO_DB_URL_SCHEDULER`). Create each from a file so the value never appears on a command line: `aws ssm put-parameter --name /necro/prod/NAME --type SecureString --value file://value.txt --overwrite`. The instance role needs `ssm:GetParametersByPath` on `arn:aws:ssm:<region>:<account>:parameter/necro/prod*` and, only if the parameters use a customer managed key, `kms:Decrypt` on that key. Values with a line break are refused. Avoid `$` in values, because compose interpolates `.env`.
 
-Production values to set beyond the placeholders: `NECRO_ENV=production`, the seven `NECRO_DB_URL_*` (step 1a), `NECRO_BLOB_*` (step 1b), `OPENAI_API_KEY_PUBLIC`, `OPENAI_API_KEY_PRIVATE`, `OPENAI_MODEL_REPAIR`, `OPENAI_MODEL_EXTRACT`, `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, the notification secrets (`TELEGRAM_BOT_TOKEN`, `SLACK_WEBHOOK_URL`), and `CODE_PULSE_MEMORY_MB=3072` or less (see the memory plan in `docker-compose.prod.yml`). The scheduler-events design gives each pool its own allow-list of these variables (only the verifier and repairer pools hold model keys, the repairer holds no `reports` store); the pool services are not in the root compose yet, so until they land a single worker service would receive the whole file. Do not start the service with every secret in one process.
+Production values to set beyond the placeholders: `NECRO_ENV=production`, the seven `NECRO_DB_URL_*` (step 1a), `NECRO_BLOB_*` (steps 1b–1c, including `NECRO_BLOB_<N>_S3_ADDRESSING_STYLE=virtual` only for real AWS S3 buckets; Supabase Storage uses the `path` default), `OPENAI_API_KEY_PUBLIC`, `OPENAI_API_KEY_PRIVATE`, `OPENAI_MODEL_REPAIR`, `OPENAI_MODEL_EXTRACT`, `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, `SUBMISSION_WEBHOOK_SECRET`, the notification secrets (`TELEGRAM_BOT_TOKEN`, `SLACK_WEBHOOK_URL`), and `CODE_PULSE_MEMORY_MB=3072` or less (see the memory plan in `docker-compose.prod.yml`). The root `docker-compose.yml` now defines all four pool/intake services (`worker`, `worker-verifier`, `worker-repairer`, `intake`) with explicit per-pool environment allow-lists and no shared `env_file`, so each container receives only its own secrets from the host `.env`.
 
 ### 4b. Install
 
@@ -184,11 +185,12 @@ sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/bilalabic/notebook-necromancer.git /tmp/necro   # a private repo needs a token or deploy key
 sudo bash /tmp/necro/scripts/deploy/ec2/setup.sh --ref origin/main --env-file ~/necro.env
 # or: --ssm-prefix /necro/prod --region <region>
+# or (provision host before .env is ready; cannot combine with --start): --skip-env
 ```
 
-`setup.sh` is idempotent. It installs Docker Engine and the compose plugin from Docker's apt repository, writes Docker log rotation (10 MB x 5), creates the `necro` user (member of the `docker` group, which is root-equivalent on this host, so keep the box single-purpose), makes a 4 GB swap file, clones the repository to `/opt/notebook-necromancer` at `--ref` (a branch as `origin/<name>`, a tag or a commit), installs `.env`, validates the compose files, and enables `necromancer.service`. Add `--start` to start it.
+`setup.sh` is idempotent. It installs Docker Engine and the compose plugin from Docker's apt repository, writes Docker log rotation (10 MB x 5), creates the `necro` user (member of the `docker` group, which is root-equivalent on this host, so keep the box single-purpose), makes a 4 GB swap file, clones the repository to `/opt/notebook-necromancer` at `--ref` (a branch as `origin/<name>`, a tag or a commit), installs `.env` (or skips it with `--skip-env`), validates the compose files, and enables `necromancer.service`. Add `--start` to start it.
 
-The service runs `scripts/deploy/ec2/compose.sh`, which layers `docker-compose.prod.yml` (restart, log limits, memory 1.5 GB for the worker, 30 s stop grace) on the root `docker-compose.yml`. Images are built on the box, so they are arm64. The override does not touch the sandbox policy and does not mount the Docker socket into the worker; once the code-pulse compose lands, only the `gate` service mounts it.
+The service runs `scripts/deploy/ec2/compose.sh`, which layers `docker-compose.prod.yml` (log limits, stop grace periods, pool-scoped `_S3_ADDRESSING_STYLE` pass-through, and memory/CPU caps for `worker`, `worker-verifier`, `worker-repairer`, and `intake`) and `docker-compose.prod.gate.yml` (log limits, CPU/memory caps, and host Docker socket `group_add` for `gate` via auto-detected `DOCKER_GID`) on the root `docker-compose.yml`. Images are built on the box for the host architecture (arm64). The override does not touch the sandbox policy and does not mount the Docker socket into any worker; only the `gate` service mounts it. Note that `compose.sh build` only builds `notebook-necromancer/sandbox:py3.12` (and `sandbox:local` for `egress`); older sandbox tags (`py3.7`–`py3.11`) allow-listed by `gate` must be built locally on EC2 with `--build-arg PAPER_PYTHON=<ver>`, pulled and retagged from GHCR (`.github/workflows/release-images.yml`), or restricted via `CODE_PULSE_PYTHON_IMAGES=3.12`.
 
 Verify:
 
@@ -198,7 +200,7 @@ sudo -u necro /opt/notebook-necromancer/scripts/deploy/ec2/compose.sh ps
 journalctl -u necromancer -n 100 --no-pager
 ```
 
-and in the SQL editor `select worker_id, pool, state, last_seen_at from public.worker_heartbeats;` (scheduler-events table, not on `main` yet).
+and in the SQL editor `select worker_id, pool, state, last_seen_at from public.worker_heartbeats;` (created by the `scheduler-events` migration; workers start reporting heartbeats once `repair-loop` part 2 registers `recipe_learning`).
 
 ### 4c. Update and roll back
 
@@ -230,7 +232,7 @@ python scripts/deploy/seed/reports_seed.py import --demo-papers            # dry
 python scripts/deploy/seed/reports_seed.py import --demo-papers --apply
 ```
 
-The export takes public papers (not confidential, no accepted removal request) that have a public report, with their artifacts, authorships, runs, run stages, report, findings and badge. It never reads `claims`. It leaves out `runs.target_id`, `runs.journal_space_id` and `papers.submission_id`, which point at the source database's owners. The file is written to the path you give; do not commit it unless you have checked it. The import checks the row counts, refuses confidential rows and unknown tables, stops with the name of the owning migration if a table is missing in the target, runs as one transaction, and leaves existing rows untouched (`ON CONFLICT DO NOTHING`). It is written against the resolver, scheduler-events and reports designs; the tables of the last two are not on `main`, so the import of reports is untested against a real schema.
+The export takes public papers (not confidential, no accepted removal request) that have a public report, with their artifacts, authorships, runs, run stages, report, findings and badge. It never reads `claims`. It leaves out `runs.target_id`, `runs.journal_space_id` and `papers.submission_id`, which point at the source database's owners. The file is written to the path you give; do not commit it unless you have checked it. The import checks the row counts, refuses confidential rows and unknown tables, stops with the name of the owning migration if a table is missing in the target, runs as one transaction, and leaves existing rows untouched (`ON CONFLICT DO NOTHING`). It is written against the resolver, scheduler-events and reports designs; the `reports` tables are not on `main` yet, so the import of reports is still untested against a real schema.
 
 Undo: the demo papers are removable with `delete from public.papers where doi in (<the nine DOIs>);` (only while nothing references them). Imported reports are immutable by design; remove the paper's rows by hand if a wrong file was loaded.
 
@@ -263,7 +265,7 @@ None of these steps blocks tonight's work: the plans are built and tested agains
 
 ## 8. Open items
 
-- **For the orchestrator session (worker-foundation owner), blocks starting the engine on EC2:** `core.db.connect` must accept the Supavisor session pooler (1a). Change: accept a DSN user of `<role>` or `<role>.<project ref>` (20 lowercase letters), and set `TimeZone` and `statement_timeout` with `SET` after connecting instead of the `options` startup parameter. Covers worker-foundation's DSN-per-role rule unchanged: the role is still checked, only the pooler's suffix is allowed.
-- `reports` shares Supabase Storage with `main`, so the repairer's `main` key can read it (1b). Decide whether `reports` moves to its own AWS S3 bucket with the 1c recipe.
-- The worker and pool services (scheduler-events) and the gate and egress services (PR #7) are not on `main`; the unit and override were validated against PR #7's compose file, not run.
-- None of the scripts has talked to the live Supabase project, Vercel or AWS; the Vercel REST calls and the Supabase CLI flags follow the vendors' current documentation and `--help` output.
+- **Resolved (2026-12-04, `eed0686`):** `core.db.connect` now accepts `<role>.<project-ref>` for the Supavisor session pooler, sets `TimeZone=UTC` and `statement_timeout` with post-connect `SET` statements, disables server-side prepared statements, and `core.blobstore` defaults to `path` addressing for Supabase Storage (with `virtual` for AWS S3).
+- **Storage bucket isolation:** Supabase Storage S3 keys reach every bucket of the project (1b, 1c). Decide whether `paper_texts` and/or `reports` stay in Supabase Storage (`path` addressing) or move to dedicated AWS S3 buckets (`virtual` addressing, 1c recipe) for strict IAM separation from `worker-repairer`.
+- **Starting the engine on EC2:** `scheduler-events` (`b4ae96f`) landed all four worker/intake services and `docker-compose.prod.yml` sets their resource caps, but workers intentionally refuse to start until `repair-loop` part 2 registers the `recipe_learning` handler. Also note root `docker-compose.yml` does not yet list `NECRO_BLOB_*_S3_ADDRESSING_STYLE` (currently forwarded by `docker-compose.prod.yml` for EC2).
+- Live verification of Supabase migrations, Vercel project/env setup, and EC2 runtime smoke tests is tracked in `docs/deploy-status.md`.
