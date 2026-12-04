@@ -15,3 +15,4 @@
   - repair-loop, part 1 (36 steps: the repair loop, model adapter and recipes), landed in PR 13.
   - scheduler-events (45 steps: the job queue, worker, router, intake and confidential cleanup), landed in PR 17.
   - Standalone fix: the database and blob store settings work with the Supavisor pooler and Supabase Storage (`core/db.py`, `core/blobstore.py`).
+- From 2026-12-04, deployment work (Supabase migrations, Vercel panel deployment, EC2 t4g.large engine setup, and live smoke testing) is carried out with Google Antigravity (Gemini 4 Neon) on `deploy/*` branches, following `docs/deploy.md` and the deployment scripts under `scripts/deploy/`.
