@@ -1,23 +1,26 @@
+import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isValidPaperUuid } from "@/lib/badge";
 import { publicEnv } from "@/lib/env";
 
 /**
- * Request-edge guard for `/p/:paperId` (web-panel R10.4, R15.3).
+ * Request-edge 404 guards for dynamic routes that must return a real HTTP 404 under Next.js 16
+ * Cache Components (web-panel R10.4, R10.7, R15.3):
+ * - `/p/:paperId`: checks UUID syntax and anon `public.is_public_paper` RPC.
+ * - `/operator/removals`: checks signed-in session and `users.is_operator = true` under RLS.
  *
- * Under Next.js 16 Cache Components, a request-time check inside `page.tsx` runs after the
- * prerendered shell starts streaming (`200 OK`). Checking UUID syntax and `public.is_public_paper`
- * here ensures malformed, unknown, confidential and removed papers return a real HTTP 404 before
- * streaming starts, while `/p/[paperId]/page.tsx` keeps its own `notFound()` check as defense in
- * depth. Uses only the public anon key (R5.1).
+ * Uses only `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (R5.1); never touches
+ * the service role key. Both pages keep their own server-side `notFound()` checks as defense in
+ * depth.
  */
 
 const PUBLIC_PAPER_PREFIX = "/p/";
+const OPERATOR_REMOVALS_PATH = "/operator/removals";
 const CHECK_TIMEOUT_MS = 3_000;
 
 export const config = {
-  matcher: ["/p/:paperId"],
+  matcher: ["/p/:paperId", "/operator/removals"],
 };
 
 function readPublicConfig(): { url: string; anonKey: string } | null {
@@ -85,8 +88,69 @@ function notFoundRewrite(request: NextRequest): NextResponse {
   return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
 }
 
+async function guardOperatorRemovals(request: NextRequest): Promise<NextResponse> {
+  const cfg = readPublicConfig();
+  if (!cfg) return notFoundRewrite(request);
+
+  let response = NextResponse.next({ request });
+
+  try {
+    const supabase = createServerClient(cfg.url, cfg.anonKey, {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          for (const { name, value } of cookiesToSet) {
+            request.cookies.set(name, value);
+          }
+          response = NextResponse.next({ request });
+          for (const { name, value, options } of cookiesToSet) {
+            response.cookies.set(name, value, options);
+          }
+        },
+      },
+      global: {
+        fetch: (input, init) =>
+          fetch(input, {
+            ...init,
+            cache: "no-store",
+            signal: init?.signal ?? AbortSignal.timeout(CHECK_TIMEOUT_MS),
+          }),
+      },
+    });
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+    if (authError || !user) {
+      return notFoundRewrite(request);
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from("users")
+      .select("is_operator")
+      .eq("id", user.id)
+      .maybeSingle<{ is_operator: boolean }>();
+
+    if (profileError || !profile?.is_operator) {
+      return notFoundRewrite(request);
+    }
+
+    return response;
+  } catch {
+    return notFoundRewrite(request);
+  }
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const pathname = request.nextUrl.pathname;
+
+  if (pathname === OPERATOR_REMOVALS_PATH || pathname === `${OPERATOR_REMOVALS_PATH}/`) {
+    return guardOperatorRemovals(request);
+  }
+
   if (!pathname.startsWith(PUBLIC_PAPER_PREFIX)) {
     return NextResponse.next();
   }
