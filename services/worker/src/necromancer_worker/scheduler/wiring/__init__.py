@@ -17,8 +17,9 @@ __all__ = ["load_wiring"]
 
 logger = logging.getLogger(__name__)
 
-# Own wiring modules of this package, added by later steps (resolver, code-pulse).
-_OWN_MODULES: Final[tuple[str, ...]] = ("resolver", "code_pulse")
+# Own wiring modules of this package: resolver, code-pulse, and this spec's confidential cleanup
+# (the handler of every pool and the participants scheduler_main and scheduler_reports_logs).
+_OWN_MODULES: Final[tuple[str, ...]] = ("resolver", "code_pulse", "cleanup")
 
 # Specs that ship ``<root>.<name>.wiring`` themselves (X1).
 _SPEC_PACKAGES: Final[tuple[str, ...]] = ("link_pulse", "repair", "verifier", "reports")

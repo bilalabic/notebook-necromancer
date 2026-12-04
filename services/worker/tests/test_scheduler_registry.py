@@ -82,6 +82,13 @@ def _register_sink(registry: Registry) -> None:
     registry.finding_sink(_Sink)
 
 
+def _register_closers(registry: Registry) -> None:
+    """Register the two jobs that end every run: recipe learning and the cleanup phases."""
+    registry.job(JobKind.RECIPE_LEARNING, lambda: _handler("r"), Pool.REPAIRER)
+    for pool in (Pool.GENERAL, Pool.VERIFIER, Pool.REPAIRER):
+        registry.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), pool)
+
+
 def test_phases_per_pool() -> None:
     """Covers scheduler-events R14.1: each pool advertises only its own (kind, phase) pairs."""
     registry = Registry()
@@ -89,7 +96,7 @@ def test_phases_per_pool() -> None:
     _register_sink(registry)
     registry.job(JobKind.TARGET_CHECK, lambda: _handler("t"), Pool.GENERAL)
     registry.job(JobKind.NOTIFY, lambda: _handler("n"), Pool.VERIFIER)
-    registry.job(JobKind.RECIPE_LEARNING, lambda: _handler("r"), Pool.REPAIRER)
+    _register_closers(registry)
 
     general = registry.phases_for(Pool.GENERAL)
     verifier = registry.phases_for(Pool.VERIFIER)
@@ -108,6 +115,7 @@ def test_phases_per_pool() -> None:
         (JobKind.CODE_PULSE, "repairing"),
         (JobKind.FULL_REPLICATION, "repairing"),
         (JobKind.RECIPE_LEARNING, "repairer"),
+        (JobKind.CONFIDENTIAL_CLEANUP, "repairer"),
     }
     assert (JobKind.TARGET_CHECK, "general") in general
     assert (JobKind.NOTIFY, "verifier") in verifier
@@ -119,6 +127,7 @@ def test_ready_needs_every_stage_and_a_finding_sink() -> None:
     """Covers scheduler-events R14.1, R23.1: a run kind is ready only when fully wired."""
     registry = Registry()
     _register_sink(registry)
+    _register_closers(registry)
     assert not any(registry.ready(kind) for kind in _RUN_KINDS)
 
     _register_stage(registry, "resolving", Pool.GENERAL)
@@ -141,10 +150,66 @@ def test_ready_false_without_finding_sink() -> None:
     """Covers scheduler-events R23.1: all stages registered but no sink is not ready."""
     registry = Registry()
     _register_all_stages(registry)
+    _register_closers(registry)
     assert not any(registry.ready(kind) for kind in _RUN_KINDS)
-    assert registry.phases_for(Pool.ALL) == frozenset()
+    assert (JobKind.CODE_PULSE, "running") not in registry.phases_for(Pool.ALL)
     _register_sink(registry)
     assert all(registry.ready(kind) for kind in _RUN_KINDS)
+
+
+def test_ready_false_without_the_jobs_that_end_a_run() -> None:
+    """Covers scheduler-events R20.6, R21.1: a run kind is not ready when its confidential data
+    could never be deleted, whatever else is wired."""
+    registry = Registry()
+    _register_all_stages(registry)
+    _register_sink(registry)
+    assert not any(registry.ready(kind) for kind in _RUN_KINDS)
+
+    registry.job(JobKind.RECIPE_LEARNING, lambda: _handler("r"), Pool.REPAIRER)
+    registry.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), Pool.GENERAL)
+    registry.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), Pool.VERIFIER)
+    assert not any(registry.ready(kind) for kind in _RUN_KINDS)  # no repairer phase yet
+    registry.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), Pool.REPAIRER)
+    assert all(registry.ready(kind) for kind in _RUN_KINDS)
+
+    no_recipes = Registry()
+    _register_all_stages(no_recipes)
+    _register_sink(no_recipes)
+    for pool in (Pool.GENERAL, Pool.VERIFIER, Pool.REPAIRER):
+        no_recipes.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), pool)
+    assert not any(no_recipes.ready(kind) for kind in _RUN_KINDS)
+
+
+def test_missing_handlers_names_what_a_pool_cannot_start_without() -> None:
+    """Covers scheduler-events R20.6, R21.1: a pool without its cleanup phase or without a
+    recipe_learning handler somewhere is refused, so cleanup can never silently be ineligible."""
+    registry = Registry()
+    assert registry.missing_handlers(Pool.GENERAL) == (
+        "confidential_cleanup:general",
+        "recipe_learning",
+    )
+    assert registry.missing_handlers(Pool.REPAIRER) == (
+        "confidential_cleanup:repairer",
+        "recipe_learning",
+    )
+    registry.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), Pool.GENERAL)
+    assert registry.missing_handlers(Pool.GENERAL) == ("recipe_learning",)
+    assert registry.missing_handlers(Pool.VERIFIER) == (
+        "confidential_cleanup:verifier",
+        "recipe_learning",
+    )
+    registry.job(JobKind.RECIPE_LEARNING, lambda: _handler("r"), Pool.GENERAL)
+    assert registry.missing_handlers(Pool.GENERAL) == ()
+    # The repairer pool needs the recipe_learning handler in its own pool.
+    assert registry.missing_handlers(Pool.REPAIRER) == (
+        "confidential_cleanup:repairer",
+        "recipe_learning",
+    )
+    registry.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), Pool.VERIFIER)
+    registry.job(JobKind.CONFIDENTIAL_CLEANUP, lambda: _handler("c"), Pool.REPAIRER)
+    registry.job(JobKind.RECIPE_LEARNING, lambda: _handler("r"), Pool.REPAIRER)
+    for pool in (Pool.GENERAL, Pool.VERIFIER, Pool.REPAIRER, Pool.ALL):
+        assert registry.missing_handlers(pool) == ()
 
 
 def test_ready_for_job_kind_needs_a_handler() -> None:
@@ -163,6 +228,7 @@ def test_factory_runs_only_in_its_pool_and_once() -> None:
     _register_sink(registry)
     registry.ready(JobKind.CODE_PULSE)
     registry.phases_for(Pool.VERIFIER)
+    registry.missing_handlers(Pool.VERIFIER)
     assert calls == []
 
     assert registry.handler(Pool.GENERAL, JobKind.CODE_PULSE, "verifying") is None

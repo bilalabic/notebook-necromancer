@@ -50,7 +50,65 @@ AS $$
   END
 $$;
 
-REVOKE EXECUTE ON FUNCTION engine.caller_role(), engine.job_priority(text)
+-- Stores a stage result for a run: it ends the open row the executor started for the same stage
+-- and start time (so a stage has one row), and inserts a new row when there is none. Used by
+-- complete_phase and by the pool-safe end_stage below.
+CREATE FUNCTION engine.store_stage_row(p_run uuid, p_worker text, p_result jsonb) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+BEGIN
+  UPDATE public.run_stages AS s
+  SET ended_at = (p_result->>'ended_at')::timestamptz,
+      duration_s = (p_result->>'duration_s')::double precision,
+      outcome = p_result->>'outcome',
+      error_class = p_result->>'error_class',
+      reason_code = p_result->>'reason_code',
+      details = CASE WHEN jsonb_typeof(p_result->'details') = 'object' THEN p_result->'details' END,
+      log_store = p_result->>'log_store',
+      log_key = p_result->>'log_key',
+      tokens = CASE WHEN jsonb_typeof(p_result->'tokens') = 'object' THEN p_result->'tokens' END,
+      cost_usd = (p_result->>'cost_usd')::numeric,
+      cpu_s = (p_result->>'cpu_s')::double precision,
+      worker_id = p_worker
+  WHERE s.id = (
+    SELECT o.id FROM public.run_stages AS o
+    WHERE o.run_id = p_run
+      AND o.stage = p_result->>'stage'
+      AND o.started_at = (p_result->>'started_at')::timestamptz
+      AND o.ended_at IS NULL
+    ORDER BY o.id
+    LIMIT 1
+  );
+  IF FOUND THEN
+    RETURN;
+  END IF;
+  INSERT INTO public.run_stages (
+    run_id, stage, started_at, ended_at, duration_s, outcome, error_class, reason_code,
+    details, log_store, log_key, tokens, cost_usd, cpu_s, worker_id
+  ) VALUES (
+    p_run,
+    p_result->>'stage',
+    (p_result->>'started_at')::timestamptz,
+    (p_result->>'ended_at')::timestamptz,
+    (p_result->>'duration_s')::double precision,
+    p_result->>'outcome',
+    p_result->>'error_class',
+    p_result->>'reason_code',
+    CASE WHEN jsonb_typeof(p_result->'details') = 'object' THEN p_result->'details' END,
+    p_result->>'log_store',
+    p_result->>'log_key',
+    CASE WHEN jsonb_typeof(p_result->'tokens') = 'object' THEN p_result->'tokens' END,
+    (p_result->>'cost_usd')::numeric,
+    (p_result->>'cpu_s')::double precision,
+    p_worker
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION engine.caller_role(), engine.job_priority(text),
+  engine.store_stage_row(uuid, text, jsonb)
   FROM PUBLIC, anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------
@@ -228,26 +286,7 @@ BEGIN
     IF p_result->>'stage' IS NULL THEN
       RAISE EXCEPTION 'stage result without a stage' USING ERRCODE = 'invalid_parameter_value';
     END IF;
-    INSERT INTO public.run_stages (
-      run_id, stage, started_at, ended_at, duration_s, outcome, error_class, reason_code,
-      details, log_store, log_key, tokens, cost_usd, cpu_s, worker_id
-    ) VALUES (
-      v_job.run_id,
-      p_result->>'stage',
-      (p_result->>'started_at')::timestamptz,
-      (p_result->>'ended_at')::timestamptz,
-      (p_result->>'duration_s')::double precision,
-      p_result->>'outcome',
-      p_result->>'error_class',
-      p_result->>'reason_code',
-      CASE WHEN jsonb_typeof(p_result->'details') = 'object' THEN p_result->'details' END,
-      p_result->>'log_store',
-      p_result->>'log_key',
-      CASE WHEN jsonb_typeof(p_result->'tokens') = 'object' THEN p_result->'tokens' END,
-      (p_result->>'cost_usd')::numeric,
-      (p_result->>'cpu_s')::double precision,
-      p_worker
-    );
+    PERFORM engine.store_stage_row(v_job.run_id, p_worker, p_result);
     UPDATE public.jobs
     SET phase = 'route', status = 'queued', available_at = now(), lease_owner = NULL,
         lease_expires_at = NULL, updated_at = now()
@@ -430,3 +469,391 @@ GRANT EXECUTE ON FUNCTION
 GRANT EXECUTE ON FUNCTION engine.private_key_ready(timestamptz) TO necro_scheduler;
 GRANT EXECUTE ON FUNCTION engine.enqueue_follow_up(text, uuid, jsonb)
   TO necro_scheduler, necro_verifier;
+
+-- ---------------------------------------------------------------------------------------------
+-- pool-safe functions for the verifier and repairer pools (review follow-up fx11)
+-- ---------------------------------------------------------------------------------------------
+
+-- necro_verifier and necro_repairer hold no grant on the queue tables, and a compose service of
+-- those pools holds no necro_scheduler DSN. Everything those pools do with the queue beyond claim,
+-- renew, release and complete_phase goes through the functions below: read the run and its stage
+-- rows, start and end a stage row, requeue or finish a job, and read and write the cleanup states
+-- of a confidential run. Each one names the worker and acts only on a job that worker holds the
+-- lease of (a claimed job whose lease_owner is the worker, of a kind and phase the caller's pool
+-- owns), so a role reaches only the run and the job it is working on. The pool comes from the
+-- database role, never from an argument. The functions are granted to those two roles only.
+-- search_path puts pg_catalog first and pg_temp last, and every table name is qualified.
+
+CREATE FUNCTION engine.caller_pool() RETURNS text
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_role text := engine.caller_role();
+  v_pool text;
+BEGIN
+  SELECT rp.pool INTO v_pool FROM engine.role_pools AS rp WHERE rp.role = v_role;
+  IF v_pool IS NULL THEN
+    RAISE EXCEPTION 'role % has no worker pool', v_role USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN v_pool;
+END;
+$$;
+
+-- The job of the run that p_worker holds the lease of, in a phase the caller's pool owns.
+CREATE FUNCTION engine.leased_run_job(p_run uuid, p_worker text) RETURNS public.jobs
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_pool text := engine.caller_pool();
+  v_job public.jobs;
+BEGIN
+  SELECT j.* INTO v_job
+  FROM public.jobs AS j
+  WHERE j.run_id = p_run
+    AND j.status = 'claimed'
+    AND j.lease_owner = p_worker
+    AND EXISTS (
+      SELECT 1 FROM engine.pool_phases AS pp
+      WHERE pp.pool = v_pool AND pp.kind = j.kind AND pp.phase = j.phase
+    )
+  ORDER BY j.updated_at DESC, j.id
+  LIMIT 1;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'run % has no job leased by % in pool %', p_run, p_worker, v_pool
+      USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+  RETURN v_job;
+END;
+$$;
+
+-- The leased confidential_cleanup job of a confidential run that is closed; nothing else may touch
+-- the cleanup states or the stage log pointers of a run.
+CREATE FUNCTION engine.leased_cleanup_job(p_run uuid, p_worker text) RETURNS public.jobs
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_job public.jobs;
+BEGIN
+  v_job := engine.leased_run_job(p_run, p_worker);
+  IF v_job.kind <> 'confidential_cleanup' OR NOT EXISTS (
+    SELECT 1 FROM public.runs AS r
+    WHERE r.id = p_run AND r.confidential AND r.closed_reason IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'run % is not a closed confidential run with a leased cleanup job', p_run
+      USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+  RETURN v_job;
+END;
+$$;
+
+-- The job to requeue or finish: leased by p_worker, or one of the report and notification jobs
+-- that complete_phase already handed back (nobody claims those in phase route, so the verifier
+-- ends them from their stored result). The kind must belong to the caller's pool.
+CREATE FUNCTION engine.pool_settle_job(p_job uuid, p_worker text) RETURNS public.jobs
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_pool text := engine.caller_pool();
+  v_job public.jobs;
+BEGIN
+  SELECT j.* INTO v_job FROM public.jobs AS j WHERE j.id = p_job FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'job % does not exist', p_job USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM engine.pool_phases AS pp WHERE pp.pool = v_pool AND pp.kind = v_job.kind
+  ) THEN
+    RAISE EXCEPTION 'pool % does not own % jobs', v_pool, v_job.kind
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF v_job.status = 'claimed' AND v_job.lease_owner = p_worker THEN
+    RETURN v_job;
+  END IF;
+  IF v_pool = 'verifier'
+     AND v_job.status = 'queued' AND v_job.phase = 'route' AND v_job.lease_owner IS NULL
+     AND v_job.kind IN ('render_pdf', 'notify', 'notify_digest', 'check_failed_notice') THEN
+    RETURN v_job;
+  END IF;
+  RAISE EXCEPTION 'job % is not leased by %', p_job, p_worker
+    USING ERRCODE = 'object_not_in_prerequisite_state';
+END;
+$$;
+
+-- The run of a job the worker holds (R4.1, R5.2).
+CREATE FUNCTION engine.pool_run(p_run uuid, p_worker text) RETURNS SETOF public.runs
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+BEGIN
+  PERFORM engine.leased_run_job(p_run, p_worker);
+  RETURN QUERY SELECT r.* FROM public.runs AS r WHERE r.id = p_run;
+END;
+$$;
+
+CREATE FUNCTION engine.pool_stage_rows(p_run uuid, p_worker text) RETURNS SETOF public.run_stages
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+BEGIN
+  PERFORM engine.leased_run_job(p_run, p_worker);
+  RETURN QUERY
+    SELECT s.* FROM public.run_stages AS s WHERE s.run_id = p_run
+    ORDER BY s.started_at NULLS FIRST, s.ended_at NULLS LAST, s.id;
+END;
+$$;
+
+-- Opens the stage row of the leased job's own stage (outcome `started`, R5.2).
+CREATE FUNCTION engine.pool_start_stage(p_run uuid, p_worker text, p_stage text, p_now timestamptz)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_job public.jobs;
+BEGIN
+  v_job := engine.leased_run_job(p_run, p_worker);
+  IF v_job.kind NOT IN ('link_pulse', 'code_pulse', 'full_replication')
+     OR v_job.phase IS DISTINCT FROM p_stage THEN
+    RAISE EXCEPTION 'job % cannot start stage %', v_job.id, p_stage
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  INSERT INTO public.run_stages (run_id, stage, started_at, outcome, worker_id)
+  VALUES (p_run, p_stage, p_now, 'started', p_worker);
+END;
+$$;
+
+-- Ends a stage row (the keys of complete_phase's result). A pool ends a row of its own stage, or
+-- marks any open row of the run `interrupted` when its worker died (R5.2).
+CREATE FUNCTION engine.pool_end_stage(p_run uuid, p_worker text, p_result jsonb) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_job public.jobs;
+BEGIN
+  v_job := engine.leased_run_job(p_run, p_worker);
+  IF p_result->>'stage' IS NULL THEN
+    RAISE EXCEPTION 'stage result without a stage' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_result->>'stage' IS DISTINCT FROM v_job.phase
+     AND p_result->>'outcome' IS DISTINCT FROM 'interrupted' THEN
+    RAISE EXCEPTION 'job % cannot end a row of stage %', v_job.id, p_result->>'stage'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  PERFORM engine.store_stage_row(p_run, p_worker, p_result);
+END;
+$$;
+
+-- Queues a job again at one of the phases of its kind (the router's and the executor's requeue).
+CREATE FUNCTION engine.pool_requeue(
+  p_job uuid, p_worker text, p_phase text, p_available_at timestamptz, p_reason text,
+  p_count_retry boolean
+) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_job public.jobs;
+BEGIN
+  v_job := engine.pool_settle_job(p_job, p_worker);
+  IF NOT EXISTS (
+    SELECT 1 FROM engine.pool_phases AS pp WHERE pp.kind = v_job.kind AND pp.phase = p_phase
+  ) THEN
+    RAISE EXCEPTION 'phase % is not a phase of % jobs', p_phase, v_job.kind
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  UPDATE public.jobs
+  SET status = 'queued', phase = p_phase, available_at = p_available_at, lease_owner = NULL,
+      lease_expires_at = NULL,
+      attempt_count = attempt_count + CASE WHEN p_count_retry THEN 1 ELSE 0 END,
+      reason = p_reason, updated_at = now()
+  WHERE id = v_job.id;
+END;
+$$;
+
+-- Ends a job that is not a run job; the router ends run jobs (general pool).
+CREATE FUNCTION engine.pool_finish(p_job uuid, p_worker text, p_status text, p_result jsonb)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_job public.jobs;
+BEGIN
+  IF p_status NOT IN ('done', 'failed', 'check_failed') THEN
+    RAISE EXCEPTION '% is not a final status', p_status USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  v_job := engine.pool_settle_job(p_job, p_worker);
+  IF v_job.kind IN ('link_pulse', 'code_pulse', 'full_replication') THEN
+    RAISE EXCEPTION 'a pool does not end % jobs', v_job.kind USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  UPDATE public.jobs
+  SET status = p_status, lease_owner = NULL, lease_expires_at = NULL,
+      result = COALESCE(p_result, '{}'::jsonb), updated_at = now()
+  WHERE id = v_job.id;
+END;
+$$;
+
+-- The leased cleanup job (attempt count and phase), read by the last phase to decide the retry.
+CREATE FUNCTION engine.pool_cleanup_job(p_job uuid, p_worker text)
+RETURNS TABLE (
+  id uuid, run_id uuid, status text, phase text, attempt_count int, updated_at timestamptz
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_pool text := engine.caller_pool();
+BEGIN
+  RETURN QUERY
+    SELECT j.id, j.run_id, j.status, j.phase, j.attempt_count, j.updated_at
+    FROM public.jobs AS j
+    WHERE j.id = p_job AND j.kind = 'confidential_cleanup' AND j.status = 'claimed'
+      AND j.lease_owner = p_worker
+      AND EXISTS (
+        SELECT 1 FROM engine.pool_phases AS pp
+        WHERE pp.pool = v_pool AND pp.kind = j.kind AND pp.phase = j.phase
+      );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'cleanup job % is not leased by %', p_job, p_worker
+      USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+END;
+$$;
+
+CREATE FUNCTION engine.pool_intake_for_run(p_run uuid, p_worker text) RETURNS uuid
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_intake uuid;
+BEGIN
+  PERFORM engine.leased_cleanup_job(p_run, p_worker);
+  SELECT i.id INTO v_intake
+  FROM engine.submission_intakes AS i
+  JOIN public.runs AS r ON r.job_id = i.job_id
+  WHERE r.id = p_run
+  LIMIT 1;
+  RETURN v_intake;
+END;
+$$;
+
+CREATE FUNCTION engine.pool_cleanup_states(p_run uuid, p_worker text)
+RETURNS SETOF engine.cleanup_states
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+BEGIN
+  PERFORM engine.leased_cleanup_job(p_run, p_worker);
+  RETURN QUERY
+    SELECT c.* FROM engine.cleanup_states AS c WHERE c.run_id = p_run ORDER BY c.participant;
+END;
+$$;
+
+-- Records one participant's result; the pool is the caller's, and a participant row that another
+-- pool wrote is not overwritten.
+CREATE FUNCTION engine.pool_record_cleanup(
+  p_run uuid, p_worker text, p_participant text, p_state text, p_error text, p_now timestamptz
+) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_pool text := engine.caller_pool();
+BEGIN
+  PERFORM engine.leased_cleanup_job(p_run, p_worker);
+  IF p_participant !~ '^[a-z][a-z0-9_]{0,62}$' THEN
+    RAISE EXCEPTION 'invalid cleanup participant name' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_state NOT IN ('pending', 'done', 'failed') THEN
+    RAISE EXCEPTION 'invalid cleanup state' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  INSERT INTO engine.cleanup_states AS c (
+    run_id, participant, pool, state, attempts, last_error, updated_at
+  ) VALUES (p_run, p_participant, v_pool, p_state, 1, p_error, p_now)
+  ON CONFLICT (run_id, participant) DO UPDATE
+  SET state = EXCLUDED.state, attempts = c.attempts + 1, last_error = EXCLUDED.last_error,
+      updated_at = EXCLUDED.updated_at
+  WHERE c.pool IS NOT DISTINCT FROM EXCLUDED.pool;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'cleanup participant % of run % belongs to another pool', p_participant, p_run
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+END;
+$$;
+
+-- Clears the log pointers of the run's stage rows once every log object is gone (R21.2).
+CREATE FUNCTION engine.pool_clear_stage_logs(p_run uuid, p_worker text) RETURNS int
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_count int;
+BEGIN
+  PERFORM engine.leased_cleanup_job(p_run, p_worker);
+  UPDATE public.run_stages
+  SET log_store = NULL, log_key = NULL
+  WHERE run_id = p_run AND (log_store IS NOT NULL OR log_key IS NOT NULL);
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION
+  engine.caller_pool(),
+  engine.leased_run_job(uuid, text),
+  engine.leased_cleanup_job(uuid, text),
+  engine.pool_settle_job(uuid, text),
+  engine.pool_run(uuid, text),
+  engine.pool_stage_rows(uuid, text),
+  engine.pool_start_stage(uuid, text, text, timestamptz),
+  engine.pool_end_stage(uuid, text, jsonb),
+  engine.pool_requeue(uuid, text, text, timestamptz, text, boolean),
+  engine.pool_finish(uuid, text, text, jsonb),
+  engine.pool_cleanup_job(uuid, text),
+  engine.pool_intake_for_run(uuid, text),
+  engine.pool_cleanup_states(uuid, text),
+  engine.pool_record_cleanup(uuid, text, text, text, text, timestamptz),
+  engine.pool_clear_stage_logs(uuid, text)
+  FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION
+  engine.pool_run(uuid, text),
+  engine.pool_stage_rows(uuid, text),
+  engine.pool_start_stage(uuid, text, text, timestamptz),
+  engine.pool_end_stage(uuid, text, jsonb),
+  engine.pool_requeue(uuid, text, text, timestamptz, text, boolean),
+  engine.pool_finish(uuid, text, text, jsonb),
+  engine.pool_cleanup_job(uuid, text),
+  engine.pool_intake_for_run(uuid, text),
+  engine.pool_cleanup_states(uuid, text),
+  engine.pool_record_cleanup(uuid, text, text, text, text, timestamptz),
+  engine.pool_clear_stage_logs(uuid, text)
+  TO necro_verifier, necro_repairer;

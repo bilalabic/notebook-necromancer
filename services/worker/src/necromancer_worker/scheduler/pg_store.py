@@ -56,11 +56,11 @@ from necromancer_worker.scheduler.types import (
     StageRow,
 )
 
-_RUN_COLUMNS: Final = (
+RUN_COLUMNS: Final = (
     "id::text, run_type, stage, requested_level, confidential, job_id::text, paper_id::text, "
     "target_id::text, journal_space_id::text, closed_reason, outcome, reason_code"
 )
-_STAGE_COLUMNS: Final = (
+STAGE_COLUMNS: Final = (
     "stage, outcome, started_at, ended_at, error_class, reason_code, details, tokens, cost_usd, "
     "cpu_s, log_store, log_key"
 )
@@ -76,7 +76,7 @@ def _stage_name(value: object) -> StageName:
     raise StoreError(f"unknown stage {value!r}")
 
 
-def _run_from_row(row: Sequence[Any]) -> Run:
+def run_from_row(row: Sequence[Any]) -> Run:
     run_id, run_type, stage, level, confidential, job_id, paper_id, target_id, space_id = row[:9]
     closed, outcome, reason = row[9:12]
     return Run(
@@ -95,7 +95,7 @@ def _run_from_row(row: Sequence[Any]) -> Run:
     )
 
 
-def _stage_row_from_row(run_id: str, row: Sequence[Any]) -> StageRow:
+def stage_row_from_row(run_id: str, row: Sequence[Any]) -> StageRow:
     stage, outcome, started, ended, error, reason, details, tokens, usd, cpu, store, key = row
     cost: dict[str, JsonValue] = {}
     if isinstance(tokens, dict) and tokens:
@@ -330,7 +330,7 @@ class PgSchedulerStore:
                     "INSERT INTO public.runs (paper_id, job_id, target_id, journal_space_id, "
                     "run_type, requested_level, stage, confidential, created_at) "
                     "VALUES (%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s, 'queued', %s, %s) "
-                    "RETURNING " + _RUN_COLUMNS,
+                    "RETURNING " + RUN_COLUMNS,
                     (
                         job.paper_id,
                         job.id,
@@ -350,7 +350,7 @@ class PgSchedulerStore:
                 )
         except errors.UniqueViolation as exc:
             raise StoreError(f"paper {job.paper_id!r} already has an open run") from exc
-        return _run_from_row(row)
+        return run_from_row(row)
 
     def set_run_paper(self, run_id: str, paper_id: str) -> bool:
         """Give a run its paper; ``False`` when another open run holds the paper (R6.5).
@@ -389,9 +389,9 @@ class PgSchedulerStore:
     def _find_run(self, run_id: str) -> Run | None:
         with self._tx() as conn:
             row = conn.execute(
-                "SELECT " + _RUN_COLUMNS + " FROM public.runs WHERE id = %s::uuid", (run_id,)
+                "SELECT " + RUN_COLUMNS + " FROM public.runs WHERE id = %s::uuid", (run_id,)
             ).fetchone()
-        return _run_from_row(row) if row is not None else None
+        return run_from_row(row) if row is not None else None
 
     def move_run(self, run_id: str, to: StageName) -> None:
         """Move the run to stage ``to`` when ``engine.allowed_transitions`` allows it (R4.5).
@@ -513,11 +513,11 @@ class PgSchedulerStore:
         """Return the run's stage rows, oldest start first."""
         with self._tx() as conn:
             rows = conn.execute(
-                "SELECT " + _STAGE_COLUMNS + " FROM public.run_stages WHERE run_id = %s::uuid "
+                "SELECT " + STAGE_COLUMNS + " FROM public.run_stages WHERE run_id = %s::uuid "
                 "ORDER BY started_at NULLS FIRST, ended_at NULLS LAST, id",
                 (run_id,),
             ).fetchall()
-        return tuple(_stage_row_from_row(run_id, row) for row in rows)
+        return tuple(stage_row_from_row(run_id, row) for row in rows)
 
     def start_stage(self, run_id: str, stage: StageName, now: datetime) -> StageRow:
         """Open a stage row for the run (outcome ``started``)."""
@@ -565,10 +565,10 @@ class PgSchedulerStore:
         """Return every confidential run that has a ``closed_reason``."""
         with self._tx() as conn:
             rows = conn.execute(
-                "SELECT " + _RUN_COLUMNS + " FROM public.runs "
+                "SELECT " + RUN_COLUMNS + " FROM public.runs "
                 "WHERE confidential AND closed_reason IS NOT NULL ORDER BY created_at, id"
             ).fetchall()
-        return tuple(_run_from_row(row) for row in rows)
+        return tuple(run_from_row(row) for row in rows)
 
     def latest_job_status(self, run_id: str, kind: JobKind) -> JobStatus | None:
         """Return the status of the newest ``kind`` job of the run, or ``None``."""
@@ -589,7 +589,7 @@ class PgSchedulerStore:
                 "ORDER BY created_at, id",
                 (run_id,),
             ).fetchall()
-        return tuple(_cleanup_job(row) for row in rows)
+        return tuple(cleanup_job_from_row(row) for row in rows)
 
     def cleanup_job(self, job_id: str) -> CleanupJob:
         """Return one cleanup job; ``StoreError`` when unknown."""
@@ -601,7 +601,7 @@ class PgSchedulerStore:
             ).fetchone()
         if row is None:
             raise StoreError(f"unknown cleanup job {job_id!r}")
-        return _cleanup_job(row)
+        return cleanup_job_from_row(row)
 
     def intake_for_run(self, run_id: str) -> str | None:
         """Return the submission intake ID of the run, or ``None`` for a non-submission run."""
@@ -695,7 +695,7 @@ class PgSchedulerStore:
             )
 
 
-def _cleanup_job(row: Sequence[Any]) -> CleanupJob:
+def cleanup_job_from_row(row: Sequence[Any]) -> CleanupJob:
     job_id, run_id, status, phase, attempts, updated_at = row
     parsed = JobStatus(status)
     return CleanupJob(
@@ -708,4 +708,11 @@ def _cleanup_job(row: Sequence[Any]) -> CleanupJob:
     )
 
 
-__all__ = ["PgSchedulerStore"]
+__all__ = [
+    "RUN_COLUMNS",
+    "STAGE_COLUMNS",
+    "PgSchedulerStore",
+    "cleanup_job_from_row",
+    "run_from_row",
+    "stage_row_from_row",
+]

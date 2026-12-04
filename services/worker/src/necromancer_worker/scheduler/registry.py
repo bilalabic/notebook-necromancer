@@ -305,24 +305,56 @@ class Registry:
     def ready(self, kind: JobKind) -> bool:
         """Return whether jobs of ``kind`` can run.
 
-        A run kind needs a handler for every stage of its run type in some pool and a finding
-        sink. Any other kind needs a registered job handler in some pool.
+        A run kind needs a handler for every stage of its run type in some pool, a finding sink,
+        and the two jobs that end every run: ``recipe_learning`` in some pool and
+        ``confidential_cleanup`` in every pool (a run whose confidential data can never be deleted
+        is not ready). Any other kind needs a registered job handler in some pool.
         """
         with self._lock:
             return self._ready(kind)
+
+    def missing_handlers(self, pool: Pool) -> tuple[str, ...]:
+        """Return what a worker of ``pool`` cannot start without, empty when nothing is missing.
+
+        Every pool needs its own ``confidential_cleanup`` phase handler, so a confidential run
+        can always be cleaned; the repairer pool needs ``recipe_learning`` and the other pools
+        need it registered somewhere, because no run is eligible for cleanup until its
+        ``recipe_learning`` job ends (R20.6). Without these a confidential run would keep its
+        data and nobody would be told.
+        """
+        wanted = _pools_of(pool)
+        missing: list[str] = []
+        with self._lock:
+            for owner in wanted:
+                if (JobKind.CONFIDENTIAL_CLEANUP, owner) not in self._job_factories:
+                    missing.append(f"{JobKind.CONFIDENTIAL_CLEANUP.value}:{owner.value}")
+            if Pool.REPAIRER in wanted:
+                recipes = (JobKind.RECIPE_LEARNING, Pool.REPAIRER) in self._job_factories
+            else:
+                recipes = self._has_job(JobKind.RECIPE_LEARNING)
+            if not recipes:
+                missing.append(JobKind.RECIPE_LEARNING.value)
+        return tuple(missing)
 
     # -- internals ----------------------------------------------------------------------------
 
     def _ready(self, kind: JobKind) -> bool:
         run_type = _RUN_KINDS.get(kind)
         if run_type is None:
-            return any(key[0] == kind for key in self._job_factories)
+            return self._has_job(kind)
         if self._sink_factory is None:
+            return False
+        if not self._has_job(JobKind.RECIPE_LEARNING) or not all(
+            (JobKind.CONFIDENTIAL_CLEANUP, pool) in self._job_factories for pool in _POOLS
+        ):
             return False
         return all(
             any((stage, pool) in self._stage_factories for pool in _POOLS)
             for stage in _HANDLED_STAGES[run_type]
         )
+
+    def _has_job(self, kind: JobKind) -> bool:
+        return any(key[0] == kind for key in self._job_factories)
 
     def _build_stage(self, stage: StageName, pool: Pool) -> StageFn | None:
         key = (stage, pool)

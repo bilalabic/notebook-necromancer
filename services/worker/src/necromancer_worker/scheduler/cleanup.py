@@ -53,6 +53,8 @@ _log = logging.getLogger(__name__)
 SCHEDULER_MAIN: Final = "scheduler_main"
 SCHEDULER_REPORTS_LOGS: Final = "scheduler_reports_logs"
 ALERT_KIND: Final = "cleanup_incomplete"
+# The owner named in the alert of a terminal cleanup job that left no ``cleanup_states`` row.
+NO_STATES: Final = "no_cleanup_states"
 MAIN_STORE: Final = "main"
 PAPER_TEXTS_STORE: Final = "paper_texts"
 REPORTS_STORE: Final = "reports"
@@ -97,6 +99,14 @@ class SweepReport:
     enqueued: tuple[str, ...] = ()
     alerted: tuple[str, ...] = ()
     resweeps: tuple[str, ...] = ()
+
+
+class IntakeStore(Protocol):
+    """What the ``scheduler_main`` participant needs of the database: the intake row."""
+
+    def mark_intake_deleted(self, intake_id: str, now: datetime) -> None:
+        """Clear ``payload_ref`` and set ``payload_deleted_at`` on the intake row (R16.8)."""
+        ...
 
 
 class CleanupStore(Protocol):
@@ -213,8 +223,10 @@ def sweep(
     A run with no cleanup job yet gets one when eligible. A run whose cleanup job is terminal
     but whose participants are not all ``done`` gets one ``cleanup_incomplete`` alert per job,
     logged at ERROR, and a new job once ``cleanup_resweep_s`` has passed since that job ended
-    (R20.8). A run with an open cleanup job is left alone. A failure on one run is logged at
-    ERROR and does not stop the sweep of the others.
+    (R20.8). A run with an open cleanup job is left alone. A terminal job that left no
+    ``cleanup_states`` row at all (no participant ran) is alerted and swept again like an
+    incomplete one, never silent. A failure on one run is logged at ERROR and does not stop the
+    sweep of the others.
     """
     enqueued: list[str] = []
     alerted: list[str] = []
@@ -232,7 +244,10 @@ def sweep(
             if any(job.status in OPEN_STATUSES for job in jobs):
                 continue
             last = jobs[-1]
-            owners = _not_done(store.cleanup_states(run.id))
+            states = store.cleanup_states(run.id)
+            # A terminal job that recorded no state at all never called a participant (none was
+            # wired for its pools): nothing was deleted, so it is an incomplete cleanup too.
+            owners = _not_done(states) if states else (NO_STATES,)
             if not owners:
                 continue
             if not store.alert_recorded(run.id, last.job_id):
@@ -402,7 +417,7 @@ def _advance(
 
 
 def make_scheduler_main(
-    store: CleanupStore, blobs: Mapping[str, BlobStore], clock: Clock
+    store: IntakeStore, blobs: Mapping[str, BlobStore], clock: Clock
 ) -> CleanupFn:
     """Return the ``scheduler_main`` participant (general pool).
 
@@ -485,12 +500,14 @@ def _result(participant: str, deleted: int, errors: Sequence[str]) -> CleanupRes
 
 __all__ = [
     "ALERT_KIND",
+    "NO_STATES",
     "PHASE_POOLS",
     "SCHEDULER_MAIN",
     "SCHEDULER_REPORTS_LOGS",
     "CleanupJob",
     "CleanupState",
     "CleanupStore",
+    "IntakeStore",
     "SweepReport",
     "is_eligible",
     "make_cleanup_handler",

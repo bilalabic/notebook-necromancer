@@ -42,6 +42,7 @@ from necromancer_worker.scheduler.intake import http as intake_http
 from necromancer_worker.scheduler.intake.service import IntakeDeps, PgIntakeRecords
 from necromancer_worker.scheduler.interpret import CodeRunFacts
 from necromancer_worker.scheduler.pg_store import PgSchedulerStore
+from necromancer_worker.scheduler.pool_store import WORKER_ID_ENV, PgPoolStore
 from necromancer_worker.scheduler.queue import PgFollowUpEnqueuer
 from necromancer_worker.scheduler.registry import Registry
 from necromancer_worker.scheduler.router import CodeRunSource, PgCellsProbe
@@ -187,15 +188,28 @@ def _pg_worker_deps(env: Env, pool: Pool) -> WorkerDeps:
     settings = SchedulerSettings.from_env(env)
     worker_settings = WorkerSettings.from_env(env)
     clock = SystemClock()
+    worker_id = _worker_id()
 
     def connect_store() -> SchedulerStore:
-        return PgSchedulerStore(connect(role, env=env), clock=clock, pool=pool)
+        if pool is Pool.GENERAL:
+            return PgSchedulerStore(connect(role, env=env), clock=clock, pool=pool)
+        # The verifier and repairer roles have no grant on the queue tables: their store acts
+        # only through the definer functions, on the jobs this worker holds the lease of.
+        return PgPoolStore(connect(role, env=env), pool=pool, worker_id=worker_id, clock=clock)
 
     def verifier_follow_ups() -> PgFollowUpEnqueuer:
         return PgFollowUpEnqueuer(connect(DbRole.VERIFIER, env=env))
 
     def register(registry: Registry) -> object:
-        return load_wiring(registry, env)
+        # The wiring modules see the worker ID: a store a handler opens holds the same lease owner.
+        wired = load_wiring(registry, {**env, WORKER_ID_ENV: worker_id})
+        missing = registry.missing_handlers(pool)
+        if missing:
+            # Without these a confidential run could never be cleaned up (R20.6, R21): refuse.
+            raise WorkerError(
+                f"pool {pool.value} cannot start, no handler for: {', '.join(missing)}"
+            )
+        return wired
 
     base = WorkerDeps(
         store=connect_store(),
@@ -204,7 +218,7 @@ def _pg_worker_deps(env: Env, pool: Pool) -> WorkerDeps:
         worker_settings=worker_settings,
         blobs=make_blobstores(worker_settings),
         clock=clock,
-        worker_id=_worker_id(),
+        worker_id=worker_id,
         follow_ups=verifier_follow_ups if pool is Pool.VERIFIER else None,
         connect_store=connect_store,
         register=register,
