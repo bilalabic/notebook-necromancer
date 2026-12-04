@@ -240,3 +240,11 @@ Security and exposure:
 - `services/worker/src/necromancer_worker/verifier/wiring.py:127,146-156`: `close_deps` closes the verifier DB connection but does not close any underlying DB/HTTP resources held inside `FacadeModel`; consider adding a `close()` hook on `FacadeModel`/`ModelFacade`.
 - `services/worker/src/necromancer_worker/verifier/__main__.py:488`: CLI setup `except` tuple omits `ModelConfigError` (already caught in `wiring.py:324`).
 - `services/worker/src/necromancer_worker/verifier/wiring.py:244-250`: `cleanup_participant` returns `done` (0 deleted) when `target.paper_id` is empty/None; safe today since verifier writes require `paper_id`, though checking `critical_cells` or logging a warning would add extra defense-in-depth.
+
+## repair-loop (part 2)
+
+- `services/worker/src/necromancer_worker/repair/wiring.py:295-322,593-594`: `build_deps`/`build_learning_deps` open persistent DB connections and `PyPiPackageVersions`'s `HttpClient` via `_Once` without a shutdown hook, and `__main__.py`/`learning_main.py` do not close deps in a `finally` block.
+- `services/worker/src/necromancer_worker/repair/cleanup.py:138,170-189`: `deletion_state`/`deleted_at` are tracked in `MemoryDeletionStateStore` (durable cross-restart participant state lives in scheduler's `engine.cleanup_states`).
+- `services/worker/tests/test_repair_boundaries.py:131-176`: 4 pre-existing Part-1 modules (`repair/guard.py:7`, `repair/guard_env.py:3`, `repair/prompt.py:6,8`, `repair/protection.py:10`) mention `claims`/`claim_results` in module docstrings only (0 references in non-docstring AST code); `test_repair_boundaries.py` also allow-lists `scheduler/config.py` solely for `OPENAI_API_KEY_PRIVATE` and `repair/cleanup.py` solely for `CleanupResult`/`CleanupTarget` from `scheduler.registry`.
+- `services/worker/src/necromancer_worker/repair/adapters.py:167`: `_read_snapshot_notebook` joins `deps.work_root / run_id / "workspace" / rel` from `TrialPlan.notebooks`; consider validating `rel` with a relative-path guard like `wiring._safe_rel_posix` for defense-in-depth.
+- `model/ports.py`'s `ModelCallStore` omits `clear_text` (implemented on `PgModelCallStore` and `MemoryModelCallStore`); `cleanup.py` uses a structural `ModelCallCleaner` Protocol.

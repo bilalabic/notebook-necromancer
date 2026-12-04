@@ -18,4 +18,6 @@
 - From 2026-12-04 12:35 (Istanbul time, UTC+03:00), remaining feature-plan development continued with Google Antigravity following the same Kiro steering files, specs, task plans, and landing workflow (one integration branch per plan, one landing review, one squash commit per plan on `main`, full step history archived on `archive/<plan>`). Plans and fixes finished this way:
   - Standalone fix: mask Google API keys ending in a hyphen (`code_pulse/data/secret_patterns.json`), landed in PR 20.
   - link-pulse (28 steps: link probing, SSRF guard, archive recovery, findings, and confidential cleanup), landed in PR 22.
+  - verifier (23 steps: claim extraction, cell mapping, numeric/figure/qualitative verification, cheat check, and confidential cleanup), landed in PR 24.
+  - repair-loop, part 2 (5 steps: production adapters, scheduler wiring, CLI entry points, boundary/role checks, and confidential cleanup), landed in PR 25.
 - From 2026-12-04, deployment work (Supabase migrations, Vercel panel deployment, EC2 t4g.large engine setup, and live smoke testing) is carried out with Google Antigravity (Gemini 4 Neon) on `deploy/*` branches, following `docs/deploy.md` and the deployment scripts under `scripts/deploy/`.
