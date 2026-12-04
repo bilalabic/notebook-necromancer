@@ -254,11 +254,11 @@ test.describe("Covers web-panel R2: ORCID sign-in flow against the fake ORCID se
     expect(await readSessionFromCookies(context)).toBeNull();
 
     // Valid state cookie present, but callback receives a different state query parameter.
-    await page.route(`${e2eEnv().orcidBaseUrl}/oauth/authorize*`, async (route) => {
-      await route.fulfill({ status: 200, contentType: "text/plain", body: "intercepted" });
-    });
-    await page.goto("/auth/orcid/start");
-    await page.unroute(`${e2eEnv().orcidBaseUrl}/oauth/authorize*`);
+    // Use `page.request` with `maxRedirects: 0` (shares context cookies) so we stop at the 307
+    // redirect from `/auth/orcid/start` instead of letting Chromium follow through the fake ORCID
+    // server to `/auth/orcid/callback` and consume the cookie.
+    const startResponse = await page.request.get("/auth/orcid/start", { maxRedirects: 0 });
+    expect([302, 307]).toContain(startResponse.status());
 
     const stateCookie = (await context.cookies()).find(
       (cookie) => cookie.name === "necro_orcid_state",

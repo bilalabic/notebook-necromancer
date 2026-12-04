@@ -21,11 +21,13 @@ test.describe("Covers web-panel R3: ORCID linking in account settings", () => {
     page,
   }) => {
     await page.goto("/settings/account");
+    await page.waitForURL((url) => url.pathname === "/sign-in");
     const redirected = new URL(page.url());
     expect(redirected.pathname).toBe("/sign-in");
     expect(redirected.searchParams.get("next")).toBe("/settings/account");
 
     await page.goto("/auth/orcid/start?mode=link");
+    await page.waitForURL((url) => url.pathname === "/sign-in");
     const linkRedirect = new URL(page.url());
     expect(linkRedirect.pathname).toBe("/sign-in");
     expect(linkRedirect.searchParams.get("next")).toBe("/settings/account");

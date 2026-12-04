@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -16,8 +15,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { createClient } from "@/lib/supabase/server";
+
+// Dynamic auth-gated route: resolve session before rendering so signed-out visitors receive a real
+// HTTP 307 redirect to `/sign-in?next=%2Fsettings%2Faccount` instead of a streamed 200 shell.
+export const instant = false;
 
 export const metadata: Metadata = {
   title: "Account",
@@ -71,18 +73,8 @@ function isPlaceholderOrcidEmail(email: string | undefined): boolean {
   return typeof email === "string" && email.toLowerCase().endsWith("@orcid.invalid");
 }
 
-function AccountFallback() {
-  return (
-    <div className="mt-6 grid max-w-[36rem] gap-4 rounded-md border border-rule bg-surface p-5">
-      <Skeleton className="h-6 w-40" />
-      <Skeleton className="h-4 w-full" />
-      <Skeleton className="h-4 w-3/4" />
-      <Skeleton className="mt-2 h-10 w-44" />
-    </div>
-  );
-}
-
-async function AccountContent({ searchParams }: PageProps) {
+/** Account settings screen (web-panel R3): verified ORCID linking and Person target handoff. */
+export default async function AccountSettingsPage({ searchParams }: PageProps) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -105,18 +97,25 @@ async function AccountContent({ searchParams }: PageProps) {
 
   if (profileError || !profile) {
     return (
-      <ErrorState
-        level={2}
-        title="Could not load account details"
-        homeHref="/explore"
-        homeLabel="Back to the board"
-        className="px-0 py-10 sm:py-12"
-      >
-        <p>
-          Your session is active, but your account record could not be read right now. Reload the
-          page to try again.
+      <div className="wrap pt-8 pb-12 lg:pt-10">
+        <h1 className="text-2xl font-semibold">Account</h1>
+        <p className="mt-3 max-w-[var(--measure)] text-ink-soft">
+          Your sign-in method and verified ORCID iD. Linking your ORCID lets the panel match your
+          papers and confirm authorship on removal requests.
         </p>
-      </ErrorState>
+        <ErrorState
+          level={2}
+          title="Could not load account details"
+          homeHref="/explore"
+          homeLabel="Back to the board"
+          className="px-0 py-10 sm:py-12"
+        >
+          <p>
+            Your session is active, but your account record could not be read right now. Reload the
+            page to try again.
+          </p>
+        </ErrorState>
+      </div>
     );
   }
 
@@ -170,90 +169,6 @@ async function AccountContent({ searchParams }: PageProps) {
     : null;
 
   return (
-    <div className="mt-6 grid max-w-[38rem] gap-6">
-      {errorNotice ? (
-        <Alert variant="destructive">
-          <CircleAlertIcon aria-hidden="true" />
-          <AlertTitle>{errorNotice.title}</AlertTitle>
-          <AlertDescription>{errorNotice.description}</AlertDescription>
-        </Alert>
-      ) : null}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2>Account details</h2>
-          </CardTitle>
-          <CardDescription>
-            Your verified ORCID iD is stored only after completing ORCID sign-in.
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="grid gap-5">
-          <SpecimenFields fields={fields} />
-
-          {profile.orcid ? (
-            <p className="text-sm text-ink-soft">
-              Your ORCID iD is verified on this account and used to recognise your papers.
-            </p>
-          ) : (
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button asChild>
-                <a href={linkHref}>Link ORCID iD</a>
-              </Button>
-              <p className="max-w-[42ch] text-sm text-ink-soft">
-                Opens ORCID to verify your iD and attach it to this account.
-              </p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {profile.orcid && prefillPersonHref && !existingPersonTargetId ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <h2>Monitor your papers</h2>
-            </CardTitle>
-            <CardDescription>
-              You do not have a Person target for your linked ORCID iD yet.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Button asChild>
-              <Link href={prefillPersonHref}>Add Person target</Link>
-            </Button>
-            <p className="max-w-[42ch] text-sm text-ink-soft">
-              Opens the add-target form prefilled with your ORCID iD.
-            </p>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {profile.orcid && existingPersonTargetId ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <h2>Monitored papers</h2>
-            </CardTitle>
-            <CardDescription>
-              Your linked ORCID iD is already monitored as a Person target.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button asChild variant="outline">
-              <Link href={`/targets/${existingPersonTargetId}`}>View Person target</Link>
-            </Button>
-          </CardContent>
-        </Card>
-      ) : null}
-    </div>
-  );
-}
-
-/** Account settings screen (web-panel R3): verified ORCID linking and Person target handoff. */
-export default function AccountSettingsPage({ searchParams }: PageProps) {
-  return (
     <div className="wrap pt-8 pb-12 lg:pt-10">
       <h1 className="text-2xl font-semibold">Account</h1>
       <p className="mt-3 max-w-[var(--measure)] text-ink-soft">
@@ -261,9 +176,84 @@ export default function AccountSettingsPage({ searchParams }: PageProps) {
         papers and confirm authorship on removal requests.
       </p>
 
-      <Suspense fallback={<AccountFallback />}>
-        <AccountContent searchParams={searchParams} />
-      </Suspense>
+      <div className="mt-6 grid max-w-[38rem] gap-6">
+        {errorNotice ? (
+          <Alert variant="destructive">
+            <CircleAlertIcon aria-hidden="true" />
+            <AlertTitle>{errorNotice.title}</AlertTitle>
+            <AlertDescription>{errorNotice.description}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <h2>Account details</h2>
+            </CardTitle>
+            <CardDescription>
+              Your verified ORCID iD is stored only after completing ORCID sign-in.
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent className="grid gap-5">
+            <SpecimenFields fields={fields} />
+
+            {profile.orcid ? (
+              <p className="text-sm text-ink-soft">
+                Your ORCID iD is verified on this account and used to recognise your papers.
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <Button asChild>
+                  <a href={linkHref}>Link ORCID iD</a>
+                </Button>
+                <p className="max-w-[42ch] text-sm text-ink-soft">
+                  Opens ORCID to verify your iD and attach it to this account.
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {profile.orcid && prefillPersonHref && !existingPersonTargetId ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <h2>Monitor your papers</h2>
+              </CardTitle>
+              <CardDescription>
+                You do not have a Person target for your linked ORCID iD yet.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap items-center gap-3">
+              <Button asChild>
+                <Link href={prefillPersonHref}>Add Person target</Link>
+              </Button>
+              <p className="max-w-[42ch] text-sm text-ink-soft">
+                Opens the add-target form prefilled with your ORCID iD.
+              </p>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {profile.orcid && existingPersonTargetId ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <h2>Monitored papers</h2>
+              </CardTitle>
+              <CardDescription>
+                Your linked ORCID iD is already monitored as a Person target.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button asChild variant="outline">
+                <Link href={`/targets/${existingPersonTargetId}`}>View Person target</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+      </div>
     </div>
   );
 }

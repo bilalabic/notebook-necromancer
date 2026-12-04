@@ -4,7 +4,6 @@ import { expect, test } from "@playwright/test";
 
 import {
   adminClient,
-  clearMailbox,
   e2eEnv,
   linksIn,
   waitForMail,
@@ -61,22 +60,26 @@ test.describe("Covers web-panel R2: sign-in page, OAuth redirects and email link
       let authorizeRequestUrl: URL | null = null;
       let providerAuthorizeUrl: URL | null = null;
 
+      // Playwright's `page.route()` does not intercept subsequent server-side 302 redirect hops.
+      // Fetch the local Supabase `/auth/v1/authorize` response with `maxRedirects: 0` so we inspect
+      // the real 302 `Location` to GitHub/Google without hitting live external OAuth servers.
       await page.route(`${supabaseOrigin}/auth/v1/authorize**`, async (route) => {
         authorizeRequestUrl = new URL(route.request().url());
-        await route.continue();
-      });
-      await page.route(`https://${provider.externalHost}/**`, async (route) => {
-        providerAuthorizeUrl = new URL(route.request().url());
+        const upstream = await route.fetch({ maxRedirects: 0 });
+        const location = upstream.headers()["location"];
+        if (location) {
+          providerAuthorizeUrl = new URL(location);
+        }
         await route.fulfill({
           status: 200,
           contentType: "text/html",
-          body: `<html><body>Stub ${provider.slug} authorize</body></html>`,
+          body: `<html><body><p id="oauth-stub">Captured ${provider.slug} authorize</p></body></html>`,
         });
       });
 
       await page.goto("/sign-in");
       await page.getByRole("button", { name: provider.label }).click();
-      await page.waitForURL(new RegExp(`^https://${provider.externalHost.replace(/\./g, "\\.")}/`));
+      await expect(page.locator("#oauth-stub")).toHaveText(`Captured ${provider.slug} authorize`);
 
       expect(authorizeRequestUrl).not.toBeNull();
       expect(authorizeRequestUrl!.searchParams.get("provider")).toBe(provider.slug);
@@ -99,7 +102,6 @@ test.describe("Covers web-panel R2: sign-in page, OAuth redirects and email link
     let createdUserId: string | null = null;
 
     try {
-      await clearMailbox();
       await page.goto("/sign-in");
 
       await page.getByLabel("Email address").fill(email);
@@ -203,36 +205,55 @@ test.describe("Covers web-panel R2: sign-in page, OAuth redirects and email link
     browser,
     page,
   }) => {
-    const user = seedUserOf("owner");
+    const admin = adminClient();
+    // Use two distinct synthetic addresses so consecutive OTP sends never hit GoTrue's per-address
+    // max_frequency limit and never interfere with parallel ORCID Mailpit assertions on seeded users.
+    const validNextEmail = `signin-next-${randomUUID()}@seed.example.test`;
+    const externalNextEmail = `signin-safe-${randomUUID()}@seed.example.test`;
     const requestedPath = "/targets/new?query=10.5555%2Fsynthetic-return";
 
-    await clearMailbox();
-    await page.goto(`/sign-in?next=${encodeURIComponent(requestedPath)}`);
-    await page.getByLabel("Email address").fill(user.email);
-    await page.getByRole("button", { name: /email link/i }).click();
-    await expect(page.getByText("Check your email")).toBeVisible();
-
-    const mail = await waitForMail(user.email);
-    await page.goto(linksIn(mail)[0]);
-    await page.waitForURL((url) => url.pathname === "/targets/new" && url.searchParams.get("query") === "10.5555/synthetic-return");
-    expect(hasAuthCookie(await page.context().cookies())).toBe(true);
-
-    // External next targets must be ignored and fall back to /explore.
-    const safeContext = await browser.newContext();
     try {
-      const safePage = await safeContext.newPage();
-      await clearMailbox();
-      await safePage.goto(`/sign-in?next=${encodeURIComponent("https://evil.example/phish")}`);
-      await safePage.getByLabel("Email address").fill(user.email);
-      await safePage.getByRole("button", { name: /email link/i }).click();
-      await expect(safePage.getByText("Check your email")).toBeVisible();
+      await page.goto(`/sign-in?next=${encodeURIComponent(requestedPath)}`);
+      await page.getByLabel("Email address").fill(validNextEmail);
+      await page.getByRole("button", { name: /email link/i }).click();
+      await expect(page.getByText("Check your email")).toBeVisible();
 
-      const secondMail = await waitForMail(user.email);
-      await safePage.goto(linksIn(secondMail)[0]);
-      await safePage.waitForURL(/\/explore(?:\?|$)/);
-      expect(new URL(safePage.url()).hostname).not.toBe("evil.example");
+      const mail = await waitForMail(validNextEmail);
+      await page.goto(linksIn(mail)[0]);
+      await page.waitForURL(
+        (url) =>
+          url.pathname === "/targets/new" &&
+          url.searchParams.get("query") === "10.5555/synthetic-return",
+      );
+      expect(hasAuthCookie(await page.context().cookies())).toBe(true);
+
+      // External next targets must be ignored and fall back to /explore.
+      const safeContext = await browser.newContext();
+      try {
+        const safePage = await safeContext.newPage();
+        await safePage.goto(`/sign-in?next=${encodeURIComponent("https://evil.example/phish")}`);
+        await safePage.getByLabel("Email address").fill(externalNextEmail);
+        await safePage.getByRole("button", { name: /email link/i }).click();
+        await expect(safePage.getByText("Check your email")).toBeVisible();
+
+        const secondMail = await waitForMail(externalNextEmail);
+        await safePage.goto(linksIn(secondMail)[0]);
+        await safePage.waitForURL(/\/explore(?:\?|$)/);
+        expect(new URL(safePage.url()).hostname).not.toBe("evil.example");
+      } finally {
+        await safeContext.close();
+      }
     } finally {
-      await safeContext.close();
+      const listed = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      if (!listed.error) {
+        for (const email of [validNextEmail, externalNextEmail]) {
+          const found = listed.data.users.find((candidate) => candidate.email === email);
+          if (found) {
+            await admin.from("users").delete().eq("id", found.id);
+            await admin.auth.admin.deleteUser(found.id);
+          }
+        }
+      }
     }
   });
 
