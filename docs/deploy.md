@@ -8,7 +8,7 @@ Steps a person must do are marked **[HUMAN]**. Secrets are named here, never sho
 
 | Part | State on `main` (2026-12-04) | Effect on this runbook |
 | --- | --- | --- |
-| Migrations | 18 `.sql` files on `main` (14 engine + 4 `web-panel`) | Step 1 applies all pending migrations idempotently (`migrate.py --apply`). |
+| Migrations | 19 `.sql` files on `main` (14 engine + 5 `web-panel`) | Step 1 applies all pending migrations idempotently (`migrate.py --apply`). |
 | Reports, web-panel tables | landed (`reports`, `web-panel`, `public.paper_status`, `public.targets`) | Full schema and seed import are live (`docs/deploy-status.md`). |
 | Web panel | live Next.js panel reading Supabase RPCs on Vercel; `/design` renders offline fixtures | Set the 7 Vercel environment variables in step 3 before production builds. |
 | Worker & pools | all 10 feature plans landed (`worker`, `worker-verifier`, `worker-repairer`, `intake`); Supavisor + S3 addressing fixes landed | `setup.sh` / `update.sh` starts all 6 permanent services (`worker`, `worker-verifier`, `worker-repairer`, `intake`, `gate`, `egress`). |
@@ -31,7 +31,7 @@ python scripts/deploy/migrate.py --apply    # applies the pending files in order
 
 The script checks every file name, then runs `npx supabase@3.5.0 db push --remote=<ref>` with `--dry-run` or `--yes`. The CLI records each file in `supabase_migrations.schema_migrations`, so a later `supabase db push` agrees with this script. Credentials reach the CLI through the environment only.
 
-Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows all applied migration files (18 on `main`), and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
+Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows all applied migration files (19 on `main`), and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
 
 Roll back: migrations are forward-only. A mistake is fixed by a new migration file, never by editing an applied one.
 
