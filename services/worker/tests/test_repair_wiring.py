@@ -16,8 +16,9 @@ import pytest
 
 from necromancer_worker.core.blobstore import MemoryBlobStore
 from necromancer_worker.core.clock import Clock, FakeClock
+from necromancer_worker.core.db import DbRole
 from necromancer_worker.core.settings import WorkerSettings
-from necromancer_worker.core.stage import ErrorClass, StageContext, StageFn, StageResult
+from necromancer_worker.core.stage import ErrorClass, JsonValue, StageContext, StageFn, StageResult
 from necromancer_worker.model.adapter import ModelAdapter
 from necromancer_worker.model.ports import ProviderResult
 from necromancer_worker.model.settings import ModelSettings
@@ -33,8 +34,14 @@ from necromancer_worker.repair.cleanup import NOT_CONFIDENTIAL, PARTICIPANT_NAME
 from necromancer_worker.repair.guard_env import RepairEnvironmentError
 from necromancer_worker.repair.learning import LearningDeps, PayloadJobVerdicts
 from necromancer_worker.repair.loop import RepairDeps
-from necromancer_worker.repair.ports import ArtifactRef, RecoveryResult, RepairFinding
+from necromancer_worker.repair.ports import (
+    ArtifactRef,
+    FindingSinkMissing,
+    RecoveryResult,
+    RepairFinding,
+)
 from necromancer_worker.repair.settings import RepairSettings
+from necromancer_worker.repair.stage import DETAIL_FINDING_SINK_MISSING
 from necromancer_worker.repair.testing import (
     FakeCellSource,
     FakeFindingSink,
@@ -46,7 +53,7 @@ from necromancer_worker.repair.testing import (
     MemoryRepairStore,
 )
 from necromancer_worker.repair.types import OutcomeKind, RepairOutcome
-from necromancer_worker.scheduler.registry import Registry
+from necromancer_worker.scheduler.registry import Registry, RegistryError
 from necromancer_worker.scheduler.types import CleanupTarget, JobKind, Pool
 
 NOW = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
@@ -406,18 +413,18 @@ def test_build_deps_resolves_registry_ports_at_call_time_and_loads_shipped_recip
     registry.link_checker(lambda: checker)
     assert captured_factories[0]() is checker
 
-    # Finding sink comes from RegistryFindingSink and resolves registry.finding_sink at call time.
-    recorded: list[tuple[str, Mapping[str, Any]]] = []
+    # Finding sink uses RegistryFindingSink -> registry.get_finding_sink(DbRole.REPAIRER).
+    recorded: list[tuple[DbRole, str, Mapping[str, JsonValue]]] = []
 
     class _StubSink:
-        def add_finding(self, run_id: str, card: Mapping[str, Any]) -> None:
-            recorded.append((run_id, card))
+        def __init__(self, role: DbRole) -> None:
+            self._role = role
 
-    class _StubRegistry:
-        finding_sink: Any = _StubSink()
+        def add_finding(self, run_id: str, card: Mapping[str, JsonValue]) -> None:
+            recorded.append((self._role, run_id, card))
 
-    stub_deps = wiring.build_deps(env, _StubRegistry(), providers=providers)  # type: ignore[arg-type]
-    stub_deps.findings.write(
+    registry.finding_sink(_StubSink)
+    deps.findings.write(
         RepairFinding(
             run_id=RUN_ID,
             finding_class="plumbing",
@@ -429,7 +436,119 @@ def test_build_deps_resolves_registry_ports_at_call_time_and_loads_shipped_recip
         )
     )
     assert len(recorded) == 1
-    assert recorded[0][0] == RUN_ID
+    assert recorded[0][0] is DbRole.REPAIRER
+    assert recorded[0][1] == RUN_ID
+
+
+def test_finding_sink_is_looked_up_per_call_with_repairer_role(tmp_path: Path) -> None:
+    """Covers repair-loop R10.1. Finding sink is fetched per call with DbRole.REPAIRER."""
+    env = _clean_env(tmp_path)
+    clock = FakeClock(NOW)
+    lookups: list[DbRole] = []
+    first_cards: list[tuple[str, Mapping[str, JsonValue]]] = []
+    second_cards: list[tuple[str, Mapping[str, JsonValue]]] = []
+
+    class _RecordingSink:
+        def __init__(self, target: list[tuple[str, Mapping[str, JsonValue]]]) -> None:
+            self._target = target
+
+        def add_finding(self, run_id: str, card: Mapping[str, JsonValue]) -> None:
+            self._target.append((run_id, card))
+
+    class _FakeRegistry:
+        def __init__(self) -> None:
+            self.active: _RecordingSink = _RecordingSink(first_cards)
+
+        def get_finding_sink(self, role: DbRole) -> _RecordingSink:
+            lookups.append(role)
+            return self.active
+
+    fake_registry = _FakeRegistry()
+    providers = wiring.RepairProviders(
+        clock=lambda: clock,
+        model_adapter=_fake_adapter,
+        repair_store=lambda _e, _c: MemoryRepairStore(clock),
+        recipe_store=lambda _e: MemoryRecipeStore(),
+        trials=lambda _e, _f: FakeTrialRunner(),
+        cells=lambda _e, _t, _c: FakeCellSource(),
+        imports=FakeImportMap,
+        versions=lambda _e, _c: FakePackageVersions(),
+        recovery=lambda _e, _f: FakeRecoveryChecker(),
+    )
+    deps = wiring.build_deps(env, fake_registry, providers=providers)  # type: ignore[arg-type]
+    assert lookups == []
+
+    sample = RepairFinding(
+        run_id=RUN_ID,
+        finding_class="plumbing",
+        priority="low",
+        what_broke="synthetic failure",
+        why="synthetic explanation",
+        excerpt="synthetic traceback",
+        log_location="cell:0",
+    )
+    deps.findings.write(sample)
+    fake_registry.active = _RecordingSink(second_cards)
+    deps.findings.write(sample)
+
+    assert lookups == [DbRole.REPAIRER, DbRole.REPAIRER]
+    assert len(first_cards) == 1
+    assert len(second_cards) == 1
+
+
+def test_finding_sink_registry_error_gives_infrastructure_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Covers repair-loop R10.1. RegistryError from get_finding_sink yields infrastructure fail."""
+    env = _clean_env(tmp_path)
+    clock = FakeClock(NOW)
+    lookups: list[DbRole] = []
+
+    class _MissingSinkRegistry:
+        def get_finding_sink(self, role: DbRole) -> Any:
+            lookups.append(role)
+            raise RegistryError("no finding sink is registered")
+
+    providers = wiring.RepairProviders(
+        clock=lambda: clock,
+        model_adapter=_fake_adapter,
+        repair_store=lambda _e, _c: MemoryRepairStore(clock),
+        recipe_store=lambda _e: MemoryRecipeStore(),
+        trials=lambda _e, _f: FakeTrialRunner(),
+        cells=lambda _e, _t, _c: FakeCellSource(),
+        imports=FakeImportMap,
+        versions=lambda _e, _c: FakePackageVersions(),
+        recovery=lambda _e, _f: FakeRecoveryChecker(),
+    )
+    deps = wiring.build_deps(env, _MissingSinkRegistry(), providers=providers)  # type: ignore[arg-type]
+    finding = RepairFinding(
+        run_id=RUN_ID,
+        finding_class="plumbing",
+        priority="low",
+        what_broke="synthetic failure",
+        why="synthetic explanation",
+        excerpt="synthetic traceback",
+        log_location="cell:0",
+    )
+
+    with pytest.raises(FindingSinkMissing):
+        deps.findings.write(finding)
+    assert lookups == [DbRole.REPAIRER]
+
+    # End-to-end through the repairing stage: RegistryError -> FindingSinkMissing -> infrastructure.
+    from necromancer_worker.repair import stage as repair_stage
+
+    def write_finding_loop(_ctx: StageContext, run_deps: RepairDeps) -> RepairOutcome:
+        run_deps.findings.write(finding)
+        return RepairOutcome(OutcomeKind.REPAIRED)
+
+    monkeypatch.setattr(repair_stage, "run_loop", write_finding_loop)
+    result = wiring.make_wired_repairing(deps, env)(_ctx())
+
+    assert result.outcome == "failed"
+    assert result.error_class is ErrorClass.INFRASTRUCTURE
+    assert result.details == {"detail": DETAIL_FINDING_SINK_MISSING}
+    assert lookups == [DbRole.REPAIRER, DbRole.REPAIRER]
 
 
 # -- per-run RepairDeps enrichment -----------------------------------------------------------

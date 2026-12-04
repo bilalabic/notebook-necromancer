@@ -20,7 +20,8 @@ implements six ports from ``repair.ports``:
 * ``PyPiPackageVersions`` (``PackageVersions``): fetches PyPI release JSON via ``core.http``
   with timeout, rate limit, network-error backoff and a 24 h cache.
 * ``RegistryFindingSink`` (``FindingSink``): maps ``RepairFinding`` to ``CARD_SCHEMA`` cards
-  and writes them through ``registry.finding_sink.add_finding`` resolved at call time.
+  and writes them through ``registry.get_finding_sink(DbRole.REPAIRER).add_finding`` resolved on
+  every call.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import psycopg
@@ -1103,17 +1104,36 @@ def finding_to_card(finding: RepairFinding) -> dict[str, JsonValue]:
     }
 
 
-class RegistryFindingSink:
-    """``FindingSink`` writing ``CARD_SCHEMA`` cards to ``registry.finding_sink`` (R8.1, R9.4)."""
+class _CardSink(Protocol):
+    def add_finding(self, run_id: str, card: Mapping[str, JsonValue]) -> None: ...
 
-    def __init__(self, registry: Any) -> None:
+
+class FindingSinkRegistry(Protocol):
+    """Structural view of the scheduler registry's finding-sink getter (R10.1)."""
+
+    def get_finding_sink(self, role: DbRole) -> _CardSink: ...
+
+
+def _is_registry_error(exc: BaseException) -> bool:
+    return any(cls.__name__ == "RegistryError" for cls in type(exc).__mro__)
+
+
+class RegistryFindingSink:
+    """``FindingSink`` writing cards through ``registry.get_finding_sink`` (R8.1, R9.4, R10.1)."""
+
+    def __init__(self, registry: FindingSinkRegistry | None) -> None:
         self._registry = registry
 
     def write(self, finding: RepairFinding) -> None:
-        """Resolve ``registry.finding_sink`` at call time and call ``add_finding``."""
+        """Look up ``registry.get_finding_sink(DbRole.REPAIRER)`` on every call."""
         if self._registry is None:
             raise FindingSinkMissing("no finding sink is registered")
-        sink = getattr(self._registry, "finding_sink", None)
+        try:
+            sink = self._registry.get_finding_sink(DbRole.REPAIRER)
+        except Exception as exc:
+            if _is_registry_error(exc):
+                raise FindingSinkMissing("no finding sink is registered") from None
+            raise
         if sink is None or not hasattr(sink, "add_finding"):
             raise FindingSinkMissing("no finding sink is registered")
         sink.add_finding(finding.run_id, finding_to_card(finding))
@@ -1127,6 +1147,7 @@ __all__ = [
     "SCIENTIFIC_ATTENTION_TEXT",
     "CodePulseImportMap",
     "CodePulseTrials",
+    "FindingSinkRegistry",
     "LinkCheckerFactory",
     "LinkCheckerMissing",
     "LinkCheckerRecovery",

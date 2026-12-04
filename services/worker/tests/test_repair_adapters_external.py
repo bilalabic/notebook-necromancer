@@ -15,6 +15,7 @@ import pytest
 
 from necromancer_worker.core.cache import DiskCache
 from necromancer_worker.core.clock import FakeClock
+from necromancer_worker.core.db import DbRole
 from necromancer_worker.core.http import HttpClient, HttpPolicy, Unavailable
 from necromancer_worker.core.stage import JsonValue
 from necromancer_worker.repair.adapters import (
@@ -34,6 +35,7 @@ from necromancer_worker.repair.ports import (
     RepairFinding,
 )
 from necromancer_worker.repair.types import FixStatus
+from necromancer_worker.scheduler.registry import RegistryError
 
 T0 = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 RUN_ID = "11111111-2222-3333-4444-555555555555"
@@ -50,10 +52,20 @@ class _StubCardSink:
 
 
 class _StubRegistry:
-    """Stub registry exposing a mutable ``finding_sink`` slot."""
+    """Stub registry exposing ``get_finding_sink(role)`` like ``scheduler.registry.Registry``."""
 
     def __init__(self, sink: _StubCardSink | None = None) -> None:
-        self.finding_sink: _StubCardSink | None = sink
+        self._sink: _StubCardSink | None = sink
+        self.requested_roles: list[DbRole] = []
+
+    def set_sink(self, sink: _StubCardSink | None) -> None:
+        self._sink = sink
+
+    def get_finding_sink(self, role: DbRole) -> _StubCardSink:
+        self.requested_roles.append(role)
+        if self._sink is None:
+            raise RegistryError("no finding sink is registered")
+        return self._sink
 
 
 def _http(
@@ -286,17 +298,19 @@ def test_pypi_versions_from_env_creates_disk_cache(tmp_path: Path) -> None:
 
 
 def test_registry_finding_sink_resolves_at_call_time_and_checks_card_keys() -> None:
-    """Covers repair-loop R8.1, R9.4: resolves finding_sink per call and writes exact keys."""
+    """Covers repair-loop R8.1, R9.4, R10.1: looks up sink per call as repairer and checks keys."""
     registry = _StubRegistry(sink=None)
     adapter = RegistryFindingSink(registry)
     finding = _sample_findings()[0]
 
     with pytest.raises(FindingSinkMissing):
         adapter.write(finding)
+    assert registry.requested_roles == [DbRole.REPAIRER]
 
     stub_sink = _StubCardSink()
-    registry.finding_sink = stub_sink
+    registry.set_sink(stub_sink)
     adapter.write(finding)
+    assert registry.requested_roles == [DbRole.REPAIRER, DbRole.REPAIRER]
 
     assert len(stub_sink.recorded) == 1
     run_id, card = stub_sink.recorded[0]
@@ -311,9 +325,10 @@ def test_registry_finding_sink_resolves_at_call_time_and_checks_card_keys() -> N
     assert card["fix_status"] == "works_in_sandbox"
     assert card["after"] == "synth==1.4"
 
-    registry.finding_sink = None
+    registry.set_sink(None)
     with pytest.raises(FindingSinkMissing):
         adapter.write(finding)
+    assert registry.requested_roles == [DbRole.REPAIRER, DbRole.REPAIRER, DbRole.REPAIRER]
 
     with pytest.raises(FindingSinkMissing):
         RegistryFindingSink(None).write(finding)
