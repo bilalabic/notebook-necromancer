@@ -209,3 +209,17 @@ def test_no_doi_skips_doi_steps() -> None:
     result = find_code_links(meta(doi=None), None, sources(datacite=dc))
     assert result is ResolutionResult.CODE_LINK_NOT_FOUND
     assert dc.calls == []
+
+
+def test_step4_code_availability_rejoins_wrapped_github_url_and_inline_colon() -> None:
+    """Covers resolver R8.1, R8.4, R8.7: wrapped GitHub URLs in PDF Code Availability rejoin."""
+    text = (
+        "Methods\nNothing here.\n"
+        "Code Availability: Source code is hosted at https://github\n"
+        ".com/synthetic-org/movie-\n"
+        "scene.\n"
+        "Next sentence describes hardware.\n"
+    )
+    out = records(find_code_links(meta(arxiv_id=None), text, sources()))
+    assert [a.discovery_step for a in out] == [DiscoveryStep.CODE_AVAILABILITY_SECTION]
+    assert [a.normalized_url for a in out] == ["https://github.com/synthetic-org/movie-scene"]

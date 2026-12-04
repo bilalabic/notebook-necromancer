@@ -153,3 +153,39 @@ def test_unavailable_services_are_reported() -> None:
     out, down = find_data_links(meta(("https://example.org/s",)), None, s)
     assert down == ["datacite", "crossref"]
     assert len(out) == 1
+
+
+def test_data_availability_rejoins_two_column_wrapped_urls_and_drops_bare_hosts() -> None:
+    """Covers resolver R9.3, R9.4: PDF line-wrapped URLs are rejoined; bare hosts are rejected."""
+    text = (
+        "Data Availability: All scripts and files are available at https://github\n"
+        ".com/synthetic-org/movie-scene and https://zenodo\n"
+        ".org/records/987654.\n"
+        "Additional materials live at https://osf.io/\nabc12/.\n"
+        "Ignore truncated https://github\n"
+        "The repository is described in the supplement.\n"
+        "Ignore local http://localhost/internal and bare https://intranet.\n"
+        "\\section{Methods}\nhttps://example.org/after\n"
+    )
+    out, _ = find_data_links(meta(), text, sources())
+    assert [(a.source, a.normalized_url) for a in out] == [
+        (ArtifactSource.GITHUB, "https://github.com/synthetic-org/movie-scene"),
+        (ArtifactSource.ZENODO, "https://zenodo.org/records/987654"),
+        (ArtifactSource.OTHER, "https://osf.io/abc12"),
+    ]
+
+
+def test_data_availability_does_not_swallow_following_prose_after_url() -> None:
+    """Covers resolver R9.3: URLs before normal prose lines keep exact boundaries."""
+    text = (
+        "Data availability\n"
+        "Code at https://github.com/synthetic-org/demo-repo/\n"
+        "The dataset is licensed under CC-BY.\n"
+        "Mirror at https://zenodo.org/records/123456\n"
+        "for archival access.\n"
+    )
+    out, _ = find_data_links(meta(), text, sources())
+    assert [a.normalized_url for a in out] == [
+        "https://github.com/synthetic-org/demo-repo",
+        "https://zenodo.org/records/123456",
+    ]

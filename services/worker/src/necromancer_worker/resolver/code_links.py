@@ -18,6 +18,7 @@ from necromancer_worker.resolver.models import (
     ResolutionResult,
 )
 from necromancer_worker.resolver.sources import NotFound, SourceUnavailable
+from necromancer_worker.resolver.url_extract import rejoin_wrapped_urls
 
 _RESERVED_OWNERS: Final = frozenset(
     {
@@ -89,7 +90,7 @@ def extract_github_urls(text: str) -> list[str]:
     """Normalized GitHub repository URLs found in text, first-seen order, no duplicates."""
     found: list[str] = []
     seen: set[str] = set()
-    for match in _URL_RE.finditer(text):
+    for match in _URL_RE.finditer(rejoin_wrapped_urls(text)):
         normalized = normalize_repo_url("https://github.com/" + match.group(1))
         if normalized is None or normalized[0] in seen:
             continue
@@ -100,7 +101,8 @@ def extract_github_urls(text: str) -> list[str]:
 
 _HEADING_RE: Final = re.compile(
     r"^[ \t]*(?:\\(?:sub)*section\*?\{|\\paragraph\*?\{|#{1,6}[ \t]*|\*\*)?[ \t]*"
-    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?code[ \t]+availability\b[^\n]*$",
+    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?code[ \t]+availability\b"
+    r"(?:(?:[ \t]+statement)?[ \t]*[*}\]]*[ \t]*:[ \t]*[*}\]]*|[^\n]*$)",
     re.IGNORECASE | re.MULTILINE,
 )
 _SECTION_END_RE: Final = re.compile(r"\\(?:sub)*section\b|\\paragraph\b|^#{1,6}[ \t]", re.MULTILINE)
@@ -113,7 +115,7 @@ _ZENODO_URL_RE: Final = re.compile(
 
 def _github_urls_in(text: str) -> list[str]:
     """GitHub URLs found in text, in order, keeping any path inside the repository."""
-    return ["https://github.com/" + m.group(1) for m in _URL_RE.finditer(text)]
+    return ["https://github.com/" + m.group(1) for m in _URL_RE.finditer(rejoin_wrapped_urls(text))]
 
 
 def _github_artifacts(urls: list[str], step: DiscoveryStep) -> list[ArtifactRecord]:

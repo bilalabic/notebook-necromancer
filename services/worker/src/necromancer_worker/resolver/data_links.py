@@ -18,6 +18,7 @@ from necromancer_worker.resolver.models import (
     DiscoveryStep,
 )
 from necromancer_worker.resolver.sources import NotFound, SourceUnavailable
+from necromancer_worker.resolver.url_extract import has_valid_public_host, rejoin_wrapped_urls
 
 _TRAILING: Final = ".,;:!?'\"*_)]}>"
 _URL_RE: Final = re.compile(r"https?://[^\s<>\"'`\[\]{}()]+", re.IGNORECASE)
@@ -26,7 +27,8 @@ _DOI_RE: Final = re.compile(
 )
 _HEADING_RE: Final = re.compile(
     r"^[ \t]*(?:\\(?:sub)*section\*?\{|\\paragraph\*?\{|#{1,6}[ \t]*|\*\*)?[ \t]*"
-    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?data[ \t]+availability\b[^\n]*$",
+    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?data[ \t]+availability\b"
+    r"(?:(?:[ \t]+statement)?[ \t]*[*}\]]*[ \t]*:[ \t]*[*}\]]*|[^\n]*$)",
     re.IGNORECASE | re.MULTILINE,
 )
 _SECTION_END_RE: Final = re.compile(r"\\(?:sub)*section\b|\\paragraph\b|^#{1,6}[ \t]", re.MULTILINE)
@@ -95,7 +97,7 @@ class _Collector:
             return
         normalized = normalize_link(url)
         key = (kind, normalized)
-        if not urlsplit(normalized).netloc or key in self._seen:
+        if not has_valid_public_host(normalized) or key in self._seen:
             return
         self._seen.add(key)
         self.items.append(
@@ -111,12 +113,13 @@ class _Collector:
 
 def _links_in_section(section: str) -> list[str]:
     """URLs and DOIs of a section, in order of appearance (DOIs as https://doi.org/...)."""
+    unwrapped = rejoin_wrapped_urls(section)
     found: list[tuple[int, str]] = []
     covered: list[tuple[int, int]] = []
-    for m in _URL_RE.finditer(section):
+    for m in _URL_RE.finditer(unwrapped):
         found.append((m.start(), m.group(0)))
         covered.append((m.start(), m.end()))
-    for m in _DOI_RE.finditer(section):
+    for m in _DOI_RE.finditer(unwrapped):
         if any(start <= m.start() < end for start, end in covered):
             continue
         found.append((m.start(), "https://doi.org/" + m.group(1).rstrip(_TRAILING)))
