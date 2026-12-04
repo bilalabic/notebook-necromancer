@@ -20,7 +20,7 @@ CREATE FUNCTION public.enqueue_job(
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_now timestamptz := now();
@@ -342,7 +342,7 @@ CREATE FUNCTION engine.catalog_targets() RETURNS TABLE (
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 BEGIN
   RETURN QUERY

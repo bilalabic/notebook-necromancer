@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import datetime, time, timedelta
 from typing import Any, cast
 
 import psycopg
@@ -21,15 +22,19 @@ from test_scheduler_store import (
 
 from necromancer_worker.core.clock import FakeClock
 from necromancer_worker.core.migrate import as_role
-from necromancer_worker.core.stage import JsonValue
+from necromancer_worker.core.stage import JsonValue, StageName
 from necromancer_worker.scheduler.cleanup import ALERT_KIND
+from necromancer_worker.scheduler.config import ClaimConfig, SchedulerSettings
 from necromancer_worker.scheduler.pg_store import PgSchedulerStore
 from necromancer_worker.scheduler.queue import PgFollowUpEnqueuer, QueueClient
+from necromancer_worker.scheduler.registry import Registry
+from necromancer_worker.scheduler.router import route
 from necromancer_worker.scheduler.store import Heartbeat, LeaseError, StoreError
 from necromancer_worker.scheduler.types import (
     CleanupResult,
     ClosedReason,
     EnqueueRequest,
+    Job,
     JobKind,
     JobStatus,
     Outcome,
@@ -180,10 +185,10 @@ def test_event_ids_are_read_from_the_column(rig: Rig) -> None:
     assert set(cast("list[str]", store.job(job_id).payload["event_ids"])) == {first, second}
 
 
-def test_daily_limit_hold_is_returned_with_its_earliest_time(rig: Rig) -> None:
+def test_daily_limit_hold_is_returned_with_its_earliest_time(rig: Rig, db_conn: Conn) -> None:
     """Covers scheduler-events R17.4."""
     store = _store(rig)
-    store._conn.execute("UPDATE engine.scheduler_config SET daily_limit = 1 WHERE id = 1")
+    db_conn.execute("UPDATE engine.scheduler_config SET daily_limit = 1 WHERE id = 1")
     first = store.enqueue(_link(), rig.now)
     assert first.job_id is not None
     assert store.claim("w1", Pool.GENERAL, rig.now) is not None
@@ -287,11 +292,21 @@ def test_open_run_refuses_a_paper_with_another_open_run(rig: Rig) -> None:
         store.open_run(store.job(other_job), rig.now)
 
 
-def test_outcome_waits_for_the_close_and_never_without_it(rig: Rig) -> None:
-    """Covers scheduler-events R7.3.
+def _another_store(rig: Rig, db_conn: Conn) -> PgSchedulerStore:
+    """A second store object on the same database, as another worker process would hold."""
+    return PgSchedulerStore(
+        cast("Conn", _AsRole(db_conn, "necro_scheduler")),
+        queue=_queue(db_conn),
+        clock=FakeClock(rig.now),
+    )
 
-    Setting the outcome on an open run writes nothing; the close writes both in one statement,
-    and a run closed ``check_failed`` takes none.
+
+def test_outcome_is_written_at_once_and_survives_a_restart(rig: Rig, db_conn: Conn) -> None:
+    """Covers scheduler-events R7.3 (review follow-up 2).
+
+    The outcome sits in ``public.runs`` as soon as it is set, on an open run; a second store
+    object (a restarted worker, or another general worker) reads it and its close keeps it. A
+    run closed ``check_failed`` drops it and takes none.
     """
     store = _store(rig)
     store.enqueue(_link(), rig.now)
@@ -300,26 +315,107 @@ def test_outcome_waits_for_the_close_and_never_without_it(rig: Rig) -> None:
     run = store.open_run(job, rig.now)
     store.set_outcome(run.id, Outcome.REPAIRED, "fix_tested")
     stored = store._conn.execute(
-        "SELECT outcome FROM public.runs WHERE id = %s::uuid", (run.id,)
+        "SELECT outcome, reason_code, closed_reason FROM public.runs WHERE id = %s::uuid",
+        (run.id,),
     ).fetchone()
-    assert stored is not None and stored[0] is None
-    assert store.run(run.id).outcome is Outcome.REPAIRED
-    store.close_run(run.id, ClosedReason.REPORTED, None, RunTotals())
+    assert stored == ("repaired", "fix_tested", None)
+    with pytest.raises(StoreError):
+        store.set_outcome(run.id, Outcome.WORKING, None)
+
+    restarted = _another_store(rig, db_conn)
+    seen = restarted.run(run.id)
+    assert (seen.outcome, seen.reason_code) == (Outcome.REPAIRED, "fix_tested")
+    restarted.close_run(run.id, ClosedReason.REPORTED, None, RunTotals())
     written = store._conn.execute(
         "SELECT outcome, reason_code, closed_reason FROM public.runs WHERE id = %s::uuid",
         (run.id,),
     ).fetchone()
     assert written == ("repaired", "fix_tested", "reported")
+    with pytest.raises(StoreError):
+        restarted.set_outcome(run.id, Outcome.WORKING, None)
 
     store.enqueue(_link("aaaaaaaa-0000-4000-8000-0000000000b3"), rig.now)
     second = store.claim("w1", Pool.GENERAL, rig.now)
     assert second is not None
     failed = store.open_run(second, rig.now)
     store.set_outcome(failed.id, Outcome.WORKING, None)
-    store.close_run(failed.id, ClosedReason.CHECK_FAILED, None, RunTotals())
+    restarted.close_run(failed.id, ClosedReason.CHECK_FAILED, None, RunTotals())
     assert store.run(failed.id).outcome is None
+    assert store.run(failed.id).closed_reason is ClosedReason.CHECK_FAILED
     with pytest.raises(StoreError):
         store.set_outcome(failed.id, Outcome.WORKING, None)
+
+
+def _code_job_at_reported(rig: Rig) -> tuple[Job, str]:
+    """A claimed code_pulse job at phase ``route`` whose run sits at ``reported``, outcome unset."""
+    store = _store(rig)
+    store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.CODE_PULSE,
+            source=RequestSource.PANEL,
+            requested_level=1,
+            target_id=P_TARGET,
+            paper_id=P_PAPER,
+            account_id=P_ACCOUNT,
+        ),
+        rig.now,
+    )
+    job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert job is not None
+    run = store.open_run(job, rig.now)
+    stages: tuple[StageName, ...] = ("resolving", "link_check", "verifying", "reported")
+    for step, stage in enumerate(stages):
+        store.move_run(run.id, stage)
+        started = rig.now + timedelta(seconds=step)
+        store.end_stage(
+            StageRow(
+                run_id=run.id,
+                stage=stage,
+                outcome="completed",
+                started_at=started,
+                ended_at=started + timedelta(seconds=1),
+                details={"fix_rejected": False} if stage == "verifying" else {},
+            )
+        )
+    store.requeue(job.id, phase="route", available_at=rig.now, reason=None, count_retry=False)
+    routed = store.claim("w1", Pool.GENERAL, rig.now)
+    assert routed is not None and routed.id == job.id
+    return routed, run.id
+
+
+def test_a_second_router_decides_a_missing_outcome_before_it_closes_the_run(
+    rig: Rig, db_conn: Conn
+) -> None:
+    """Covers scheduler-events R7.1, R7.3 (review follow-up 2): the run entered ``reported``
+    without an outcome in the database (the first process stopped, keeping it in memory); the
+    router of another process decides it from the stored rows, so the run never closes without."""
+    job, run_id = _code_job_at_reported(rig)
+    other = _another_store(rig, db_conn)
+    assert other.run(run_id).outcome is None
+
+    route(job, other, Registry(), SchedulerSettings(), rig.now)
+
+    closed = db_conn.execute(
+        "SELECT closed_reason, outcome, reason_code FROM public.runs WHERE id = %s::uuid",
+        (run_id,),
+    ).fetchone()
+    assert closed == ("reported", "working", None)
+    assert _store(rig).job(job.id).status is JobStatus.DONE
+
+
+def test_a_second_router_keeps_the_outcome_the_first_one_stored(rig: Rig, db_conn: Conn) -> None:
+    """Covers scheduler-events R7.3: the stored outcome is read back and kept, not decided again."""
+    job, run_id = _code_job_at_reported(rig)
+    _store(rig).set_outcome(run_id, Outcome.UNREPAIRABLE, "fix_rejected")
+    other = _another_store(rig, db_conn)
+
+    route(job, other, Registry(), SchedulerSettings(), rig.now)
+
+    closed = db_conn.execute(
+        "SELECT closed_reason, outcome, reason_code FROM public.runs WHERE id = %s::uuid",
+        (run_id,),
+    ).fetchone()
+    assert closed == ("reported", "unrepairable", "fix_rejected")
 
 
 def test_cleanup_port_round_trip(rig: Rig, db_conn: Conn) -> None:
@@ -378,19 +474,59 @@ def test_cleanup_port_round_trip(rig: Rig, db_conn: Conn) -> None:
     assert not store.alert_recorded(run.id, str(uuid.uuid4()))
 
     assert store.intake_for_run(run.id) is None
+    links = {"code_links": ["https://example.test/a"], "data_links": ["https://example.test/b"]}
+    db_conn.execute(
+        "UPDATE public.jobs SET payload = %s WHERE id = %s::uuid",
+        (Jsonb({"intake_id": "i", "code_files_ref": "ref", **links}), job.id),
+    )
+    other_job = db_conn.execute(
+        "INSERT INTO public.jobs (kind, phase, status, run_id, confidential, priority, payload, "
+        "result) VALUES ('recipe_learning', 'repairer', 'done', %s, true, 6, %s, %s) "
+        "RETURNING id::text",
+        (run.id, Jsonb({"run_id": run.id}), Jsonb({"seen": links["code_links"], **links})),
+    ).fetchone()
+    assert other_job is not None
+    public_job = db_conn.execute(
+        "INSERT INTO public.jobs (kind, phase, status, confidential, priority, payload) "
+        "VALUES ('target_check', 'general', 'done', false, 9, %s) RETURNING id::text",
+        (Jsonb(links),),
+    ).fetchone()
+    assert public_job is not None
     intake = db_conn.execute(
-        "INSERT INTO engine.submission_intakes (submission_id, version, job_id, payload_ref) "
-        "VALUES ('s', '1', %s, %s) RETURNING id::text",
-        (job.id, Jsonb({"key": "intake/x"})),
+        "INSERT INTO engine.submission_intakes (submission_id, version, job_id, payload_ref, "
+        "title, editor_id) VALUES ('s', '1', %s, %s, 'a title', gen_random_uuid()) "
+        "RETURNING id::text",
+        (job.id, Jsonb({"key": "intake/x", **links})),
     ).fetchone()
     assert intake is not None
     assert store.intake_for_run(run.id) == intake[0]
     store.mark_intake_deleted(intake[0], rig.now)
     after = db_conn.execute(
-        "SELECT payload_ref, payload_deleted_at FROM engine.submission_intakes WHERE id = %s::uuid",
+        "SELECT payload_ref, payload_deleted_at, title FROM engine.submission_intakes "
+        "WHERE id = %s::uuid",
         (intake[0],),
     ).fetchone()
-    assert after == (None, rig.now)
+    assert after == (None, rig.now, "a title")
+    # The links of the submission are gone from its job and from the jobs of its run; the rest of
+    # the payload stays, and a job that is not confidential is not touched.
+    emptied: dict[str, list[str]] = {"code_links": [], "data_links": []}
+    rows = dict(
+        db_conn.execute(
+            "SELECT id::text, payload FROM public.jobs WHERE id = ANY(%s::uuid[])",
+            ([job.id, other_job[0], public_job[0]],),
+        ).fetchall()
+    )
+    assert rows[job.id] == {"intake_id": "i", "code_files_ref": "ref", **emptied}
+    assert rows[other_job[0]] == {"run_id": run.id}
+    assert rows[public_job[0]] == links
+    assert db_conn.execute(
+        "SELECT result FROM public.jobs WHERE id = %s::uuid", (other_job[0],)
+    ).fetchone() == ({"seen": links["code_links"], **emptied},)
+    # A second call changes nothing more.
+    store.mark_intake_deleted(intake[0], rig.now)
+    assert db_conn.execute(
+        "SELECT payload FROM public.jobs WHERE id = %s::uuid", (job.id,)
+    ).fetchone() == ({"intake_id": "i", "code_files_ref": "ref", **emptied},)
 
     assert store.clear_stage_logs(run.id) == 1
     assert store.clear_stage_logs(run.id) == 0
@@ -465,3 +601,39 @@ def test_parent_job_is_stored_and_read_back_like_the_in_memory_store(rig: Rig) -
         "validation:parent_job_id",
         None,
     )
+
+
+def test_sync_config_rewrites_the_one_row_through_the_definer_function(
+    rig: Rig, db_conn: Conn
+) -> None:
+    """Covers scheduler-events R2, R14.3, R17 (review follow-up 4): the scheduler role reads the
+    configuration table but cannot write it; the worker's rewrite goes through
+    ``engine.set_scheduler_config``, which checks the values."""
+    store = _store(rig)
+    account = str(uuid.uuid4())
+    config = ClaimConfig(
+        night_start=time(2, 0),
+        night_end=time(5, 0),
+        night_tz="UTC",
+        daily_limit=7,
+        daily_limit_tz="UTC",
+        exempt_accounts=(account,),
+        lease_s=120,
+        worker_stale_after_s=45,
+    )
+    store.sync_config(config)
+    row = db_conn.execute(
+        "SELECT night_start::text, night_end::text, night_tz, daily_limit, daily_limit_tz, "
+        "exempt_accounts::text[], lease_s, worker_stale_after_s FROM engine.scheduler_config"
+    ).fetchall()
+    assert row == [("02:00:00", "05:00:00", "UTC", 7, "UTC", [account], 120, 45)]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store._conn.execute("UPDATE engine.scheduler_config SET daily_limit = 1")
+    for bad in (
+        replace(config, night_tz="Not/AZone"),
+        replace(config, daily_limit=-1),
+        replace(config, lease_s=0),
+        replace(config, worker_stale_after_s=0),
+    ):
+        with pytest.raises(psycopg.errors.InvalidParameterValue):
+            store.sync_config(bad)

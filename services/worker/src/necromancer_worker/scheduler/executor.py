@@ -13,7 +13,8 @@ so a worker that dies mid-stage leaves a row ``router.begin_stage`` can mark ``i
 (R5.2); ``complete_phase`` ends that open row. A ``confidential_cleanup`` job of a run is
 different: its handler moves the job itself and deletes the run's ``logs/<run_id>/`` prefix, so
 the executor stores no row and completes no phase. No cleanup job captures a log (a capture would
-write ``logs/<run_id>/confidential_cleanup.log`` under the prefix the cleanup just emptied).
+write ``logs/<run_id>/confidential_cleanup.log`` under the prefix the cleanup just emptied), and
+neither does a confidential job that is not a stage (see ``_captures_log``).
 """
 
 from __future__ import annotations
@@ -144,6 +145,21 @@ def _moves_itself(job: Job) -> bool:
     return job.kind is JobKind.CONFIDENTIAL_CLEANUP and job.run_id is not None
 
 
+def _captures_log(job: Job) -> bool:
+    """Return whether the job's log goes to the log store.
+
+    No log is captured for a cleanup, and none for a job of a confidential run that is not a
+    stage (``notify``, ``render_pdf``, ``claim_mapping`` and the like): a ``notify`` can finish
+    after the cleanup emptied ``logs/<run_id>/`` and would write a log back into it, and a
+    confidential job without a run has no prefix the cleanup deletes (R20.4, R21.4). The log of a
+    stage of a confidential run is captured as before; its row points at it and the cleanup
+    deletes it. A job that is not confidential keeps its log whatever its kind.
+    """
+    if job.kind is JobKind.CONFIDENTIAL_CLEANUP:
+        return False
+    return not (job.confidential and job.kind not in RUN_KINDS)
+
+
 def _call(registry: Registry, job: Job, ctx: StageContext, deps: ExecutorDeps) -> StageResult:
     """Call the registered handler; any escaping exception becomes a failed result."""
     try:
@@ -168,6 +184,7 @@ def execute(job: Job, registry: Registry, deps: ExecutorDeps) -> StageRow:
     of the call. The log goes to the pool's store; when that write fails the row is stored
     without ``log_store`` and ``log_key`` rather than losing the result. For a cleanup job of a
     run the row is returned but not stored; no cleanup row has a log (see the module docstring).
+    A confidential job that is not a stage has no log either.
     """
     run = deps.store.run(job.run_id) if job.run_id is not None else None
     stage = _stage_for(job)
@@ -184,9 +201,7 @@ def execute(job: Job, registry: Registry, deps: ExecutorDeps) -> StageRow:
     try:
         if bind and deps.follow_ups is not None:
             registry.bind_follow_ups(deps.follow_ups())
-        if job.kind is JobKind.CONFIDENTIAL_CLEANUP:
-            # Never capture a log for a cleanup: it would write under the prefix it deletes
-            # (or, without a run, leave a log of a confidential job behind) (R20.4).
+        if not _captures_log(job):
             result = _call(registry, job, ctx, deps)
         else:
             with capture(

@@ -14,7 +14,7 @@ CREATE FUNCTION engine.caller_role() RETURNS text
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_role text := current_setting('role');
@@ -30,7 +30,7 @@ $$;
 CREATE FUNCTION engine.job_priority(p_kind text) RETURNS int
 LANGUAGE sql
 IMMUTABLE
-SET search_path = pg_catalog
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
   SELECT CASE p_kind
     WHEN 'resolve_target' THEN 0
@@ -121,7 +121,7 @@ REVOKE EXECUTE ON FUNCTION engine.caller_role(), engine.job_priority(text),
 CREATE FUNCTION engine.claim_job(p_worker text, p_now timestamptz) RETURNS SETOF public.jobs
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_role text := engine.caller_role();
@@ -223,7 +223,7 @@ $$;
 CREATE FUNCTION engine.renew_lease(p_job uuid, p_worker text, p_now timestamptz) RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_role text := engine.caller_role();
@@ -244,7 +244,7 @@ $$;
 CREATE FUNCTION engine.release_job(p_job uuid, p_worker text) RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_role text := engine.caller_role();
@@ -265,7 +265,7 @@ $$;
 CREATE FUNCTION engine.complete_phase(p_job uuid, p_worker text, p_result jsonb) RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_role text := engine.caller_role();
@@ -311,7 +311,7 @@ CREATE FUNCTION engine.heartbeat(
 ) RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_role text := engine.caller_role();
@@ -348,7 +348,7 @@ CREATE FUNCTION engine.private_key_ready(p_now timestamptz) RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 STABLE
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_stale interval;
@@ -375,7 +375,7 @@ $$;
 CREATE FUNCTION engine.enqueue_follow_up(p_kind text, p_run_id uuid, p_payload jsonb) RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
 DECLARE
   v_role text := engine.caller_role();
@@ -857,3 +857,58 @@ GRANT EXECUTE ON FUNCTION
   engine.pool_record_cleanup(uuid, text, text, text, text, timestamptz),
   engine.pool_clear_stage_logs(uuid, text)
   TO necro_verifier, necro_repairer;
+
+-- ---------------------------------------------------------------------------------------------
+-- scheduler configuration (review follow-up fx12)
+-- ---------------------------------------------------------------------------------------------
+
+-- necro_scheduler holds SELECT only on engine.scheduler_config (the intake process, which is
+-- network-facing, connects with that role). A general worker mirrors its settings into the one row
+-- at start through this function, which checks every value first and writes nothing else.
+-- Only the general pool's role may call it.
+CREATE FUNCTION engine.set_scheduler_config(
+  p_night_start time,
+  p_night_end time,
+  p_night_tz text,
+  p_daily_limit int,
+  p_daily_limit_tz text,
+  p_exempt_accounts uuid[],
+  p_lease_s int,
+  p_worker_stale_after_s int
+) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, engine, public, pg_temp
+AS $$
+DECLARE
+  v_role text := engine.caller_role();
+BEGIN
+  IF v_role IS DISTINCT FROM 'necro_scheduler' THEN
+    RAISE EXCEPTION 'role % may not change the scheduler configuration', v_role
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF p_night_start IS NULL OR p_night_end IS NULL OR p_exempt_accounts IS NULL
+     OR p_daily_limit IS NULL OR p_daily_limit < 0
+     OR p_lease_s IS NULL OR p_lease_s <= 0
+     OR p_worker_stale_after_s IS NULL OR p_worker_stale_after_s <= 0
+     OR p_night_tz IS NULL OR p_daily_limit_tz IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_timezone_names AS z WHERE z.name = p_night_tz)
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_timezone_names AS z WHERE z.name = p_daily_limit_tz)
+  THEN
+    RAISE EXCEPTION 'invalid scheduler configuration' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  UPDATE engine.scheduler_config
+  SET night_start = p_night_start, night_end = p_night_end, night_tz = p_night_tz,
+      daily_limit = p_daily_limit, daily_limit_tz = p_daily_limit_tz,
+      exempt_accounts = p_exempt_accounts, lease_s = p_lease_s,
+      worker_stale_after_s = p_worker_stale_after_s, updated_at = now()
+  WHERE id = 1;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION
+  engine.set_scheduler_config(time, time, text, int, text, uuid[], int, int)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION
+  engine.set_scheduler_config(time, time, text, int, text, uuid[], int, int)
+  TO necro_scheduler;

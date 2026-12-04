@@ -74,7 +74,12 @@ CREATE TABLE public.runs (
   cost_usd numeric(12, 4),
   cpu_s double precision,
   CONSTRAINT runs_paper_required CHECK (paper_id IS NOT NULL OR stage IN ('queued', 'resolving')),
-  CONSTRAINT runs_outcome_reported CHECK (outcome IS NULL OR closed_reason = 'reported')
+  -- The router stores the final outcome when the run enters `reported`, before the run is closed,
+  -- so an outcome may sit on an open run (a restart or another worker reads it from here). A run
+  -- that closes `check_failed` has none (R7.3, R8.2); the trigger below lets that close clear it.
+  CONSTRAINT runs_outcome_reported CHECK (
+    outcome IS NULL OR closed_reason IS DISTINCT FROM 'check_failed'
+  )
 );
 
 CREATE TABLE public.run_stages (
@@ -350,11 +355,19 @@ INSERT INTO engine.allowed_transitions (run_type, from_stage, to_stage) VALUES
 CREATE FUNCTION engine.runs_outcome_once() RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  -- The one change allowed: an open run that closes check_failed drops the outcome the router
+  -- stored on entering `reported` (a closed check_failed run has no outcome, R8.2).
+  v_dropped boolean := COALESCE(
+    OLD.closed_reason IS NULL AND NEW.closed_reason = 'check_failed'
+      AND NEW.outcome IS NULL AND NEW.reason_code IS NULL,
+    false);
 BEGIN
-  IF OLD.outcome IS NOT NULL AND NEW.outcome IS DISTINCT FROM OLD.outcome THEN
+  IF OLD.outcome IS NOT NULL AND NEW.outcome IS DISTINCT FROM OLD.outcome AND NOT v_dropped THEN
     RAISE EXCEPTION 'runs.outcome is set once' USING ERRCODE = 'integrity_constraint_violation';
   END IF;
-  IF OLD.reason_code IS NOT NULL AND NEW.reason_code IS DISTINCT FROM OLD.reason_code THEN
+  IF OLD.reason_code IS NOT NULL AND NEW.reason_code IS DISTINCT FROM OLD.reason_code
+     AND NOT v_dropped THEN
     RAISE EXCEPTION 'runs.reason_code is set once' USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   RETURN NEW;
@@ -392,7 +405,7 @@ CREATE FUNCTION public.worker_stale_after() RETURNS interval
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public, engine
+SET search_path = pg_catalog, engine, public, pg_temp
 AS $$
   SELECT make_interval(secs => worker_stale_after_s) FROM engine.scheduler_config WHERE id = 1
 $$;
@@ -423,7 +436,14 @@ GRANT SELECT ON public.jobs, public.runs, public.run_stages, public.worker_heart
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.jobs, public.runs, public.run_stages, public.worker_heartbeats,
   engine.target_schedules, engine.target_digests, engine.ecosystem_events,
-  engine.submission_intakes, engine.cleanup_states, engine.operator_alerts,
+  engine.submission_intakes, engine.cleanup_states, engine.operator_alerts
+  TO necro_scheduler;
+-- The reference tables are read-only for every engine role: the intake process connects as
+-- necro_scheduler and is network-facing, so it must not be able to change the night window, the
+-- daily limit, the role-to-pool map, the pool phases or the allowed stage transitions. The
+-- worker's rewrite of scheduler_config goes through engine.set_scheduler_config (functions
+-- migration); the other three tables change only by migration.
+GRANT SELECT ON
   engine.scheduler_config, engine.role_pools, engine.pool_phases, engine.allowed_transitions
   TO necro_scheduler;
 GRANT SELECT ON public.worker_status TO necro_scheduler;

@@ -664,15 +664,23 @@ class InMemorySchedulerStore:
         run = self.run(run_id)
         if run.outcome is not None:
             raise StoreError(f"run {run_id!r} already has an outcome")
+        if run.closed_reason is ClosedReason.CHECK_FAILED:
+            raise StoreError(f"run {run_id!r} closed {run.closed_reason.value} has no outcome")
         validate_outcome(outcome, reason)
         self._runs[run_id] = replace(run, outcome=outcome, reason_code=reason)
 
     def close_run(
         self, run_id: str, closed: ClosedReason, failure: Failure | None, totals: RunTotals
     ) -> None:
-        """Close the run, keeping the failure facts and totals."""
+        """Close the run, keeping the failure facts and totals.
+
+        A run closed ``check_failed`` has no outcome: one stored while the run was open is dropped
+        (the database does the same in the one statement that closes it).
+        """
         run = self.run(run_id)
         if run.closed_reason is not None:
             raise StoreError(f"run {run_id!r} is already closed")
+        if closed is ClosedReason.CHECK_FAILED:
+            run = replace(run, outcome=None, reason_code=None)
         self._runs[run_id] = replace(run, closed_reason=closed)
         self._closures[run_id] = (failure, totals)

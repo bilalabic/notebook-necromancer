@@ -116,7 +116,7 @@ def test_function_is_a_definer_with_a_fixed_search_path_and_one_grantee(db_conn:
     assert row is not None
     assert row[0] is True
     assert row[1] == "plpgsql"
-    assert row[2] == ["search_path=pg_catalog, public, engine"]
+    assert row[2] == ["search_path=pg_catalog, engine, public, pg_temp"]
     allowed: dict[str, bool] = {}
     roles = (
         "anon",

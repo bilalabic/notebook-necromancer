@@ -19,18 +19,17 @@ pytestmark = pytest.mark.db
 Conn = psycopg.Connection[Any]
 
 PUBLIC_TABLES = ("jobs", "runs", "run_stages", "worker_heartbeats")
-ENGINE_TABLES = (
+WRITABLE_ENGINE_TABLES = (
     "target_schedules",
     "target_digests",
     "ecosystem_events",
     "submission_intakes",
     "cleanup_states",
     "operator_alerts",
-    "scheduler_config",
-    "role_pools",
-    "pool_phases",
-    "allowed_transitions",
 )
+# Configuration and reference data: SELECT only for every engine role (review follow-up 4).
+REFERENCE_TABLES = ("scheduler_config", "role_pools", "pool_phases", "allowed_transitions")
+ENGINE_TABLES = (*WRITABLE_ENGINE_TABLES, *REFERENCE_TABLES)
 FIVE_OBJECTS = ("jobs", "runs", "run_stages", "worker_heartbeats", "worker_status")
 ENGINE_ROLES = (
     "necro_scheduler",
@@ -188,10 +187,49 @@ def test_outcome_cannot_change_once_set(db_conn: Conn) -> None:
     )
 
 
-def test_outcome_requires_reported_close(db_conn: Conn) -> None:
-    """Covers scheduler-events R7.3."""
+def test_outcome_may_sit_on_an_open_run_but_never_on_a_check_failed_one(db_conn: Conn) -> None:
+    """Covers scheduler-events R7.3, R8.2 (review follow-up 2).
+
+    The router stores the outcome when the run enters ``reported``, before it closes, so an open
+    run may hold one. A run closed ``check_failed`` has none: it cannot be inserted with one,
+    cannot be updated to one, and the close that makes a run ``check_failed`` is the one change
+    that may drop an outcome already stored.
+    """
+    open_run = _run(db_conn, paper_id=_uuid(), outcome="repaired", reason_code="fix_tested")
+    assert (
+        _scalar(db_conn, "SELECT outcome FROM public.runs WHERE id = %s", (open_run,)) == "repaired"
+    )
     with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
         _run(db_conn, paper_id=_uuid(), closed_reason="check_failed", outcome="working")
+    plain = _run(db_conn, paper_id=_uuid())
+    with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
+        db_conn.execute(
+            "UPDATE public.runs SET closed_reason = 'check_failed', outcome = 'working' "
+            "WHERE id = %s",
+            (plain,),
+        )
+    # Closing check_failed may drop the stored outcome and its reason code, and nothing else.
+    db_conn.execute(
+        "UPDATE public.runs SET closed_reason = 'check_failed', outcome = NULL, reason_code = NULL "
+        "WHERE id = %s",
+        (open_run,),
+    )
+    assert db_conn.execute(
+        "SELECT closed_reason, outcome, reason_code FROM public.runs WHERE id = %s", (open_run,)
+    ).fetchone() == ("check_failed", None, None)
+
+    # Dropping it without that close, or changing it, is still refused.
+    stored = _run(db_conn, paper_id=_uuid(), outcome="repaired", reason_code="fix_tested")
+    for sql in (
+        "UPDATE public.runs SET outcome = NULL, reason_code = NULL WHERE id = %s",
+        "UPDATE public.runs SET outcome = NULL, closed_reason = 'reported' WHERE id = %s",
+        "UPDATE public.runs SET outcome = 'working', reason_code = NULL, "
+        "closed_reason = 'check_failed' WHERE id = %s",
+    ):
+        with pytest.raises(psycopg.errors.IntegrityError), db_conn.transaction():
+            _exec(db_conn, sql, (stored,))
+    # A close that keeps the outcome is the normal `reported` close.
+    db_conn.execute("UPDATE public.runs SET closed_reason = 'reported' WHERE id = %s", (stored,))
 
 
 def test_confidential_flag_is_fixed(db_conn: Conn) -> None:
@@ -426,7 +464,11 @@ def test_verifier_and_reporter_selects(db_conn: Conn) -> None:
 
 def test_scheduler_has_full_access_to_its_tables(db_conn: Conn) -> None:
     """Covers scheduler-events R1.1."""
-    for table in (*(f"public.{t}" for t in PUBLIC_TABLES), *(f"engine.{t}" for t in ENGINE_TABLES)):
+    tables = (
+        *(f"public.{t}" for t in PUBLIC_TABLES),
+        *(f"engine.{t}" for t in WRITABLE_ENGINE_TABLES),
+    )
+    for table in tables:
         for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
             assert _scalar(
                 db_conn, "SELECT has_table_privilege('necro_scheduler', %s, %s)", (table, priv)
@@ -434,6 +476,95 @@ def test_scheduler_has_full_access_to_its_tables(db_conn: Conn) -> None:
     assert _scalar(
         db_conn, "SELECT has_table_privilege('necro_scheduler', 'public.worker_status', 'SELECT')"
     )
+
+
+def test_reference_tables_are_read_only_for_the_scheduler_role(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.3 (review follow-up 4): the intake process is network-facing
+    and connects as ``necro_scheduler``; it must not change the night window, the daily limit, the
+    role-to-pool map, the pool phases or the allowed transitions."""
+    db_conn.execute("SELECT 1")  # open the transaction: the test must not commit
+    for table in REFERENCE_TABLES:
+        assert _scalar(
+            db_conn,
+            "SELECT has_table_privilege('necro_scheduler', %s, 'SELECT')",
+            (f"engine.{table}",),
+        ), table
+        for priv in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            assert not _scalar(
+                db_conn,
+                "SELECT has_table_privilege('necro_scheduler', %s, %s)",
+                (f"engine.{table}", priv),
+            ), (table, priv)
+    with _as(db_conn, "necro_scheduler"):
+        for table in REFERENCE_TABLES:
+            _exec(db_conn, f"SELECT * FROM engine.{table}").fetchall()
+    statements = (
+        "INSERT INTO engine.role_pools (role, pool) VALUES ('necro_verifier', 'general')",
+        "UPDATE engine.role_pools SET pool = 'general'",
+        "DELETE FROM engine.role_pools",
+        "UPDATE engine.pool_phases SET phase = 'general'",
+        "DELETE FROM engine.pool_phases",
+        "INSERT INTO engine.pool_phases (pool, kind, phase) "
+        "VALUES ('general', 'notify', 'general')",
+        "UPDATE engine.allowed_transitions SET to_stage = 'reported'",
+        "DELETE FROM engine.allowed_transitions",
+        "INSERT INTO engine.allowed_transitions (run_type, from_stage, to_stage) "
+        "VALUES ('link_pulse', 'running', 'reported')",
+        "UPDATE engine.scheduler_config SET daily_limit = 1000000",
+        "UPDATE engine.scheduler_config SET night_start = '00:00', night_end = '23:59'",
+        "DELETE FROM engine.scheduler_config",
+    )
+    for statement in statements:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, "necro_scheduler"):
+            _exec(db_conn, statement)
+    assert _scalar(db_conn, "SELECT daily_limit FROM engine.scheduler_config") == 20
+    assert _scalar(db_conn, "SELECT count(*) FROM engine.role_pools") == 3
+
+
+def test_set_scheduler_config_is_the_scheduler_roles_one_way_to_write_the_row(
+    db_conn: Conn,
+) -> None:
+    """Covers scheduler-events R14.3, R24.3 (review follow-up 4): the definer function validates
+    its values, writes the one row, and no other role may call it."""
+    call = (
+        "SELECT engine.set_scheduler_config('03:00', '06:00', 'UTC', 5, 'UTC', %s::uuid[], 60, 30)"
+    )
+    db_conn.execute("SELECT 1")  # open the transaction: the test must not commit
+    account = _uuid()
+    with _as(db_conn, "necro_scheduler"):
+        db_conn.execute(call, ([account],))
+    assert db_conn.execute(
+        "SELECT night_start::text, night_end::text, night_tz, daily_limit, "
+        "exempt_accounts::text[], "
+        "lease_s, worker_stale_after_s FROM engine.scheduler_config"
+    ).fetchall() == [("03:00:00", "06:00:00", "UTC", 5, [account], 60, 30)]
+    assert _scalar(db_conn, "SELECT count(*) FROM engine.scheduler_config") == 1
+    invalid = (
+        "SELECT engine.set_scheduler_config('03:00', '06:00', 'Not/AZone', 5, 'UTC', '{}', 60, 30)",
+        "SELECT engine.set_scheduler_config('03:00', '06:00', 'UTC', 5, 'Mars/Base', '{}', 60, 30)",
+        "SELECT engine.set_scheduler_config('03:00', '06:00', 'UTC', -1, 'UTC', '{}', 60, 30)",
+        "SELECT engine.set_scheduler_config('03:00', '06:00', 'UTC', 5, 'UTC', '{}', 0, 30)",
+        "SELECT engine.set_scheduler_config('03:00', '06:00', 'UTC', 5, 'UTC', '{}', 60, 0)",
+        "SELECT engine.set_scheduler_config(NULL, '06:00', 'UTC', 5, 'UTC', '{}', 60, 30)",
+    )
+    for statement in invalid:
+        with pytest.raises(psycopg.errors.InvalidParameterValue), _as(db_conn, "necro_scheduler"):
+            _exec(db_conn, statement)
+    function = "engine.set_scheduler_config(time, time, text, int, text, uuid[], int, int)"
+    for role in ("public", "anon", "authenticated", "necro_verifier", "necro_repairer"):
+        assert not _scalar(
+            db_conn,
+            "SELECT has_function_privilege(%s, %s::regprocedure, 'EXECUTE')",
+            (role, function),
+        ), role
+    assert _scalar(
+        db_conn,
+        "SELECT has_function_privilege('necro_scheduler', %s::regprocedure, 'EXECUTE')",
+        (function,),
+    )
+    assert db_conn.execute(
+        "SELECT prosecdef, proconfig FROM pg_proc WHERE oid = %s::regprocedure", (function,)
+    ).fetchone() == (True, ["search_path=pg_catalog, engine, public, pg_temp"])
 
 
 def test_anon_cannot_select_the_five_objects(db_conn: Conn) -> None:

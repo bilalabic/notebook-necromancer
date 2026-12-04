@@ -707,13 +707,20 @@ def _close_reported(
 ) -> None:
     """Close a run whose ``reported`` stage ended, add its follow-ups, finish the job.
 
-    Covers R4.1, R4.2, R15.1. The outcome was stored when the run entered ``reported``. The run
-    gets one ``recipe_learning`` job (R20.1), one ``render_pdf`` job while reports says its PDF
-    is not terminal (R23.2; nothing is enqueued when reports registered no status source) and
-    the target schedule is updated once every run of the parent ``target_check`` reported
-    (R9.6). Every step is safe to repeat if the router is cut off before the job is finished.
+    Covers R4.1, R4.2, R15.1. The outcome was stored when the run entered ``reported``; a code
+    run that has none now (the router was cut off before it was stored, or the run was opened
+    by an older worker) gets it decided again from the stored stage rows before it closes, so a
+    run never closes ``reported`` without its outcome (R7.1, R7.3). The run gets one
+    ``recipe_learning`` job (R20.1), one ``render_pdf`` job while reports says its PDF is not
+    terminal (R23.2; nothing is enqueued when reports registered no status source) and the
+    target schedule is updated once every run of the parent ``target_check`` reported (R9.6).
+    Every step is safe to repeat if the router is cut off before the job is finished.
     """
     current = store.run(run.id)
+    if current.closed_reason is None and current.outcome is None:
+        if not _store_outcome(job, current, store, now, ports):
+            return
+        current = store.run(run.id)
     rows = store.stage_rows(run.id)
     if current.closed_reason is None:
         store.close_run(run.id, ClosedReason.REPORTED, None, run_totals(rows, now))

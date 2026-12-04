@@ -522,3 +522,80 @@ def test_a_confidential_cleanup_job_captures_no_log_and_stores_no_row_under_its_
     assert blobs["main"].list_prefix("") == []
     assert blobs["reports"].list_prefix("") == []
     assert recorder.rows == ([] if with_run else [row])
+
+
+@pytest.mark.parametrize("confidential", [True, False])
+@pytest.mark.parametrize(
+    ("kind", "pool", "store_name"),
+    [
+        (JobKind.NOTIFY, Pool.VERIFIER, "reports"),
+        (JobKind.RENDER_PDF, Pool.VERIFIER, "reports"),
+        (JobKind.RECIPE_LEARNING, Pool.REPAIRER, "main"),
+    ],
+)
+def test_a_confidential_job_that_is_not_a_stage_captures_no_log(
+    kind: JobKind, pool: Pool, store_name: str, confidential: bool
+) -> None:
+    """Covers scheduler-events R20.4, R21.4 (review follow-up 7): a ``notify`` that ends after the
+    cleanup must not write ``logs/<run_id>/notify.log`` into the emptied prefix. A job that is
+    not confidential keeps its log."""
+    store = _store()
+    _job, run = _claimed_run_job(store, "resolving")
+    job = replace(_unclaimable_follow_up(store, run, kind), confidential=confidential)
+    blobs = _blobs()
+
+    def handler(ctx: StageContext) -> StageResult:
+        ctx.logger.info("a line of the log")
+        return StageResult("completed")
+
+    registry = Registry()
+    _register(registry, kind, pool, handler)
+    row = execute(job, registry, _deps(cast(SchedulerStore, _Recorder(store)), pool, blobs))
+
+    if confidential:
+        assert row.log_store is None and row.log_key is None
+        assert blobs["main"].list_prefix("") == []
+        assert blobs["reports"].list_prefix("") == []
+    else:
+        assert row.log_store == store_name
+        assert row.log_key == f"logs/{run.id}/{kind.value}.log"
+        assert blobs[store_name].exists(row.log_key)
+
+
+def test_a_confidential_job_without_a_run_captures_no_log() -> None:
+    """Covers scheduler-events R20.4: nothing under logs/jobs/ is left for a confidential job."""
+    store = _store()
+    result = store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.RESOLVE_TARGET,
+            source=RequestSource.PANEL,
+            target_id=TARGET,
+            account_id=ACCOUNT,
+        ),
+        DAY,
+    )
+    assert result.job_id is not None
+    claimed = store.claim(WORKER, Pool.GENERAL, DAY)
+    assert claimed is not None
+    job = replace(claimed, confidential=True)
+    blobs = _blobs()
+    registry = Registry()
+    _register(registry, JobKind.RESOLVE_TARGET, Pool.GENERAL, lambda ctx: StageResult("done"))
+    row = execute(job, registry, _deps(store, blobs=blobs))
+
+    assert row.log_store is None and row.log_key is None
+    assert blobs["main"].list_prefix("") == []
+
+
+def test_the_stage_of_a_confidential_run_still_captures_its_log() -> None:
+    """Covers scheduler-events R21.5: the cleanup deletes this log through the run's prefix."""
+    store = _store()
+    job, run = _claimed_run_job(store, "resolving")
+    job = replace(job, confidential=True)
+    blobs = _blobs()
+    registry = Registry()
+    registry.stage("resolving", lambda: lambda ctx: StageResult("completed"), Pool.GENERAL)
+    row = execute(job, registry, _deps(store, blobs=blobs))
+
+    assert row.log_key == f"logs/{run.id}/resolving.log"
+    assert blobs["main"].exists(row.log_key)

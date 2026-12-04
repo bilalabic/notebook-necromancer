@@ -399,7 +399,7 @@ def test_execute_grants_match_the_design(db_conn: Conn) -> None:
         ).fetchone()
         assert row is not None
         assert row[0] is True
-        assert row[1] == ["search_path=pg_catalog, public, engine"]
+        assert row[1] == ["search_path=pg_catalog, engine, public, pg_temp"]
 
 
 def test_private_key_ready_needs_both_pools_fresh_with_the_key(db_conn: Conn) -> None:

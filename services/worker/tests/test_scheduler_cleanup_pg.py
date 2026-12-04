@@ -76,6 +76,12 @@ class _ReportReady:
         return True
 
 
+_SUBMISSION_PAYLOAD = (
+    '{"intake_id": "x", "code_links": ["https://example.test/code"], '
+    '"data_links": ["https://example.test/data"]}'
+)
+
+
 def _uuid() -> str:
     return str(uuid.uuid4())
 
@@ -103,6 +109,10 @@ def _closed_confidential_run(conn: Conn) -> tuple[str, str]:
     assert row is not None
     run = str(row[0])
     conn.execute("UPDATE public.jobs SET run_id = %s WHERE id = %s", (run, parent))
+    conn.execute(
+        "UPDATE public.jobs SET payload = %s::jsonb WHERE id = %s",
+        (_SUBMISSION_PAYLOAD, parent),
+    )
     _job(conn, "recipe_learning", "repairer", "done", run, True)
     for stage, store in (("resolving", "main"), ("running", "main"), ("verifying", "reports")):
         conn.execute(
@@ -292,6 +302,10 @@ def test_a_confidential_run_is_cleaned_by_a_worker_of_each_pool(db_conn: Conn) -
         "SELECT count(*), count(log_key), sum(duration_s) FROM public.run_stages WHERE run_id = %s",
         (run,),
     ).fetchone() == (3, 0, 4.5)
+    # The links of the submission left the job payload; the rest of it stays (follow-up 6).
+    assert db_conn.execute(
+        "SELECT payload FROM public.jobs WHERE run_id = %s AND kind = 'code_pulse'", (run,)
+    ).fetchone() == ({"intake_id": "x", "code_links": [], "data_links": []},)
     assert db_conn.execute("SELECT count(*) FROM engine.operator_alerts").fetchone() == (0,)
     assert processes[Pool.VERIFIER].calls == ["verifier"]
     assert processes[Pool.REPAIRER].calls == ["repair"]

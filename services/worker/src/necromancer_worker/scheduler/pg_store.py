@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -35,6 +34,7 @@ from necromancer_worker.scheduler.cleanup import (
     CleanupJob,
     CleanupState,
 )
+from necromancer_worker.scheduler.config import ClaimConfig, config_row
 from necromancer_worker.scheduler.outcome import validate as validate_outcome
 from necromancer_worker.scheduler.queue import JOB_COLUMNS, QueueClient, job_from_row
 from necromancer_worker.scheduler.statemachine import RUN_STAGES
@@ -66,6 +66,18 @@ STAGE_COLUMNS: Final = (
 )
 _OPEN_JOB_STATUSES: Final = frozenset({JobStatus.QUEUED, JobStatus.CLAIMED, JobStatus.DEFERRED})
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
+# Empties the submission's link lists in the payload and the result of its jobs; a key that is
+# absent stays absent and a null column stays null (jsonb_set with create_missing false).
+_REDACT_JOB_LINKS: Final = (
+    "UPDATE public.jobs AS j SET "
+    "payload = jsonb_set(jsonb_set(j.payload, '{code_links}', '[]'::jsonb, false), "
+    "'{data_links}', '[]'::jsonb, false), "
+    "result = jsonb_set(jsonb_set(j.result, '{code_links}', '[]'::jsonb, false), "
+    "'{data_links}', '[]'::jsonb, false) "
+    "WHERE j.confidential AND (j.id = (SELECT i.job_id FROM engine.submission_intakes AS i "
+    "WHERE i.id = %s::uuid) OR j.run_id IN (SELECT r.id FROM public.runs AS r "
+    "JOIN engine.submission_intakes AS i ON i.job_id = r.job_id WHERE i.id = %s::uuid))"
+)
 
 
 def _stage_name(value: object) -> StageName:
@@ -163,9 +175,6 @@ class PgSchedulerStore:
         self._queue = queue or QueueClient(conn)
         self._clock: Clock = clock or SystemClock()
         self._pool = pool
-        # Outcomes set on a run that is not closed yet: public.runs accepts an outcome only
-        # together with closed_reason = 'reported', so close_run writes both in one statement.
-        self._pending: dict[str, tuple[Outcome, str | None]] = {}
 
     @classmethod
     def connect(cls, env: Mapping[str, str] | None = None) -> PgSchedulerStore:
@@ -220,6 +229,28 @@ class PgSchedulerStore:
     def heartbeat(self, beat: Heartbeat) -> None:
         """Upsert the worker's heartbeat (R14.2)."""
         self._queue.heartbeat(beat)
+
+    def sync_config(self, config: ClaimConfig) -> None:
+        """Mirror the claim settings into ``engine.scheduler_config`` (R2, R14.3, R17).
+
+        ``necro_scheduler`` can only read that table; ``engine.set_scheduler_config`` checks the
+        values and writes the one row.
+        """
+        row = config_row(config)
+        with self._tx() as conn:
+            conn.execute(
+                "SELECT engine.set_scheduler_config(%s, %s, %s, %s, %s, %s::uuid[], %s, %s)",
+                (
+                    row["night_start"],
+                    row["night_end"],
+                    row["night_tz"],
+                    row["daily_limit"],
+                    row["daily_limit_tz"],
+                    row["exempt_accounts"],
+                    row["lease_s"],
+                    row["worker_stale_after_s"],
+                ),
+            )
 
     # -- jobs -----------------------------------------------------------------------------
 
@@ -381,9 +412,6 @@ class PgSchedulerStore:
         found = self._find_run(run_id)
         if found is None:
             raise StoreError(f"unknown run {run_id!r}")
-        pending = self._pending.get(run_id)
-        if pending is not None and found.outcome is None:
-            return replace(found, outcome=pending[0], reason_code=pending[1])
         return found
 
     def _find_run(self, run_id: str) -> Run | None:
@@ -420,26 +448,22 @@ class PgSchedulerStore:
     def set_outcome(self, run_id: str, outcome: Outcome, reason: str | None) -> None:
         """Set the final outcome once; a second call is refused (R7.3).
 
-        ``public.runs`` accepts an outcome only on a run whose ``closed_reason`` is ``reported``
-        (check constraint ``runs_outcome_reported``). The router sets the outcome when the run
-        enters ``reported`` and closes it afterwards, so on a run that is still open the store
-        keeps the outcome and ``close_run`` writes outcome and close in one statement. The
-        pending outcome lives in this store object: a worker that stops between the two calls
-        loses it, and the router decides it again from the run's stage rows.
+        The outcome is written to ``public.runs`` at once, on an open run or on one closed
+        ``reported``, so a restarted worker or another general worker finds it (the router
+        enters ``reported`` with the outcome stored, and closes the run later). A run closed
+        ``check_failed`` takes none (check constraint ``runs_outcome_reported``).
         """
         validate_outcome(outcome, reason)
         run = self.run(run_id)
         if run.outcome is not None:
             raise StoreError(f"run {run_id!r} already has an outcome")
-        if run.closed_reason is None:
-            self._pending[run_id] = (outcome, reason)
-            return
-        if run.closed_reason is not ClosedReason.REPORTED:
+        if run.closed_reason is ClosedReason.CHECK_FAILED:
             raise StoreError(f"run {run_id!r} closed {run.closed_reason.value} has no outcome")
         with self._tx() as conn:
             cur = conn.execute(
                 "UPDATE public.runs SET outcome = %s, reason_code = %s "
-                "WHERE id = %s::uuid AND outcome IS NULL",
+                "WHERE id = %s::uuid AND outcome IS NULL "
+                "AND closed_reason IS DISTINCT FROM 'check_failed'",
                 (outcome.value, reason, run_id),
             )
             stored = cur.rowcount == 1
@@ -449,15 +473,20 @@ class PgSchedulerStore:
     def close_run(
         self, run_id: str, closed: ClosedReason, failure: Failure | None, totals: RunTotals
     ) -> None:
-        """Close the run, keeping the failure facts and the totals (R8.2, R15)."""
-        # The outcome and the close are one statement, so the check constraint holds (R7.3).
-        pending = self._pending.get(run_id)
-        outcome, reason = pending if pending and closed is ClosedReason.REPORTED else (None, None)
+        """Close the run, keeping the failure facts and the totals (R8.2, R15).
+
+        A run closed ``reported`` keeps the outcome stored on it. A run closed ``check_failed``
+        has none: one the router stored on entering ``reported`` is dropped in the same statement
+        (the one change ``runs_outcome_once`` allows).
+        """
+        drop_outcome = closed is ClosedReason.CHECK_FAILED
         with self._tx() as conn:
             cur = conn.execute(
                 "UPDATE public.runs SET closed_reason = %s, closed_at = %s, failed_at = %s, "
                 "failed_stage = %s, failed_service = %s, elapsed_s = %s, active_s = %s, "
-                "tokens = %s, cost_usd = %s, cpu_s = %s, outcome = %s, reason_code = %s "
+                "tokens = %s, cost_usd = %s, cpu_s = %s, "
+                "outcome = CASE WHEN %s THEN NULL ELSE outcome END, "
+                "reason_code = CASE WHEN %s THEN NULL ELSE reason_code END "
                 "WHERE id = %s::uuid AND closed_reason IS NULL",
                 (
                     closed.value,
@@ -470,15 +499,13 @@ class PgSchedulerStore:
                     Jsonb(dict(totals.tokens)),
                     totals.cost_usd,
                     totals.cpu_s,
-                    outcome.value if outcome is not None else None,
-                    reason,
+                    drop_outcome,
+                    drop_outcome,
                     run_id,
                 ),
             )
             closed_now = cur.rowcount == 1
-        if closed_now:
-            self._pending.pop(run_id, None)
-        else:
+        if not closed_now:
             self.run(run_id)
             raise StoreError(f"run {run_id!r} is already closed")
 
@@ -614,7 +641,13 @@ class PgSchedulerStore:
         return row[0] if row is not None else None
 
     def mark_intake_deleted(self, intake_id: str, now: datetime) -> None:
-        """Clear ``payload_ref`` and set ``payload_deleted_at`` on the intake row (R16.8)."""
+        """Clear ``payload_ref`` and set ``payload_deleted_at`` on the intake row (R16.8).
+
+        The submission's links also sit in the payload (and, for a resolver stage, the result)
+        of its jobs: ``code_links`` and ``data_links`` of the intake's job and of every job of its
+        run are emptied in the same transaction, for a confidential job only. The row keeps the
+        title and the editor, which R16.8 allows.
+        """
         with self._tx() as conn:
             cur = conn.execute(
                 "UPDATE engine.submission_intakes SET payload_ref = NULL, payload_deleted_at = %s "
@@ -622,6 +655,7 @@ class PgSchedulerStore:
                 (ensure_aware(now), intake_id),
             )
             self._expect_one(cur, f"unknown intake {intake_id!r}")
+            conn.execute(_REDACT_JOB_LINKS, (intake_id, intake_id))
 
     def cleanup_states(self, run_id: str) -> Sequence[CleanupState]:
         """Return the recorded state of every cleanup participant of the run."""

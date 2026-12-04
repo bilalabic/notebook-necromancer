@@ -746,3 +746,69 @@ def test_in_memory_cells_probe_matches_the_protocol() -> None:
     assert probe.has_notebooks("run-1") is True
     assert probe.has_notebooks("run-2") is False
     assert probe.has_notebooks("run-3") is False
+
+
+# -- the final outcome survives a restart (review follow-up 2) -------------------------------
+
+
+def _advance_to_reported_stage(rig: Rig, job_id: str) -> Run:
+    """Drain until the run entered ``reported`` and its job waits at that phase, unclaimed."""
+    for _ in range(100):
+        job = rig.store.job(job_id)
+        if job.run_id is not None and job.phase == "reported" and job.status is JobStatus.QUEUED:
+            return rig.store.run(job.run_id)
+        claimed = rig.store.claim(WORKER, Pool.ALL, rig.clock.now())
+        assert claimed is not None
+        rig.handle(claimed)
+    raise AssertionError("the run never entered reported")
+
+
+def test_a_run_that_lost_its_outcome_gets_it_decided_again_before_it_closes() -> None:
+    """Covers scheduler-events R7.1, R7.3: another router process, or one started after a crash,
+    finds a run at ``reported`` without an outcome and decides it from the stored stage rows."""
+    rig = Rig()
+    job_id = rig.enqueue()
+    run = _advance_to_reported_stage(rig, job_id)
+    assert run.outcome is Outcome.WORKING
+    # What a second process sees when the first one kept the outcome only in its own memory.
+    rig.store._runs[run.id] = replace(run, outcome=None, reason_code=None)
+
+    rig.settle()
+
+    closed = rig.store.run(run.id)
+    assert closed.closed_reason is ClosedReason.REPORTED
+    assert closed.outcome is Outcome.WORKING
+    assert rig.store.job(job_id).status is JobStatus.DONE
+    assert len(rig.of_kind(JobKind.RECIPE_LEARNING)) == 1
+
+
+def test_a_stored_outcome_is_kept_when_the_run_closes() -> None:
+    """Covers scheduler-events R7.3: the close never decides a second time."""
+    rig = Rig()
+    job_id = rig.enqueue()
+    run = _advance_to_reported_stage(rig, job_id)
+    kept = replace(
+        run, outcome=Outcome.UNREPAIRABLE, reason_code=REASON_CODES[Outcome.UNREPAIRABLE][0]
+    )
+    rig.store._runs[run.id] = kept
+
+    rig.settle()
+
+    closed = rig.store.run(run.id)
+    assert (closed.outcome, closed.reason_code) == (kept.outcome, kept.reason_code)
+
+
+def test_a_run_that_fails_after_its_outcome_was_stored_closes_check_failed_without_one() -> None:
+    """Covers scheduler-events R7.3, R8.2: the stored outcome is dropped by the failing close."""
+    rig = Rig()
+    rig.script["reported"] = [StageResult(FAILED, ErrorClass.INFRASTRUCTURE)] * 20
+    job_id = rig.enqueue()
+    run = _advance_to_reported_stage(rig, job_id)
+    assert run.outcome is Outcome.WORKING
+
+    rig.settle()
+
+    closed = rig.store.run(run.id)
+    assert closed.closed_reason is ClosedReason.CHECK_FAILED
+    assert (closed.outcome, closed.reason_code) == (None, None)
+    assert rig.store.job(job_id).status is JobStatus.CHECK_FAILED
