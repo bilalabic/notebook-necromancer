@@ -2,6 +2,21 @@
 # Build context: services/sandbox. Tools live in /opt/necro; the paper's Python lives in /opt/python.
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
+# Minimal native build toolchain for scientific Python sdists that lack prebuilt wheels
+# (especially older pins on linux/arm64 such as xgboost/scipy/shap). Placed before
+# PAPER_PYTHON so all sandbox tags share this layer; introduces no suid/sgid binaries.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        gcc \
+        g++ \
+        make \
+        libc6-dev \
+        libgomp1 \
+        cmake \
+        pkg-config \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=ghcr.io/astral-sh/uv@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb /uv /usr/local/bin/uv
 
 ARG PAPER_PYTHON=3.12
