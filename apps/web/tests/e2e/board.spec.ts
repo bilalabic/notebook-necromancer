@@ -527,7 +527,7 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
     // Filter by status label chip.
     const labelNav = page.getByRole("navigation", { name: "Filter by label" });
     await labelNav.getByRole("link", { name: /Reproducible with a tested fix/ }).click();
-    await expect(page).toHaveURL(/label=fix/);
+    await expect(page).toHaveURL(/label=reproducible_fixed/);
     await expect(page.locator("table")).toContainText(TITLES.fixed);
     await expect(page.locator("table")).not.toContainText(TITLES.repro);
     await expect(page.locator("table")).not.toContainText(TITLES.unrepFailed);
@@ -535,9 +535,10 @@ test.describe("Covers web-panel R9: own pulse board, verbatim labels, pulse line
     await expect(page.locator("table")).not.toContainText(TITLES.unchecked);
 
     // Reset back to full board and wait for the client-side navigation to clear the hidden label
-    // input before submitting the target filter form (avoids submitting stale label=fix).
+    // input before submitting the target filter form (avoids submitting stale label=reproducible_fixed).
     const allPapersLink = labelNav.getByRole("link", { name: /All papers/ });
     await allPapersLink.click();
+    await expect(page).toHaveURL(/\/board$/);
     await expect(allPapersLink).toHaveAttribute("aria-current", "true");
     await expect(page.locator('form[action="/board"] input[name="label"]')).toHaveCount(0);
 
