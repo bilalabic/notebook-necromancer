@@ -215,6 +215,11 @@ def test_rejects_excessive_redirects() -> None:
         "application/xhtml+xml",
         "image/png",
         "video/mp4",
+        "text/html, application/pdf",
+        "application/pdf, text/html",
+        "text/html; charset=utf-8, application/octet-stream",
+        "image/png, application/pdf",
+        ",",
     ],
 )
 def test_rejects_disallowed_content_types_without_retrying(content_type: str) -> None:
@@ -245,6 +250,10 @@ def test_rejects_disallowed_content_types_without_retrying(content_type: str) ->
         "application/pdf",
         "application/x-pdf",
         "application/octet-stream",
+        "application/octet-stream, application/octet-stream",
+        "application/pdf; charset=binary, application/pdf",
+        "application/octet-stream, application/pdf",
+        'application/pdf; name="paper, v2.pdf"',
         "application/json",
         "text/plain; charset=utf-8",
         None,
@@ -259,6 +268,39 @@ def test_accepts_allowed_or_absent_content_types(content_type: str | None) -> No
 
     dl, _ = _make_downloader(handler)
     assert dl.get_bytes("https://files.example.org/doc", 1024) == b"payload"
+
+
+def test_duplicate_raw_content_type_headers_enforce_all_values() -> None:
+    """Covers resolver R10.1, R16.4: duplicate allowed headers pass; mixed disallowed fail."""
+
+    def allowed_handler(request: httpx.Request) -> httpx.Response:
+        headers = httpx.Headers(
+            [
+                ("Content-Type", "application/octet-stream"),
+                ("Content-Type", "application/octet-stream"),
+            ]
+        )
+        return httpx.Response(200, headers=headers, content=b"%PDF-1.4 ok", request=request)
+
+    def mixed_handler(request: httpx.Request) -> httpx.Response:
+        headers = httpx.Headers(
+            [
+                ("Content-Type", "text/html; charset=utf-8"),
+                ("Content-Type", "application/pdf"),
+            ]
+        )
+        return httpx.Response(200, headers=headers, content=b"<html>nope</html>", request=request)
+
+    dl_ok, _ = _make_downloader(allowed_handler)
+    assert (
+        dl_ok.get_bytes("https://zenodo.example.org/records/1/files/a.pdf", 1024) == b"%PDF-1.4 ok"
+    )
+
+    dl_bad, sleeps = _make_downloader(mixed_handler)
+    assert dl_bad.get_bytes(
+        "https://proxy.example.org/records/1/files/a.pdf", 1024
+    ) == SourceUnavailable("downloader", "unexpected_content_type")
+    assert sleeps == []
 
 
 def test_enforces_declared_and_streamed_size_limits() -> None:

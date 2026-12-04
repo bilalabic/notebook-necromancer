@@ -185,10 +185,35 @@ def _parse_retry_after(raw: str | None, now: datetime, cap_s: float) -> float | 
     return min(max(0.0, seconds), cap_s)
 
 
-def _media_type(header_value: str | None) -> str:
+def _split_unquoted_commas(value: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    in_quotes = False
+    escaped = False
+    for index, ch in enumerate(value):
+        if escaped:
+            escaped = False
+        elif ch == "\\" and in_quotes:
+            escaped = True
+        elif ch == '"':
+            in_quotes = not in_quotes
+        elif ch == "," and not in_quotes:
+            parts.append(value[start:index])
+            start = index + 1
+    parts.append(value[start:])
+    return parts
+
+
+def _media_types(header_value: str | None) -> tuple[str, ...]:
+    """Unique normalized media types from a Content-Type header (handles comma duplicates)."""
     if not header_value:
-        return ""
-    return header_value.split(";", 1)[0].strip().lower()
+        return ()
+    seen: list[str] = []
+    for part in _split_unquoted_commas(header_value):
+        token = part.split(";", 1)[0].strip().lower()
+        if token and token not in seen:
+            seen.append(token)
+    return tuple(seen)
 
 
 def _declared_length(header_value: str | None) -> int | None:
@@ -446,10 +471,16 @@ class HttpDownloader:
         if status != 200:
             return SourceUnavailable(SERVICE, f"http_{status}")
 
-        media = _media_type(response.headers.get("Content-Type"))
-        if media and media not in self._allowed_media_types:
-            logger.warning("download rejected host=%s media_type=%s", host, media)
-            return SourceUnavailable(SERVICE, "unexpected_content_type")
+        raw_ct = response.headers.get("Content-Type")
+        if raw_ct is not None and raw_ct.strip():
+            media_types = _media_types(raw_ct)
+            if not media_types or any(m not in self._allowed_media_types for m in media_types):
+                logger.warning(
+                    "download rejected host=%s media_type=%s",
+                    host,
+                    ", ".join(media_types) or raw_ct.strip(),
+                )
+                return SourceUnavailable(SERVICE, "unexpected_content_type")
 
         declared = _declared_length(response.headers.get("Content-Length"))
         if declared is not None and declared > max_bytes:
