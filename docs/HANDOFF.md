@@ -26,7 +26,7 @@ Key files:
 
 ## 2. What is on main
 
-Main commit: `b05ce99` (`feat(repair-loop)`, PR #25).
+Main commit: `4eac01e` (`feat(reports)`, PR #30).
 
 Plans and fixes fully landed on main:
 
@@ -45,6 +45,7 @@ Plans and fixes fully landed on main:
 | link-pulse | `f4a4f76` (PR #22) | `archive/link-pulse` |
 | verifier | `74c31fd` (PR #24) | `archive/verifier` |
 | repair-loop part 2 | `b05ce99` (PR #25) | `archive/repair-loop-2` |
+| reports | `4eac01e` (PR #30) | `archive/reports` |
 
 ---
 
@@ -58,8 +59,7 @@ Each `build/*` branch is a running integration branch. Steps are merged/cherry-p
 
 | Branch | Progress | Status |
 |---|---|---|
-| `build/reports` | 20/25 steps | Building — `t19-migration-tables` running (`verifier` landed) |
-| `build/web-panel` | 7/31 steps | Building — waiting on `reports` landing for `t07`+ |
+| `build/web-panel` | 28/33 steps | Building — `t07-migration-rls` -> `t08` -> `t09`, then `t29` + `t30` (final plan) |
 
 ---
 
@@ -214,4 +214,5 @@ Changes Claude Code needs in the deploy-owned paths are listed here for the depl
 - `docs/deploy.md` still describes AWS S3 for `paper_texts`: update it.
 - `link-pulse` (PR #22, `f4a4f76`): apply new migration `supabase/migrations/20261204200000_link-pulse_link_checks.sql` (`engine.link_checks` table, immutability trigger, and role grants) on hosted Supabase; optional `LINK_PULSE_*` tuning vars were added to `.env.example` (defaults work without overrides; `NECRO_DB_URL_LINK_PULSE` is required by the general worker).
 - `verifier` (PR #24, `74c31fd`): apply new migration `supabase/migrations/20261205010000_verifier_tables.sql` (`verifier_private` schema/tables, `engine.critical_cells`, `verifier_private.delete_confidential`, and role grants) on hosted Supabase; keep `verifier_private` excluded from PostgREST exposed schemas (`supabase/config.toml` `[api] schemas`). Worker now depends on `pillow==13.0.0` and `pypdfium2==5.15.2` (rebuild worker image).
-- `repair-loop-2` (PR #25, `b05ce99`): no new migrations; registers `repairing`, `recipe_learning`, and confidential cleanup participant `repairer` in `Pool.REPAIRER` (unblocks live EC2 repairer/general worker startup; requires `NECRO_DB_URL_REPAIRER`, `OPENAI_API_KEY_PUBLIC`/`OPENAI_API_KEY_PRIVATE` per pool rules). Note: `Pool.VERIFIER` still awaits `reports` (`reported`, `render_pdf`, `notify`, `notify_digest`, `check_failed_notice`).
+- `repair-loop-2` (PR #25, `b05ce99`): no new migrations; registers `repairing`, `recipe_learning`, and confidential cleanup participant `repairer` in `Pool.REPAIRER` (unblocks live EC2 repairer/general worker startup; requires `NECRO_DB_URL_REPAIRER`, `OPENAI_API_KEY_PUBLIC`/`OPENAI_API_KEY_PRIVATE` per pool rules).
+- `reports` (PR #30, `4eac01e`): apply new migrations `supabase/migrations/20261205020000_reports_tables.sql` (`reports`, `findings`, `notifications`, `necro_reporter` grants/RLS) and `supabase/migrations/20261205020100_reports_paper_status.sql` (`engine.paper_status` projection) on hosted Supabase. Worker now depends on `reportlab` and `jsonschema` (rebuild worker image). Registers `reported`, `render_pdf`, `notify`, `notify_digest`, `check_failed_notice`, and confidential cleanup participant `reports` in `Pool.VERIFIER` (live EC2 verifier worker is now unblocked; requires `NECRO_DB_URL_REPORTER` plus optional Resend/webhook env vars).
