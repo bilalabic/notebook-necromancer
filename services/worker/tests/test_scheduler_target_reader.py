@@ -196,6 +196,24 @@ def test_row_level_security_without_policy_hides_rows_from_the_resolver_role() -
         admin.execute("ALTER TABLE public.subunit_approvals ENABLE ROW LEVEL SECURITY")
         admin.commit()
 
+        # Verify web-panel's shipped necro_resolver policies work out of the box, then drop them
+        # inside this throwaway DB to verify fail-closed RLS when policies are absent.
+        assert _has_resolver_select_policy(admin, "targets")
+        assert _has_resolver_select_policy(admin, "subunit_approvals")
+        with _resolver_reader(url) as reader:
+            assert reader.target(target_id) == TargetRef(
+                target_id, "paper", "10.0000/synthetic-rls"
+            )
+            assert reader.subunit_approval(target_id) == SubunitApproval(
+                target_id, "approved", ("A1",)
+            )
+
+        admin.execute("DROP POLICY IF EXISTS engine_necro_resolver_select ON public.targets")
+        admin.execute(
+            "DROP POLICY IF EXISTS engine_necro_resolver_select ON public.subunit_approvals"
+        )
+        admin.commit()
+
         with _resolver_reader(url) as reader:
             assert reader.target(target_id) is None
             assert reader.subunit_approval(target_id) is None

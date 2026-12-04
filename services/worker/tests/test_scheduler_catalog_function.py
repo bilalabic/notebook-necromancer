@@ -177,7 +177,7 @@ def test_the_scheduler_role_reads_targets_through_the_function_only(db_conn: Con
     weekly = _target(db_conn, link="weekly", code="monthly")
     paused = _target(db_conn, active=False)
     awaiting = _target(db_conn)
-    _target(db_conn, space=_uuid())  # a submission target never reaches the schedule
+    submission = _target(db_conn, space=_uuid())  # a submission target never reaches the schedule
     db_conn.execute(
         "INSERT INTO public.target_resolutions (target_id, result, awaiting_approval) "
         "VALUES (%s, 'resolved', true)",
@@ -191,10 +191,14 @@ def test_the_scheduler_role_reads_targets_through_the_function_only(db_conn: Con
     assert by_id[paused] == (False, "weekly", "monthly", False)
     assert by_id[awaiting] == (True, "weekly", "monthly", True)
 
-    # The role cannot read the table: no grant, and with a grant no policy lets a row through.
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        _as_scheduler(db_conn, "SELECT id FROM public.targets")
-    db_conn.rollback()
+    # Direct SELECT as necro_scheduler is scoped by web-panel's RLS to submission targets only;
+    # non-submission targets are never readable directly and must come through catalog_targets().
+    direct_rows = _as_scheduler(db_conn, "SELECT id::text FROM public.targets")
+    assert direct_rows == [(submission,)]
+    assert (
+        _as_scheduler(db_conn, "SELECT id::text FROM public.targets WHERE journal_space_id IS NULL")
+        == []
+    )
 
 
 def test_a_select_grant_without_a_policy_still_shows_no_row_and_the_function_still_works(

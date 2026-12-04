@@ -334,8 +334,9 @@ def test_pool_reference_data(db_conn: Conn) -> None:
     assert ("general", "claim_mapping", "route") in phases
 
 
-def test_row_level_security_enabled_with_engine_policies_only(db_conn: Conn) -> None:
-    """Covers scheduler-events R24.1: policies exist only for the engine roles, as granted."""
+def test_row_level_security_enabled_with_expected_policies(db_conn: Conn) -> None:
+    """Covers scheduler-events R24.1 and web-panel R4: exact engine policies plus SELECT-only
+    authenticated policies on jobs, runs and run_stages; none for anon or on worker_heartbeats."""
     for table in PUBLIC_TABLES:
         assert _scalar(
             db_conn,
@@ -348,7 +349,9 @@ def test_row_level_security_enabled_with_engine_policies_only(db_conn: Conn) -> 
         (list(PUBLIC_TABLES),),
     ).fetchall()
     policies = {(str(a), str(b), str(c), str(d)) for a, b, c, d in rows}
-    expected = {
+    engine_policies = {p for p in policies if p[3] in ENGINE_ROLES}
+    other_policies = policies - engine_policies
+    expected_engine = {
         *((table, "engine_scheduler_all", "ALL", "necro_scheduler") for table in PUBLIC_TABLES),
         ("runs", "engine_verifier_select", "SELECT", "necro_verifier"),
         ("run_stages", "engine_verifier_select", "SELECT", "necro_verifier"),
@@ -358,7 +361,13 @@ def test_row_level_security_enabled_with_engine_policies_only(db_conn: Conn) -> 
         ("runs", "engine_code_pulse_select", "SELECT", "necro_code_pulse"),
         ("runs", "engine_code_pulse_update", "UPDATE", "necro_code_pulse"),
     }
-    assert policies == expected
+    expected_web = {
+        ("jobs", "jobs_select_authenticated", "SELECT", "authenticated"),
+        ("runs", "runs_select_authenticated", "SELECT", "authenticated"),
+        ("run_stages", "run_stages_select_authenticated", "SELECT", "authenticated"),
+    }
+    assert engine_policies == expected_engine
+    assert other_policies == expected_web
     assert len(rows) == len(policies)
     bypass = db_conn.execute(
         "SELECT rolname FROM pg_roles WHERE rolbypassrls AND rolname = ANY(%s)",
@@ -741,7 +750,8 @@ def test_authenticated_sees_no_rows_until_web_panel_adds_policies(db_conn: Conn)
 
 
 def test_anon_has_no_rows_and_no_policy(db_conn: Conn) -> None:
-    """Covers scheduler-events R24.1."""
+    """Covers scheduler-events R24.1 and web-panel R4: anon has 0 policies and 42501 on every
+    object; worker_heartbeats has 0 web-role policies; authenticated has no write policies."""
     _seed(db_conn)
     for name in FIVE_OBJECTS:
         with pytest.raises(psycopg.errors.InsufficientPrivilege), _as(db_conn, "anon"):
@@ -750,7 +760,25 @@ def test_anon_has_no_rows_and_no_policy(db_conn: Conn) -> None:
         _scalar(
             db_conn,
             "SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY(%s) "
+            "AND (roles && ARRAY['anon', 'public']::name[])",
+            (list(PUBLIC_TABLES),),
+        )
+        == 0
+    )
+    assert (
+        _scalar(
+            db_conn,
+            "SELECT count(*) FROM pg_policies WHERE schemaname = 'public' "
+            "AND tablename = 'worker_heartbeats' "
             "AND (roles && ARRAY['anon', 'authenticated', 'public']::name[])",
+        )
+        == 0
+    )
+    assert (
+        _scalar(
+            db_conn,
+            "SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY(%s) "
+            "AND ('authenticated' = ANY(roles)) AND cmd <> 'SELECT'",
             (list(PUBLIC_TABLES),),
         )
         == 0

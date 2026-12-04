@@ -3,10 +3,12 @@
 // Everything goes through the service-role client of helpers.ts. The auth.users insert trigger
 // populates public.users when seedAuthUsers() runs; seedPanelRows() then sets operator/ORCID
 // fields and inserts the synthetic panel rows (channel_destinations, journal_spaces,
-// journal_space_editors, targets, subunit_approvals). Later steps add engine rows (papers,
-// reports, runs, stages, jobs, heartbeats, removal requests) and prepend their tables to
-// SEEDED_TABLES, children first, so resetSeededRows() clears them cleanly. The e2e database is
-// disposable (`supabase db reset`), so a reset deletes every row of the listed tables.
+// journal_space_editors, targets, subunit_approvals); seedEngineRows() inserts synthetic papers,
+// artifacts, authorships, target links/resolutions, jobs, runs, stages, reports, findings, badges
+// and resurrection specs linked to the seeded targets. Later steps add public/demo/removed rows,
+// heartbeats and removal requests, prepending any new tables to SEEDED_TABLES, children first, so
+// resetSeededRows() clears them cleanly. The e2e database is disposable (`supabase db reset`), so
+// a reset deletes every row of the listed tables.
 import { randomBytes } from "node:crypto";
 
 import { adminClient, type Credentials } from "./helpers";
@@ -61,6 +63,31 @@ export const SEED_PANEL = {
   submissionId: "SUB-SEED-001",
 } as const;
 
+/** Fixed identifiers for synthetic resolver, scheduler and report rows seeded by seedEngineRows(). */
+export const SEED_ENGINE = {
+  ownerPaperId: "00000000-0000-4000-8000-000000000401",
+  otherPaperId: "00000000-0000-4000-8000-000000000402",
+  submissionPaperId: "00000000-0000-4000-8000-000000000403",
+  ownerArtifactId: "00000000-0000-4000-8000-000000000501",
+  submissionArtifactId: "00000000-0000-4000-8000-000000000502",
+  ownerRunJobId: "00000000-0000-4000-8000-000000000601",
+  otherRunJobId: "00000000-0000-4000-8000-000000000602",
+  submissionRunJobId: "00000000-0000-4000-8000-000000000603",
+  ownerInstSearchJobId: "00000000-0000-4000-8000-000000000604",
+  ownerRunId: "00000000-0000-4000-8000-000000000701",
+  otherRunId: "00000000-0000-4000-8000-000000000702",
+  submissionRunId: "00000000-0000-4000-8000-000000000703",
+  ownerStageId: "00000000-0000-4000-8000-000000000801",
+  submissionStageId: "00000000-0000-4000-8000-000000000802",
+  ownerReportId: "00000000-0000-4000-8000-000000000901",
+  otherReportId: "00000000-0000-4000-8000-000000000902",
+  submissionReportId: "00000000-0000-4000-8000-000000000903",
+  otherFindingId: "00000000-0000-4000-8000-000000000a01",
+  submissionFindingId: "00000000-0000-4000-8000-000000000a02",
+  ownerInstCandidateRor: "https://ror.org/000000001",
+  ownerSubunitAuthorId: "A0000000001",
+} as const;
+
 /**
  * The password of every seeded user. global-setup generates a random one per run and exports it
  * in E2E_SEED_PASSWORD, which the worker processes inherit.
@@ -82,6 +109,20 @@ export function newSeedPassword(): string {
 
 /** Tables that seedRows fills and resetSeededRows clears, children first. Later steps prepend theirs. */
 export const SEEDED_TABLES: readonly { table: string; key: string }[] = [
+  { table: "badges", key: "paper_id" },
+  { table: "resurrection_specs", key: "run_id" },
+  { table: "findings", key: "id" },
+  { table: "reports", key: "id" },
+  { table: "run_stages", key: "id" },
+  { table: "runs", key: "id" },
+  { table: "institution_candidates", key: "job_id" },
+  { table: "jobs", key: "id" },
+  { table: "subunit_author_matches", key: "target_id" },
+  { table: "target_resolutions", key: "target_id" },
+  { table: "target_papers", key: "target_id" },
+  { table: "authorships", key: "paper_id" },
+  { table: "artifacts", key: "id" },
+  { table: "papers", key: "id" },
   { table: "subunit_approvals", key: "target_id" },
   { table: "targets", key: "id" },
   { table: "journal_space_editors", key: "space_id" },
@@ -239,9 +280,402 @@ export async function seedPanelRows(): Promise<void> {
   ]);
 }
 
-/** Reset, then seed auth users and panel rows. Later steps extend this. */
+/** Seed resolver, scheduler-events and reports rows linked to the seeded targets. */
+export async function seedEngineRows(): Promise<void> {
+  await seedRows("papers", [
+    {
+      id: SEED_ENGINE.ownerPaperId,
+      doi: SEED_PANEL.ownerPaperDoi,
+      title: "Synthetic Owner Reproducible Notebook Study",
+      publication_date: "2026-01-15",
+      publication_date_precision: "day",
+      publication_date_source: "journal",
+      confidential: false,
+    },
+    {
+      id: SEED_ENGINE.otherPaperId,
+      doi: SEED_PANEL.otherPaperDoi,
+      title: "Synthetic Other Member Paper",
+      publication_date: "2026-02-10",
+      publication_date_precision: "day",
+      publication_date_source: "preprint",
+      confidential: false,
+    },
+    {
+      id: SEED_ENGINE.submissionPaperId,
+      submission_id: SEED_PANEL.submissionId,
+      title: "Synthetic Confidential Submission Manuscript",
+      confidential: true,
+    },
+  ]);
+
+  await seedRows("artifacts", [
+    {
+      id: SEED_ENGINE.ownerArtifactId,
+      paper_id: SEED_ENGINE.ownerPaperId,
+      kind: "notebook",
+      source: "github",
+      url: "https://github.com/example-org/seed-owner/blob/main/analysis.ipynb",
+      normalized_url: "https://github.com/example-org/seed-owner/blob/main/analysis.ipynb",
+      repo_path: "analysis.ipynb",
+      discovery_step: "github_tree",
+    },
+    {
+      id: SEED_ENGINE.submissionArtifactId,
+      paper_id: SEED_ENGINE.submissionPaperId,
+      kind: "notebook",
+      source: "code",
+      url: "https://example.test/submissions/sub-seed-001/analysis.ipynb",
+      normalized_url: "https://example.test/submissions/sub-seed-001/analysis.ipynb",
+      repo_path: "analysis.ipynb",
+      discovery_step: "submission_bundle",
+    },
+  ]);
+
+  await seedRows("authorships", [
+    {
+      paper_id: SEED_ENGINE.ownerPaperId,
+      position: 1,
+      author_name: "Synthetic Owner Author",
+      orcid: SEED_OWNER_ORCID,
+    },
+    {
+      paper_id: SEED_ENGINE.submissionPaperId,
+      position: 1,
+      author_name: "Synthetic Confidential Author",
+      orcid: null,
+    },
+  ]);
+
+  await seedRows("target_papers", [
+    {
+      target_id: SEED_PANEL.ownerPaperTargetId,
+      paper_id: SEED_ENGINE.ownerPaperId,
+    },
+    {
+      target_id: SEED_PANEL.otherPaperTargetId,
+      paper_id: SEED_ENGINE.otherPaperId,
+    },
+    {
+      target_id: SEED_PANEL.submissionTargetId,
+      paper_id: SEED_ENGINE.submissionPaperId,
+    },
+  ]);
+
+  await seedRows("target_resolutions", [
+    {
+      target_id: SEED_PANEL.ownerPaperTargetId,
+      result: "resolved",
+      paper_count: 1,
+      last_added_paper_ids: [SEED_ENGINE.ownerPaperId],
+    },
+    {
+      target_id: SEED_PANEL.otherPaperTargetId,
+      result: "resolved",
+      paper_count: 1,
+      last_added_paper_ids: [SEED_ENGINE.otherPaperId],
+    },
+    {
+      target_id: SEED_PANEL.submissionTargetId,
+      result: "resolved",
+      paper_count: 1,
+      last_added_paper_ids: [SEED_ENGINE.submissionPaperId],
+    },
+  ]);
+
+  await seedRows("subunit_author_matches", [
+    {
+      target_id: SEED_PANEL.ownerSubunitTargetId,
+      openalex_author_id: SEED_ENGINE.ownerSubunitAuthorId,
+      author_name: "Synthetic Lab Member",
+      matching_works: 3,
+      evidence: [SEED_PANEL.ownerSubunitName],
+    },
+  ]);
+
+  // Historical timestamps keep seeded runs out of today's daily run limit window.
+  await seedRows("jobs", [
+    {
+      id: SEED_ENGINE.ownerRunJobId,
+      kind: "code_pulse",
+      phase: "reported",
+      status: "done",
+      target_id: SEED_PANEL.ownerPaperTargetId,
+      paper_id: SEED_ENGINE.ownerPaperId,
+      run_id: SEED_ENGINE.ownerRunId,
+      request_source: "panel",
+      requested_level: 1,
+      confidential: false,
+      requesting_account: USER_DEFINITIONS.owner.id,
+      priority: 50,
+      first_claimed_at: "2026-11-01T10:00:00Z",
+      created_at: "2026-11-01T09:59:00Z",
+      updated_at: "2026-11-01T10:05:00Z",
+    },
+    {
+      id: SEED_ENGINE.otherRunJobId,
+      kind: "code_pulse",
+      phase: "reported",
+      status: "done",
+      target_id: SEED_PANEL.otherPaperTargetId,
+      paper_id: SEED_ENGINE.otherPaperId,
+      run_id: SEED_ENGINE.otherRunId,
+      request_source: "panel",
+      requested_level: 1,
+      confidential: false,
+      requesting_account: USER_DEFINITIONS.other.id,
+      priority: 50,
+      first_claimed_at: "2026-11-01T10:10:00Z",
+      created_at: "2026-11-01T10:09:00Z",
+      updated_at: "2026-11-01T10:15:00Z",
+    },
+    {
+      id: SEED_ENGINE.submissionRunJobId,
+      kind: "code_pulse",
+      phase: "reported",
+      status: "done",
+      target_id: SEED_PANEL.submissionTargetId,
+      paper_id: SEED_ENGINE.submissionPaperId,
+      run_id: SEED_ENGINE.submissionRunId,
+      journal_space_id: SEED_PANEL.journalSpaceId,
+      request_source: "submission",
+      requested_level: 2,
+      confidential: true,
+      requesting_account: USER_DEFINITIONS.editor.id,
+      priority: 20,
+      first_claimed_at: "2026-11-01T10:20:00Z",
+      created_at: "2026-11-01T10:19:00Z",
+      updated_at: "2026-11-01T10:25:00Z",
+    },
+    {
+      id: SEED_ENGINE.ownerInstSearchJobId,
+      kind: "institution_search",
+      phase: "general",
+      status: "done",
+      request_source: "panel",
+      confidential: false,
+      requesting_account: USER_DEFINITIONS.owner.id,
+      priority: 10,
+      payload: { name: "Synthetic University" },
+      first_claimed_at: "2026-11-01T09:50:00Z",
+      created_at: "2026-11-01T09:49:00Z",
+      updated_at: "2026-11-01T09:51:00Z",
+    },
+  ]);
+
+  await seedRows("institution_candidates", [
+    {
+      job_id: SEED_ENGINE.ownerInstSearchJobId,
+      rank: 1,
+      ror_id: SEED_ENGINE.ownerInstCandidateRor,
+      name: "Synthetic University",
+      country: "US",
+    },
+  ]);
+
+  await seedRows("runs", [
+    {
+      id: SEED_ENGINE.ownerRunId,
+      paper_id: SEED_ENGINE.ownerPaperId,
+      job_id: SEED_ENGINE.ownerRunJobId,
+      target_id: SEED_PANEL.ownerPaperTargetId,
+      run_type: "code_pulse",
+      requested_level: 1,
+      achieved_level: 1,
+      stage: "reported",
+      confidential: false,
+      outcome: "working",
+      closed_reason: "reported",
+      created_at: "2026-11-01T10:00:00Z",
+      closed_at: "2026-11-01T10:05:00Z",
+      elapsed_s: 42.5,
+      cost_usd: 0.02,
+    },
+    {
+      id: SEED_ENGINE.otherRunId,
+      paper_id: SEED_ENGINE.otherPaperId,
+      job_id: SEED_ENGINE.otherRunJobId,
+      target_id: SEED_PANEL.otherPaperTargetId,
+      run_type: "code_pulse",
+      requested_level: 1,
+      achieved_level: 1,
+      stage: "reported",
+      confidential: false,
+      outcome: "repaired",
+      closed_reason: "reported",
+      created_at: "2026-11-01T10:10:00Z",
+      closed_at: "2026-11-01T10:15:00Z",
+      elapsed_s: 55.0,
+      cost_usd: 0.04,
+    },
+    {
+      id: SEED_ENGINE.submissionRunId,
+      paper_id: SEED_ENGINE.submissionPaperId,
+      job_id: SEED_ENGINE.submissionRunJobId,
+      target_id: SEED_PANEL.submissionTargetId,
+      journal_space_id: SEED_PANEL.journalSpaceId,
+      run_type: "code_pulse",
+      requested_level: 2,
+      achieved_level: 2,
+      stage: "reported",
+      confidential: true,
+      outcome: "working",
+      closed_reason: "reported",
+      created_at: "2026-11-01T10:20:00Z",
+      closed_at: "2026-11-01T10:25:00Z",
+      elapsed_s: 61.0,
+      cost_usd: 0.06,
+    },
+  ]);
+
+  await seedRows("run_stages", [
+    {
+      id: SEED_ENGINE.ownerStageId,
+      run_id: SEED_ENGINE.ownerRunId,
+      stage: "running",
+      started_at: "2026-11-01T10:01:00Z",
+      ended_at: "2026-11-01T10:02:00Z",
+      duration_s: 60,
+      outcome: "ok",
+      log_store: "main",
+      log_key: `logs/${SEED_ENGINE.ownerRunId}/running.log`,
+      cost_usd: 0.01,
+    },
+    {
+      id: SEED_ENGINE.submissionStageId,
+      run_id: SEED_ENGINE.submissionRunId,
+      stage: "running",
+      started_at: "2026-11-01T10:21:00Z",
+      ended_at: "2026-11-01T10:22:00Z",
+      duration_s: 60,
+      outcome: "ok",
+      log_store: null,
+      log_key: null,
+      cost_usd: 0.02,
+    },
+  ]);
+
+  await seedRows("reports", [
+    {
+      id: SEED_ENGINE.ownerReportId,
+      run_id: SEED_ENGINE.ownerRunId,
+      paper_id: SEED_ENGINE.ownerPaperId,
+      run_type: "code_pulse",
+      schema_version: 1,
+      report: {
+        schema_version: 1,
+        overall_status: "working",
+        public_label: "Reproducible",
+        findings: [],
+      },
+      overall_status: "working",
+      public_label: "Reproducible",
+      achieved_level: 1,
+      confidential: false,
+      checked_at: "2026-11-01T10:05:00Z",
+      pdf_state: "done",
+      pdf_key: `reports/${SEED_ENGINE.ownerRunId}/report.pdf`,
+    },
+    {
+      id: SEED_ENGINE.otherReportId,
+      run_id: SEED_ENGINE.otherRunId,
+      paper_id: SEED_ENGINE.otherPaperId,
+      run_type: "code_pulse",
+      schema_version: 1,
+      report: {
+        schema_version: 1,
+        overall_status: "repairable",
+        public_label: "Reproducible with a tested fix",
+        findings: [],
+      },
+      overall_status: "repairable",
+      public_label: "Reproducible with a tested fix",
+      achieved_level: 1,
+      confidential: false,
+      checked_at: "2026-11-01T10:15:00Z",
+      pdf_state: "pending",
+      pdf_key: null,
+    },
+    {
+      id: SEED_ENGINE.submissionReportId,
+      run_id: SEED_ENGINE.submissionRunId,
+      paper_id: SEED_ENGINE.submissionPaperId,
+      run_type: "code_pulse",
+      schema_version: 1,
+      report: {
+        schema_version: 1,
+        overall_status: "working",
+        public_label: null,
+        findings: [],
+      },
+      overall_status: "working",
+      public_label: null,
+      achieved_level: 2,
+      confidential: true,
+      checked_at: "2026-11-01T10:25:00Z",
+      pdf_state: "done",
+      pdf_key: `reports/${SEED_ENGINE.submissionRunId}/report.pdf`,
+    },
+  ]);
+
+  await seedRows("findings", [
+    {
+      id: SEED_ENGINE.otherFindingId,
+      run_id: SEED_ENGINE.otherRunId,
+      stage: "repairing",
+      what_broke: "Synthetic deprecated import",
+      why: "Removed in newer package version",
+      before_snippet: "import old_pkg",
+      after_snippet: "import new_pkg",
+      fix_status: "works_in_sandbox",
+      class: "plumbing",
+      priority: "medium",
+      finding_key: "seed-other-finding-1",
+    },
+    {
+      id: SEED_ENGINE.submissionFindingId,
+      run_id: SEED_ENGINE.submissionRunId,
+      stage: "link_check",
+      what_broke: "Synthetic confidential broken link",
+      why: "404 on synthetic fixture",
+      class: "plumbing",
+      priority: "low",
+      finding_key: "seed-submission-finding-1",
+    },
+  ]);
+
+  await seedRows("badges", [
+    {
+      paper_id: SEED_ENGINE.ownerPaperId,
+      report_id: SEED_ENGINE.ownerReportId,
+      badge_text: "Necromancer: Reproducible",
+      level_label: "Notebook runs",
+      checked_at: "2026-11-01T10:05:00Z",
+      issuer: "Notebook Necromancer, Ilynt Labs",
+      criteria_path: "/badge/criteria",
+    },
+  ]);
+
+  await seedRows("resurrection_specs", [
+    {
+      run_id: SEED_ENGINE.ownerRunId,
+      requirements_key: `resurrection/${SEED_ENGINE.ownerRunId}/requirements.md`,
+      design_key: `resurrection/${SEED_ENGINE.ownerRunId}/design.md`,
+      tasks_key: `resurrection/${SEED_ENGINE.ownerRunId}/tasks.md`,
+    },
+    {
+      run_id: SEED_ENGINE.submissionRunId,
+      requirements_key: `resurrection/${SEED_ENGINE.submissionRunId}/requirements.md`,
+      design_key: `resurrection/${SEED_ENGINE.submissionRunId}/design.md`,
+      tasks_key: `resurrection/${SEED_ENGINE.submissionRunId}/tasks.md`,
+    },
+  ]);
+}
+
+/** Reset, then seed auth users, panel rows and engine rows. Later steps extend this. */
 export async function seedAll(): Promise<void> {
   await resetSeededRows();
   await seedAuthUsers();
   await seedPanelRows();
+  await seedEngineRows();
 }
