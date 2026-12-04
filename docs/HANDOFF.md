@@ -186,6 +186,7 @@ Body lists steps and requirement IDs covered. Push `archive/<plan>` first, then 
 - Orchestration: `C:\Users\bilal\workspace\necro-wt\_orch\` (not in this repo)
 - `.env.example` blocked by permissions rule — only the user can edit it.
 - Each plan's agents write only to their own plan's files.
+- Deployment is claimed by another agent (Google Antigravity) from 2026-12-04: `scripts/deploy/`, `docs/deploy.md`, infra config (Vercel project, Supabase migrations applied to the hosted project, EC2 setup) and smoke tests against the live URLs, in its own worktree on `deploy/*` branches. Claude Code does not edit those paths; requests go under "For deploy" below. DAG plan `deployment`: `claimed: antigravity`.
 
 ---
 
@@ -198,3 +199,9 @@ Windows Task Scheduler job `NecroStatusTelegram` runs `_orch/scripts/status_tele
 ## 8. GitHub Actions
 
 `.github/workflows/ci.yml` runs `python scripts/verify.py`. The `docker` CI job needs `NECRO_DOCKER_TESTS=1`. E2E (`.github/workflows/e2e.yml`) runs Playwright against the sandbox. Both green on main as of `361ffeb`.
+
+---
+
+## For deploy
+
+Changes Claude Code needs in the deploy-owned paths are listed here for the deploy agent. None yet.
