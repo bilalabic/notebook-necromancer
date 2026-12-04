@@ -159,6 +159,16 @@ def load_notebook(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def has_runnable_notebook(root: Path, artifacts: Sequence[Artifact]) -> bool:
+    """Return True when `root` contains at least one readable Python notebook."""
+    selection = select_notebooks(root, artifacts)
+    for rel in selection.selected:
+        nb = load_notebook(root / rel)
+        if nb is not None and kernel_label(nb) is None:
+            return True
+    return False
+
+
 def record_notebooks(
     run_id: str,
     root: Path,
