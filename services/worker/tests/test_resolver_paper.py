@@ -21,7 +21,12 @@ from necromancer_worker.resolver.fakes import (
     not_configured_sources,
 )
 from necromancer_worker.resolver.inputs import PaperInput
-from necromancer_worker.resolver.models import ArtifactKind, ResolutionResult
+from necromancer_worker.resolver.models import (
+    ArtifactKind,
+    PaperIdentity,
+    PaperRecord,
+    ResolutionResult,
+)
 from necromancer_worker.resolver.paper import resolve_paper
 from necromancer_worker.resolver.sources import (
     OpenAlexAuthorship,
@@ -160,3 +165,53 @@ def test_outage_creates_nothing() -> None:
     assert out.unavailable == ("openalex",)
     assert out.paper_id is None
     assert store.papers == {}
+
+
+def test_resolve_paper_updates_existing_paper_id_on_concept_doi_mismatch(tmp_path: Path) -> None:
+    """Covers resolver R3.3, R3.5: resolving a queued paper_id never spawns a duplicate row."""
+    version_doi = "10.5281/zenodo.9000002"
+    concept_doi = "10.5281/zenodo.9000001"
+    store = InMemoryResolverStore()
+    queued_id = store.upsert_paper(
+        PaperRecord(
+            identity=PaperIdentity(
+                doi=version_doi,
+                arxiv_id=None,
+                openalex_id=None,
+                notebook_url=None,
+                submission_id=None,
+            ),
+            title="",
+            publication_date=None,
+            publication_date_precision=None,
+            publication_date_source=None,
+            first_arxiv_version_date=None,
+            confidential=False,
+        )
+    )
+    work = OpenAlexWork(
+        doi=concept_doi,
+        arxiv_id=ARXIV,
+        openalex_id="https://openalex.org/W9001",
+        title="Synthetic ReScience Paper",
+        publication_date=None,
+        publication_date_precision=None,
+        is_journal_date=False,
+        authorships=(OpenAlexAuthorship(1, "Ada Example", "A1", None),),
+    )
+    sources = replace(
+        _empty_sources(),
+        openalex=FakeOpenAlex(works={version_doi: work}),
+        arxiv=FakeArxiv(sources={ARXIV: _source_tar(tmp_path)}),
+    )
+    out = resolve_paper(PaperInput(version_doi, None), _deps(sources, store), paper_id=queued_id)
+    assert out.result is ResolutionResult.RESOLVED
+    assert out.paper_id == queued_id
+    assert list(store.papers) == [queued_id]
+    stored = store.papers[queued_id]
+    assert stored.identity.doi == version_doi
+    assert stored.identity.openalex_id == "https://openalex.org/W9001"
+    assert stored.title == "Synthetic ReScience Paper"
+    assert len(store.authorships[queued_id]) == 1
+    assert store.paper_text(queued_id) is not None
+    assert store.artifacts[queued_id]

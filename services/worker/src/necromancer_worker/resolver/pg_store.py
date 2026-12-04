@@ -115,32 +115,48 @@ class PostgresResolverStore:
             ).fetchone()
         return _paper_from_row(row[1:]) if row is not None else None
 
-    def upsert_paper(self, paper: PaperRecord) -> UUID:
+    def upsert_paper(self, paper: PaperRecord, *, paper_id: UUID | None = None) -> UUID:
         """Insert or merge a paper in one transaction (R3.1, R3.3, R2.7).
 
-        Rows matching any identifier are locked ``FOR UPDATE``, merged with ``merge_identity``
-        and updated; with no match a row is inserted. A concurrent insert of the same
+        When ``paper_id`` is given, that exact row is locked and updated in place without creating
+        a duplicate row; otherwise rows matching any identifier are locked ``FOR UPDATE``, merged
+        with ``merge_identity`` and updated (or a new row is inserted when nothing matches). An
+        identifier another row already holds stays with that row. A concurrent insert of the same
         identifier is retried once.
         """
         for attempt in (1, 2):
             try:
                 with transaction(self._conn):
-                    return self._upsert(paper)
+                    return self._upsert(paper, paper_id=paper_id)
             except psycopg.errors.UniqueViolation:
                 if attempt == 2:
                     raise
         raise AssertionError("unreachable")  # pragma: no cover
 
-    def _upsert(self, paper: PaperRecord) -> UUID:
+    def _upsert(self, paper: PaperRecord, *, paper_id: UUID | None = None) -> UUID:
         keys = sorted(identity_keys(paper.identity))
-        condition = sql.SQL(" OR ").join(
-            sql.SQL("{} = %s").format(sql.Identifier(name)) for name, _ in keys
-        )
+        clauses: list[sql.Composable] = []
+        params: list[Any] = []
+        if paper_id is not None:
+            clauses.append(sql.SQL("id = %s"))
+            params.append(paper_id)
+        for name, value in keys:
+            clauses.append(sql.SQL("{} = %s").format(sql.Identifier(name)))
+            params.append(value)
+        if not clauses:
+            raise ValueError("paper has no identifier")
+        condition = sql.SQL(" OR ").join(clauses)
         query = _SELECT_PAPER + sql.SQL(" WHERE {} ORDER BY created_at, id FOR UPDATE").format(
             condition
         )
-        rows = self._conn.execute(query, tuple(value for _, value in keys)).fetchall()
-        if not rows:
+        rows = self._conn.execute(query, tuple(params)).fetchall()
+        if paper_id is not None:
+            matching = [row for row in rows if UUID(str(row[0])) == paper_id]
+            if not matching:
+                raise KeyError(f"unknown paper {paper_id}")
+            others = [row for row in rows if UUID(str(row[0])) != paper_id]
+            rows = [*matching, *others]
+        elif not rows:
             row = self._conn.execute(
                 sql.SQL("INSERT INTO public.papers ({}) VALUES ({}) RETURNING id").format(
                     sql.SQL(", ").join(sql.Identifier(c) for c in _PAPER_COLUMNS),
@@ -150,7 +166,7 @@ class PostgresResolverStore:
             ).fetchone()
             assert row is not None
             return UUID(str(row[0]))
-        survivor_id: UUID = rows[0][0]
+        survivor_id: UUID = UUID(str(rows[0][0]))
         existing = _paper_from_row(rows[0][1:])
         merged = merge_identity(existing, paper)
         # An identifier another matched row already holds stays with that row (unique index).

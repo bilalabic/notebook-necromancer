@@ -131,8 +131,8 @@ def resolve_paper_metadata(
         work = found
 
     if work is not None:
-        doi = (normalize_doi(work.doi) if work.doi else None) or doi
-        arxiv_id = (normalize_arxiv_id(work.arxiv_id) if work.arxiv_id else None) or arxiv_id
+        doi = doi or (normalize_doi(work.doi) if work.doi else None)
+        arxiv_id = arxiv_id or (normalize_arxiv_id(work.arxiv_id) if work.arxiv_id else None)
 
     title = work.title.strip() if work is not None else ""
     journal = _openalex_journal_date(work) if work is not None else None

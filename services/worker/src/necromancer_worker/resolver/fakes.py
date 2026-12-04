@@ -7,6 +7,7 @@ call in ``calls`` as ``(method, args)``. A key that is not configured answers ``
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -15,6 +16,7 @@ from necromancer_worker.resolver.deps import Sources
 from necromancer_worker.resolver.models import (
     ArtifactRecord,
     AuthorshipRecord,
+    PaperIdentity,
     PaperRecord,
     ResolutionResult,
 )
@@ -355,15 +357,32 @@ class InMemoryResolverStore:
         if paper_id not in self.papers:
             raise KeyError(f"unknown paper {paper_id}")
 
-    def upsert_paper(self, paper: PaperRecord) -> UUID:
+    def upsert_paper(self, paper: PaperRecord, *, paper_id: UUID | None = None) -> UUID:
+        if paper_id is not None:
+            self._require(paper_id)
+            existing = self.papers[paper_id]
+            merged = merge_identity(existing, paper)
+            held_elsewhere = {
+                key
+                for pid, rec in self.papers.items()
+                if pid != paper_id
+                for key in identity_keys(rec.identity)
+            }
+            fields: dict[str, str | None] = {}
+            for name in ("doi", "arxiv_id", "openalex_id", "notebook_url", "submission_id"):
+                value = getattr(merged.identity, name)
+                taken = value is not None and (name, value) in held_elsewhere
+                fields[name] = None if taken and getattr(existing.identity, name) is None else value
+            self.papers[paper_id] = replace(merged, identity=PaperIdentity(**fields))
+            return paper_id
         keys = identity_keys(paper.identity)
         matches = [pid for pid, rec in self.papers.items() if identity_keys(rec.identity) & keys]
         if not matches:
-            paper_id = uuid4()
-            self.papers[paper_id] = paper
-            self.artifacts[paper_id] = []
-            self.authorships[paper_id] = {}
-            return paper_id
+            new_id = uuid4()
+            self.papers[new_id] = paper
+            self.artifacts[new_id] = []
+            self.authorships[new_id] = {}
+            return new_id
         survivor = matches[0]  # the oldest matching paper
         merged = merge_identity(self.papers[survivor], paper)
         for other in matches[1:]:

@@ -204,3 +204,32 @@ def test_link_target_returns_only_new_links() -> None:
         pass
     else:  # pragma: no cover
         raise AssertionError("expected KeyError for an unknown paper")
+
+
+def test_upsert_paper_with_paper_id_updates_in_place_without_stealing_ids() -> None:
+    """Covers resolver R3.1, R3.3: updating by paper_id keeps canonical DOI and never duplicates."""
+    store = InMemoryResolverStore()
+    first = store.upsert_paper(
+        _record(_identity(doi="10.5281/zenodo.9000001", openalex_id="W9001"), title="First")
+    )
+    second = store.upsert_paper(_record(_identity(doi="10.5281/zenodo.9000002"), title=""))
+    updated = store.upsert_paper(
+        _record(
+            _identity(doi="10.5281/zenodo.9000001", openalex_id="W9001", arxiv_id="2005.00001"),
+            title="Resolved Title",
+        ),
+        paper_id=second,
+    )
+    assert updated == second
+    assert set(store.papers) == {first, second}
+    assert store.papers[second].identity.doi == "10.5281/zenodo.9000002"
+    assert store.papers[second].identity.openalex_id is None
+    assert store.papers[second].identity.arxiv_id == "2005.00001"
+    assert store.papers[second].title == "Resolved Title"
+    assert store.papers[first].identity.openalex_id == "W9001"
+    try:
+        store.upsert_paper(_record(_identity(doi="10.5281/zenodo.9999999")), paper_id=uuid4())
+    except KeyError:
+        pass
+    else:  # pragma: no cover
+        raise AssertionError("expected KeyError for an unknown paper_id")

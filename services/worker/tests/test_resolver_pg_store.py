@@ -299,3 +299,57 @@ def test_unknown_paper_status_raises() -> None:
     """Covers resolver R3.1."""
     with _postgres() as store, pytest.raises(KeyError):
         store.set_paper_status(uuid4(), paper_text="stored")
+
+
+def test_upsert_with_paper_id_updates_exact_row_on_doi_mismatch() -> None:
+    """Covers resolver R3.1, R3.3, R3.5: concept DOI mismatch updates queued paper_id in place."""
+    version_doi = "10.5281/zenodo.9000002"
+    concept_doi = "10.5281/zenodo.9000001"
+    with _postgres() as store:
+        queued_id = store.upsert_paper(_paper("", doi=version_doi))
+        resolved_id = store.upsert_paper(
+            _paper("Synthetic ReScience Paper", doi=concept_doi, openalex_id="W9001"),
+            paper_id=queued_id,
+        )
+        assert resolved_id == queued_id
+        row = store._conn.execute("SELECT count(*) FROM public.papers").fetchone()
+        assert row is not None
+        assert row[0] == 1
+        stored = store.get_paper(queued_id)
+        assert stored is not None
+        assert stored.identity.doi == version_doi
+        assert stored.identity.openalex_id == "W9001"
+        assert stored.title == "Synthetic ReScience Paper"
+
+
+def test_upsert_with_paper_id_respects_unique_constraints_and_unknown_id() -> None:
+    """Covers resolver R3.1, R3.3: paper_id upsert never steals another row's unique identifier."""
+    with _postgres() as store:
+        first = store.upsert_paper(
+            _paper("First", doi="10.5281/zenodo.9000001", openalex_id="W9001")
+        )
+        second = store.upsert_paper(_paper("", doi="10.5281/zenodo.9000002"))
+        updated = store.upsert_paper(
+            _paper(
+                "Second Resolved",
+                doi="10.5281/zenodo.9000001",
+                openalex_id="W9001",
+                arxiv_id="2005.00001",
+            ),
+            paper_id=second,
+        )
+        assert updated == second
+        count = store._conn.execute("SELECT count(*) FROM public.papers").fetchone()
+        assert count is not None
+        assert count[0] == 2
+        stored_first = store.get_paper(first)
+        stored_second = store.get_paper(second)
+        assert stored_first is not None
+        assert stored_second is not None
+        assert stored_first.identity.openalex_id == "W9001"
+        assert stored_second.identity.doi == "10.5281/zenodo.9000002"
+        assert stored_second.identity.openalex_id is None
+        assert stored_second.identity.arxiv_id == "2005.00001"
+        assert stored_second.title == "Second Resolved"
+        with pytest.raises(KeyError):
+            store.upsert_paper(_paper("Missing", doi="10.5281/zenodo.9000009"), paper_id=uuid4())

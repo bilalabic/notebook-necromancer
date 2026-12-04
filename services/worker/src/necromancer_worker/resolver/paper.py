@@ -39,10 +39,14 @@ def _add(services: list[str], name: str) -> None:
         services.append(name)
 
 
-def resolve_paper(ident: PaperInput, deps: ResolverDeps) -> PaperOutcome:
+def resolve_paper(
+    ident: PaperInput, deps: ResolverDeps, *, paper_id: UUID | None = None
+) -> PaperOutcome:
     """Resolve a paper by DOI or arXiv ID and store everything found (R2.1, R3.5).
 
-    Not found creates nothing. A source outage during metadata creates nothing and returns
+    When ``paper_id`` is given, that existing paper row is updated in place so resolving a queued
+    paper never spawns a duplicate row if an upstream source returns an alias or concept DOI. Not
+    found creates nothing. A source outage during metadata creates nothing and returns
     ``SOURCE_UNAVAILABLE`` with the service. Later outages are recorded in ``unavailable`` and
     the paper is still stored. The text is stored before the links are searched (R10.1), and a
     repeated call changes no row count (R3.5).
@@ -54,10 +58,10 @@ def resolve_paper(ident: PaperInput, deps: ResolverDeps) -> PaperOutcome:
         return PaperOutcome(None, meta)
 
     store = deps.store
-    paper_id = store.upsert_paper(meta.to_record())
-    store.replace_authorships(paper_id, meta.authorships)
+    resolved_id = store.upsert_paper(meta.to_record(), paper_id=paper_id)
+    store.replace_authorships(resolved_id, meta.authorships)
     store_paper_text(
-        paper_id,
+        resolved_id,
         meta,
         deps.sources,
         deps.paper_text_store,
@@ -65,7 +69,7 @@ def resolve_paper(ident: PaperInput, deps: ResolverDeps) -> PaperOutcome:
         settings=deps.settings,
         clock=deps.clock,
     )
-    text = read_paper_text(paper_id, store, deps.paper_text_store)
+    text = read_paper_text(resolved_id, store, deps.paper_text_store)
 
     unavailable: list[str] = []
     artifacts: list[ArtifactRecord] = []
@@ -73,17 +77,17 @@ def resolve_paper(ident: PaperInput, deps: ResolverDeps) -> PaperOutcome:
     code = find_code_links(meta, text, deps.sources)
     if isinstance(code, SourceUnavailable):
         _add(unavailable, code.service)
-        store.set_paper_status(paper_id, code_link=ResolutionResult.SOURCE_UNAVAILABLE)
+        store.set_paper_status(resolved_id, code_link=ResolutionResult.SOURCE_UNAVAILABLE)
     elif isinstance(code, ResolutionResult):
-        store.set_paper_status(paper_id, code_link=code)
+        store.set_paper_status(resolved_id, code_link=code)
     else:
         artifacts.extend(code)
-        store.set_paper_status(paper_id, code_link=ResolutionResult.RESOLVED)
+        store.set_paper_status(resolved_id, code_link=ResolutionResult.RESOLVED)
 
     data, down = find_data_links(meta, text, deps.sources)
     artifacts.extend(data)
     for service in down:
         _add(unavailable, service)
 
-    store.add_artifacts(paper_id, artifacts)
-    return PaperOutcome(paper_id, ResolutionResult.RESOLVED, tuple(unavailable))
+    store.add_artifacts(resolved_id, artifacts)
+    return PaperOutcome(resolved_id, ResolutionResult.RESOLVED, tuple(unavailable))

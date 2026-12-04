@@ -67,7 +67,9 @@ class StoredText:
 
 
 class ResolverStore(Protocol):
-    def upsert_paper(self, paper: PaperRecord) -> UUID: ...  # R3.1, R3.3
+    def upsert_paper(
+        self, paper: PaperRecord, *, paper_id: UUID | None = None
+    ) -> UUID: ...  # R3.1, R3.3
 
     def get_paper(self, paper_id: UUID) -> PaperRecord | None: ...
 
