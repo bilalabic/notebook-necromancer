@@ -234,3 +234,9 @@ Security and exposure:
 - If `sink.add_finding` raises after a `link_checks` row is stored, a retry skips the already-stored row and does not resend the card; deduplication and idempotency on `link_checks/<row id>` belong in the reports finding sink or a future re-emit pass.
 - `test_link_pulse_findings.py`'s `validate_card` test skips until `necromancer_worker.reports` lands on `main`.
 - `test_link_pulse_boundaries.py` allow-lists `link_pulse/cleanup.py` strictly for `CleanupResult` and `CleanupTarget` from `necromancer_worker.scheduler.registry`.
+
+## verifier (landing review)
+
+- `services/worker/src/necromancer_worker/verifier/wiring.py:127,146-156`: `close_deps` closes the verifier DB connection but does not close any underlying DB/HTTP resources held inside `FacadeModel`; consider adding a `close()` hook on `FacadeModel`/`ModelFacade`.
+- `services/worker/src/necromancer_worker/verifier/__main__.py:488`: CLI setup `except` tuple omits `ModelConfigError` (already caught in `wiring.py:324`).
+- `services/worker/src/necromancer_worker/verifier/wiring.py:244-250`: `cleanup_participant` returns `done` (0 deleted) when `target.paper_id` is empty/None; safe today since verifier writes require `paper_id`, though checking `critical_cells` or logging a warning would add extra defense-in-depth.
