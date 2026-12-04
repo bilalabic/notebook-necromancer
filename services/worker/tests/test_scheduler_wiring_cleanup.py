@@ -159,9 +159,9 @@ def test_the_scheduler_wiring_module_is_loaded_with_the_others(tmp_path: Path) -
     for pool in PHASE_POOLS:
         assert (JobKind.CONFIDENTIAL_CLEANUP, pool.value) in registry.phases_for(pool)
         assert f"confidential_cleanup:{pool.value}" not in registry.missing_handlers(pool)
-    # The verifier and repairer pools hold no participant of another spec on this branch.
+    # The verifier pool holds no participant of another spec on this branch; repairer holds its own.
     assert set(registry.cleanups_for(Pool.VERIFIER)) == {SCHEDULER_REPORTS_LOGS}
-    assert set(registry.cleanups_for(Pool.REPAIRER)) == set()
+    assert set(registry.cleanups_for(Pool.REPAIRER)) == {"repairer"}
 
 
 def test_registration_builds_nothing() -> None:
@@ -357,18 +357,25 @@ def test_a_verifier_or_repairer_worker_uses_the_pool_store_and_its_own_role(
 def test_a_pool_without_a_required_handler_refuses_to_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Covers scheduler-events R20.6, R21.1: recipe_learning has no wiring on this branch, so the
-    worker stops with a clear error instead of leaving confidential data forever."""
+    """Covers scheduler-events R20.6, R21.1: without recipe_learning the worker stops with a clear
+    error instead of leaving confidential data forever."""
     deps, _roles = _cli_deps(monkeypatch, tmp_path, Pool.REPAIRER)
+
+    def without_recipe_learning(registry: Registry, env: Mapping[str, str]) -> list[str]:
+        cleanup_wiring.wire(registry, env)
+        return ["cleanup"]
+
+    monkeypatch.setattr(cli, "load_wiring", without_recipe_learning)
     with pytest.raises(WorkerError) as refused:
         deps.register(deps.registry)
     assert "recipe_learning" in str(refused.value)
     assert "confidential_cleanup" not in str(refused.value)
 
+    monkeypatch.undo()
     ok_deps, _ = _cli_deps(monkeypatch, tmp_path, Pool.VERIFIER)
-    ok_deps.registry.job(JobKind.RECIPE_LEARNING, lambda: cast(Any, None), Pool.REPAIRER)
     wired = ok_deps.register(ok_deps.registry)
     assert "cleanup" in wired
+    assert "repair" in wired
 
 
 def test_the_wiring_modules_see_the_worker_id(
