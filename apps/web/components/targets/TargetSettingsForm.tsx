@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useId, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useId, useRef, useState } from "react";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 
 import type {
@@ -205,6 +205,7 @@ export function TargetSettingsForm({
   const [codeFrequency, setCodeFrequency] = useState<Frequency>(initialCodeFrequency);
   const [channel, setChannel] = useState<ChannelType>(initialChannel);
   const [destination, setDestination] = useState("");
+  const [editedSinceInvalid, setEditedSinceInvalid] = useState(false);
   const destinationRef = useRef<HTMLInputElement | null>(null);
 
   const [state, formAction, pending] = useActionState(
@@ -224,20 +225,40 @@ export function TargetSettingsForm({
 
   useEffect(() => {
     if (pending) return;
-    if (state.status === "invalid" && state.field === "destination") {
+    if (state.status === "invalid" && state.field === "destination" && !editedSinceInvalid) {
       destinationRef.current?.focus();
     }
-  }, [state, pending]);
+  }, [state, pending, editedSinceInvalid]);
 
   const linkError =
     state.status === "invalid" && state.field === "linkFrequency" ? state.message : undefined;
   const codeError =
     state.status === "invalid" && state.field === "codeFrequency" ? state.message : undefined;
   const destinationError =
-    state.status === "invalid" && state.field === "destination" ? state.message : undefined;
+    !editedSinceInvalid && state.status === "invalid" && state.field === "destination"
+      ? state.message
+      : undefined;
+
+  // Dispatch via onSubmit + startTransition instead of `<form action>` so React 19 does not call
+  // `form.reset()` after a validation error or save (which would trigger Radix Select/RadioGroup
+  // reset listeners and silently revert controlled frequencies and notification channel).
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending) return;
+    setEditedSinceInvalid(false);
+    const formData = new FormData(event.currentTarget);
+    formData.set("targetId", targetId);
+    formData.set("linkFrequency", linkFrequency);
+    formData.set("codeFrequency", codeFrequency);
+    formData.set("channel", channel);
+    formData.set("destination", channel === "none" ? "" : destination);
+    startTransition(() => {
+      formAction(formData);
+    });
+  };
 
   return (
-    <form action={formAction} className={cn("grid max-w-[40rem] min-w-0 gap-7", className)}>
+    <form onSubmit={handleSubmit} className={cn("grid max-w-[40rem] min-w-0 gap-7", className)}>
       <input type="hidden" name="targetId" value={targetId} />
 
       <fieldset className="m-0 grid min-w-0 gap-4 border-0 p-0">
@@ -315,10 +336,14 @@ export function TargetSettingsForm({
         channel={channel}
         onChannelChange={(next) => {
           setChannel(next);
+          setEditedSinceInvalid(true);
           if (next === "none") setDestination("");
         }}
         destination={destination}
-        onDestinationChange={setDestination}
+        onDestinationChange={(next) => {
+          setDestination(next);
+          setEditedSinceInvalid(true);
+        }}
         savedChannel={savedChannel}
         savedLast4={savedLast4}
         allowNone

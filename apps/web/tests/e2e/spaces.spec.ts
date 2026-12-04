@@ -184,7 +184,8 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
       ).toBeVisible();
 
       // Reported confidential submission shows submission ID, title, run state and report link.
-      const okRow = page.locator("tr", { hasText: okSubId });
+      const submissionsTable = page.locator("section[aria-labelledby='submissions-title'] table");
+      const okRow = submissionsTable.locator("tr", { hasText: okSubId });
       await expect(okRow).toBeVisible();
       await expect(okRow).toContainText(okTitle);
       await expect(okRow.getByRole("link", { name: "Open report" })).toHaveAttribute(
@@ -193,12 +194,12 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
       );
 
       // Failed submission shows "Check failed on <date>" verbatim (R16.8).
-      const failedRow = page.locator("tr", { hasText: failedSubId });
+      const failedRow = submissionsTable.locator("tr", { hasText: failedSubId });
       await expect(failedRow).toBeVisible();
       await expect(failedRow).toContainText("Check failed on 2026-12-03");
 
       // Confidential space never renders public status labels.
-      const submissionsTableText = await page.locator("table").innerText();
+      const submissionsTableText = await submissionsTable.innerText();
       for (const publicLabel of PUBLIC_STATUS_LABELS) {
         expect(submissionsTableText).not.toContain(publicLabel);
       }
@@ -333,10 +334,13 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
       await expect(page.getByRole("radio", { name: "Discord" })).toBeVisible();
       await expect(page.getByRole("radio", { name: "None" })).toHaveCount(0);
 
-      // Invalid Discord webhook is rejected.
+      // Invalid Discord webhook is rejected without resetting the selected channel.
+      const saveButton = page.getByRole("button", { name: "Save notification channel" });
       await page.getByRole("radio", { name: "Discord" }).click();
       await page.getByLabel("Discord webhook address").fill("http://evil.example/hook");
-      await page.getByRole("button", { name: "Save notification channel" }).click();
+      await saveButton.click();
+      await expect(saveButton).toBeEnabled();
+      await expect(page.getByRole("radio", { name: "Discord" })).toBeChecked();
       await expect(page.getByLabel("Discord webhook address")).toHaveAttribute(
         "aria-invalid",
         "true",
@@ -349,7 +353,7 @@ test.describe("Covers web-panel R16: journal editor spaces, confidentiality and 
       const discordWebhook =
         "https://discord.com/api/webhooks/123456789012345678/SyntheticSpaceSecret4321";
       await page.getByLabel("Discord webhook address").fill(discordWebhook);
-      await page.getByRole("button", { name: "Save notification channel" }).click();
+      await saveButton.click();
       await expect(page.getByText("Notification channel saved.", { exact: true })).toBeVisible();
 
       await page.reload();

@@ -101,11 +101,14 @@ test.describe("Covers web-panel R8, R8.9: target settings, level requests and no
       await expect(page.getByRole("option", { name: "Daily" })).toHaveCount(0);
       await page.getByRole("option", { name: "Quarterly" }).click();
 
-      // R8.8: invalid Slack destination is refused and nothing is stored.
+      // R8.8: invalid Slack destination is refused and nothing is stored; selected channel stays Slack.
+      const saveButton = page.getByRole("button", { name: "Save settings" });
       await page.getByRole("radio", { name: "Slack" }).click();
       const destinationInput = page.getByLabel("Slack webhook address");
       await destinationInput.fill("http://evil.example/not-slack");
-      await page.getByRole("button", { name: "Save settings" }).click();
+      await saveButton.click();
+      await expect(saveButton).toBeEnabled();
+      await expect(page.getByRole("radio", { name: "Slack" })).toBeChecked();
       await expect(page.getByText(/Problem:.*hooks\.slack\.com/i)).toBeVisible();
 
       const afterInvalid = await admin
@@ -122,7 +125,7 @@ test.describe("Covers web-panel R8, R8.9: target settings, level requests and no
       // Valid Slack webhook stores destination via admin client and masks all but last 4 chars (R8.6, R8.8).
       const slackSecret = `https://hooks.slack.com/services/T00000000/B00000000/SyntheticSecret5678`;
       await destinationInput.fill(slackSecret);
-      await page.getByRole("button", { name: "Save settings" }).click();
+      await saveButton.click();
       await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
 
       // Reload and assert only the last 4 characters appear in the rendered page (never the secret).

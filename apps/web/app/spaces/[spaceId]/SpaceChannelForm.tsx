@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 
 import type { SpaceChannelState } from "@/app/spaces/[spaceId]/actions";
@@ -38,6 +38,7 @@ export function SpaceChannelForm({
 
   const [channel, setChannel] = useState<ChannelType>(defaultChannel);
   const [destination, setDestination] = useState("");
+  const [editedSinceInvalid, setEditedSinceInvalid] = useState(false);
   const destinationRef = useRef<HTMLInputElement | null>(null);
 
   const [state, formAction, pending] = useActionState(
@@ -57,25 +58,51 @@ export function SpaceChannelForm({
 
   useEffect(() => {
     if (pending) return;
-    if (state.status === "invalid" && state.field === "destination") {
+    if (state.status === "invalid" && state.field === "destination" && !editedSinceInvalid) {
       destinationRef.current?.focus();
     }
-  }, [state, pending]);
+  }, [state, pending, editedSinceInvalid]);
 
   const destinationError =
-    state.status === "invalid" && state.field === "destination" ? state.message : undefined;
+    !editedSinceInvalid && state.status === "invalid" && state.field === "destination"
+      ? state.message
+      : undefined;
   const channelError =
-    state.status === "invalid" && state.field === "channel" ? state.message : undefined;
+    !editedSinceInvalid && state.status === "invalid" && state.field === "channel"
+      ? state.message
+      : undefined;
+
+  // Dispatch via onSubmit + startTransition instead of `<form action>` so React 19 does not call
+  // `form.reset()` after submission (which triggers Radix RadioGroup's reset listener and silently
+  // reverts the selected channel back to `defaultChannel`).
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending) return;
+    setEditedSinceInvalid(false);
+    const formData = new FormData(event.currentTarget);
+    formData.set("spaceId", spaceId);
+    formData.set("channel", channel);
+    formData.set("destination", destination);
+    startTransition(() => {
+      formAction(formData);
+    });
+  };
 
   return (
-    <form action={formAction} className={cn("grid max-w-[38rem] min-w-0 gap-6", className)}>
+    <form onSubmit={handleSubmit} className={cn("grid max-w-[38rem] min-w-0 gap-6", className)}>
       <input type="hidden" name="spaceId" value={spaceId} />
 
       <ChannelFields
         channel={channel}
-        onChannelChange={setChannel}
+        onChannelChange={(next) => {
+          setChannel(next);
+          setEditedSinceInvalid(true);
+        }}
         destination={destination}
-        onDestinationChange={setDestination}
+        onDestinationChange={(next) => {
+          setDestination(next);
+          setEditedSinceInvalid(true);
+        }}
         savedChannel={savedChannel}
         savedLast4={savedLast4}
         allowNone={false}
