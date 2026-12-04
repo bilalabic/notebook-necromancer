@@ -45,6 +45,7 @@ from necromancer_worker.resolver.adapters.kaggle import (
 from necromancer_worker.resolver.clients import host_min_intervals
 from necromancer_worker.resolver.clients.crossref import CrossrefClient
 from necromancer_worker.resolver.clients.datacite import DataCiteClient
+from necromancer_worker.resolver.clients.downloader import HttpDownloader, build_user_agent
 from necromancer_worker.resolver.clients.github import GitHubClient
 from necromancer_worker.resolver.clients.ror import RorClient
 from necromancer_worker.resolver.config import ResolverSettings
@@ -91,6 +92,7 @@ _MCP_PACKAGE: Final = "necromancer_worker.mcp_sources"
 _MCP_RESOLVER_MODULE: Final = "necromancer_worker.mcp_sources.resolver"
 # The Sources fields the library supplies; every other field keeps the worker's own client.
 _MCP_FIELDS: Final[tuple[str, ...]] = ("openalex", "arxiv", "zenodo", "software_heritage")
+_CONTACT_EMAIL_VARS: Final[tuple[str, ...]] = ("RESOLVER_CONTACT_EMAIL", "NECRO_MCP_CONTACT_EMAIL")
 
 
 class RefreshError(Exception):
@@ -120,6 +122,15 @@ def _mcp_sources(env: Mapping[str, str]) -> Mapping[str, Any] | None:
     return {name: getattr(built, name) for name in _MCP_FIELDS}
 
 
+def _contact_email(env: Mapping[str, str]) -> str:
+    """Return the configured contact email for polite HTTP ``User-Agent`` headers, if any."""
+    for name in _CONTACT_EMAIL_VARS:
+        value = env.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
 def build_runtime(env: Mapping[str, str]) -> ResolverRuntime:
     """Build the real resolver runtime from ``env``: Postgres store, worker clients, sources."""
     worker_settings = WorkerSettings.from_env(env)
@@ -133,12 +144,18 @@ def build_runtime(env: Mapping[str, str]) -> ResolverRuntime:
         clock=clock,
         cache=DiskCache(Path(worker_settings.cache_dir) / "resolver", clock),
     )
+    downloader = HttpDownloader(
+        settings,
+        clock=clock,
+        user_agent=build_user_agent(_contact_email(env)),
+    )
     sources: Sources = dataclasses.replace(
         not_configured_sources(),
         crossref=CrossrefClient(http, settings),
         datacite=DataCiteClient(http, settings),
         ror=RorClient(http, settings),
         github=GitHubClient(http, settings),
+        downloader=downloader,
     )
     library = _mcp_sources(env)
     if library is not None:
