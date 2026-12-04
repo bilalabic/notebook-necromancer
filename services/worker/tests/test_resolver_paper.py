@@ -8,6 +8,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
 from necromancer_worker.core.blobstore import MemoryBlobStore
 from necromancer_worker.core.clock import FakeClock
 from necromancer_worker.resolver.config import ResolverSettings
@@ -16,6 +19,7 @@ from necromancer_worker.resolver.fakes import (
     FakeArxiv,
     FakeCrossref,
     FakeDataCite,
+    FakeDownloader,
     FakeOpenAlex,
     InMemoryResolverStore,
     not_configured_sources,
@@ -23,6 +27,8 @@ from necromancer_worker.resolver.fakes import (
 from necromancer_worker.resolver.inputs import PaperInput
 from necromancer_worker.resolver.models import (
     ArtifactKind,
+    ArtifactSource,
+    DiscoveryStep,
     PaperIdentity,
     PaperRecord,
     ResolutionResult,
@@ -215,3 +221,116 @@ def test_resolve_paper_updates_existing_paper_id_on_concept_doi_mismatch(tmp_pat
     assert len(store.authorships[queued_id]) == 1
     assert store.paper_text(queued_id) is not None
     assert store.artifacts[queued_id]
+
+
+def _make_pdf(*lines: str) -> bytes:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=600, height=250)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    font_ref = writer._add_object(font)
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+    )
+    ops = ["BT /F1 10 Tf 10 200 Td"]
+    for idx, line in enumerate(lines):
+        if idx > 0:
+            ops.append("0 -18 Td")
+        ops.append(f"({line}) Tj")
+    ops.append("ET")
+    stream = DecodedStreamObject()
+    stream.set_data(" ".join(ops).encode())
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_resolve_paper_pdf_with_github_under_data_availability_stores_code_and_data() -> None:
+    """Covers resolver R3.5, R8.1, R8.7, R9.3: GitHub repo under Data Availability resolves code."""
+    doi = "10.1234/journal.synthetic.01"
+    pdf_url = "https://journal.example.org/paper.pdf"
+    pdf_bytes = _make_pdf(
+        "Data Availability: All analysis scripts and dataset files are available at",
+        "https://github.com/synthetic-lab/demo-dataset-code.",
+        "Funding: Synthetic Grant.",
+    )
+    work = OpenAlexWork(
+        doi=doi,
+        arxiv_id=None,
+        openalex_id="W_SYNTH_1",
+        title="Synthetic Journal Paper",
+        publication_date=None,
+        publication_date_precision=None,
+        is_journal_date=False,
+        open_access_pdf_url=pdf_url,
+    )
+    sources = replace(
+        _empty_sources(),
+        openalex=FakeOpenAlex(works={doi: work}),
+        downloader=FakeDownloader(files={pdf_url: pdf_bytes}),
+    )
+    store = InMemoryResolverStore()
+    deps = _deps(sources, store)
+    out = resolve_paper(PaperInput(doi, None), deps)
+    assert out.result is ResolutionResult.RESOLVED
+    assert out.paper_id is not None
+    assert store.code_link_status[out.paper_id] is ResolutionResult.RESOLVED
+    stored = store.artifacts[out.paper_id]
+    assert {(a.kind, a.source, a.normalized_url, a.discovery_step) for a in stored} == {
+        (
+            ArtifactKind.CODE,
+            ArtifactSource.GITHUB,
+            "https://github.com/synthetic-lab/demo-dataset-code",
+            DiscoveryStep.DATA_AVAILABILITY_SECTION,
+        ),
+        (
+            ArtifactKind.DATA,
+            ArtifactSource.GITHUB,
+            "https://github.com/synthetic-lab/demo-dataset-code",
+            DiscoveryStep.DATA_AVAILABILITY_SECTION,
+        ),
+    }
+    second = resolve_paper(PaperInput(doi, None), deps)
+    assert second.paper_id == out.paper_id
+    assert len(store.artifacts[out.paper_id]) == 2
+
+
+def test_resolve_paper_pdf_with_dryad_only_under_data_availability_stays_data_only() -> None:
+    """Covers resolver R8.5, R9.3: non-code data hosts under Data Availability remain data-only."""
+    doi = "10.1234/journal.synthetic.02"
+    pdf_url = "https://journal.example.org/data-only.pdf"
+    pdf_bytes = _make_pdf(
+        "Data Availability: Raw files live at",
+        "https://datadryad.org/stash/dataset/doi:10.5061/dryad.synthetic456",
+        "and https://figshare.com/articles/dataset/demo/789.",
+        "Funding: Synthetic Grant.",
+    )
+    work = OpenAlexWork(
+        doi=doi,
+        arxiv_id=None,
+        openalex_id="W_SYNTH_2",
+        title="Synthetic Data-Only Paper",
+        publication_date=None,
+        publication_date_precision=None,
+        is_journal_date=False,
+        open_access_pdf_url=pdf_url,
+    )
+    sources = replace(
+        _empty_sources(),
+        openalex=FakeOpenAlex(works={doi: work}),
+        downloader=FakeDownloader(files={pdf_url: pdf_bytes}),
+    )
+    store = InMemoryResolverStore()
+    out = resolve_paper(PaperInput(doi, None), _deps(sources, store))
+    assert out.result is ResolutionResult.RESOLVED
+    assert out.paper_id is not None
+    assert store.code_link_status[out.paper_id] is ResolutionResult.CODE_LINK_NOT_FOUND
+    stored = store.artifacts[out.paper_id]
+    assert stored
+    assert all(a.kind is ArtifactKind.DATA for a in stored)

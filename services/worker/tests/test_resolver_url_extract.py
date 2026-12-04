@@ -61,6 +61,9 @@ from necromancer_worker.resolver.url_extract import has_valid_public_host, rejoi
         ("https://doi.org/10.5281/\nzenodo.123456", "https://doi.org/10.5281/zenodo.123456"),
         ("doi:10.5281/\nzenodo.123456", "doi:10.5281/zenodo.123456"),
         ("github\n.com/org/repo", "github.com/org/repo"),
+        ("https://gitlab\n.com/org/repo", "https://gitlab.com/org/repo"),
+        ("https://gitlab.com/org/\nrepo", "https://gitlab.com/org/repo"),
+        ("https://bitbucket\n.org/org/repo", "https://bitbucket.org/org/repo"),
         ("(see https://github\n.com/org/repo)", "(see https://github.com/org/repo)"),
     ],
 )

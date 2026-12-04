@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 _TRAILING_PUNCT: Final = ".,;:!?'\"*_)]}>"
 _URL_START_RE: Final = re.compile(
     r"(?:https?://[^\s<>\"'`\[\]{}()]*|"
-    r"(?<![A-Za-z0-9.@/-])(?:www\.)?github(?:\.com)?(?:/[^\s<>\"'`\[\]{}()]*)?)",
+    r"(?<![A-Za-z0-9.@/-])(?:www\.)?"
+    r"(?:github(?:\.com)?|gitlab(?:\.com)?|bitbucket(?:\.org)?)(?:/[^\s<>\"'`\[\]{}()]*)?)",
     re.IGNORECASE,
 )
 _LINE_BREAK_RE: Final = re.compile(r"[ \t]*\r?\n[ \t]*")
@@ -31,7 +32,9 @@ _BARE_DOI_WRAP_RE: Final = re.compile(
 _DOI_PREFIX_PATH_RE: Final = re.compile(r"^/10\.\d{4,9}/$")
 
 _PROSE_SLASH_WORDS: Final = frozenset({"and/or", "or/and", "yes/no", "either/or"})
-_KNOWN_HOST_STEMS: Final = frozenset({"github", "zenodo", "osf", "kaggle", "doi", "arxiv", "www"})
+_KNOWN_HOST_STEMS: Final = frozenset(
+    {"github", "gitlab", "bitbucket", "zenodo", "osf", "kaggle", "doi", "arxiv", "www"}
+)
 _COMMON_TLDS: Final = frozenset(
     {
         "academy",
@@ -211,7 +214,18 @@ def _is_incomplete_slash_prefix(host_part: str, path_part: str) -> bool:
     if path_part == "/":
         return True
     segments = [seg for seg in path_part.split("/") if seg]
-    if host in ("github.com", "www.github.com") and len(segments) == 1:
+    if (
+        host
+        in (
+            "github.com",
+            "www.github.com",
+            "gitlab.com",
+            "www.gitlab.com",
+            "bitbucket.org",
+            "www.bitbucket.org",
+        )
+        and len(segments) == 1
+    ):
         return True
     if host in ("zenodo.org", "www.zenodo.org") and path_part.lower() in ("/record/", "/records/"):
         return True
@@ -351,7 +365,13 @@ def rejoin_wrapped_urls(text: str) -> str:
     if not text:
         return text
     lower = text.lower()
-    if "://" not in lower and "github" not in lower and "10." not in lower:
+    if (
+        "://" not in lower
+        and "github" not in lower
+        and "gitlab" not in lower
+        and "bitbucket" not in lower
+        and "10." not in lower
+    ):
         return text
 
     out: list[str] = []

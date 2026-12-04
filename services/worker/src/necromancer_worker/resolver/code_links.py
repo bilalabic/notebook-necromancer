@@ -1,6 +1,6 @@
-"""Code link discovery: GitHub URL extraction and the discovery order.
+"""Code link discovery: recognized code-host URL extraction and the discovery order.
 
-Covers resolver R8.1 to R8.6. Text is data; only URL extraction is applied to it.
+Covers resolver R8.1 to R8.7. Text is data; only URL extraction is applied to it.
 """
 
 from __future__ import annotations
@@ -51,6 +51,50 @@ _RESERVED_OWNERS: Final = frozenset(
         "users",
     }
 )
+_GITLAB_RESERVED_OWNERS: Final = frozenset(
+    {
+        "about",
+        "admin",
+        "api",
+        "assets",
+        "dashboard",
+        "explore",
+        "groups",
+        "help",
+        "import",
+        "login",
+        "oauth",
+        "pricing",
+        "profile",
+        "projects",
+        "public",
+        "search",
+        "sign_in",
+        "sign_up",
+        "snippets",
+        "topics",
+        "uploads",
+        "users",
+    }
+)
+_BITBUCKET_RESERVED_OWNERS: Final = frozenset(
+    {
+        "about",
+        "account",
+        "blog",
+        "dashboard",
+        "enterprise",
+        "features",
+        "login",
+        "pricing",
+        "product",
+        "repo",
+        "site",
+        "snippets",
+        "support",
+        "workspaces",
+    }
+)
 
 _OWNER_RE: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 _REPO_RE: Final = re.compile(r"[A-Za-z0-9._-]+")
@@ -60,6 +104,21 @@ _URL_RE: Final = re.compile(
     re.IGNORECASE,
 )
 _PREFIX_RE: Final = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/", re.IGNORECASE)
+_CODE_HOST_URL_RE: Final = re.compile(
+    r"(?<![A-Za-z0-9.@/-])(?:https?://)?(?:www\.)?"
+    r"(github\.com|gitlab\.com|bitbucket\.org)/([^\s<>\"'()\[\]{}`]+)",
+    re.IGNORECASE,
+)
+_GITLAB_PREFIX_RE: Final = re.compile(r"^(?:https?://)?(?:www\.)?gitlab\.com/", re.IGNORECASE)
+_BITBUCKET_PREFIX_RE: Final = re.compile(r"^(?:https?://)?(?:www\.)?bitbucket\.org/", re.IGNORECASE)
+
+
+def _strip_repo_segment(raw: str) -> str | None:
+    repo = raw.removesuffix(".git") if raw.lower().endswith(".git") else raw
+    repo = repo.rstrip(_TRAILING_PUNCT)
+    if _REPO_RE.fullmatch(repo) is None or repo.strip(".") == "":
+        return None
+    return repo
 
 
 def normalize_repo_url(url: str) -> tuple[str, str | None] | None:
@@ -73,17 +132,84 @@ def normalize_repo_url(url: str) -> tuple[str, str | None] | None:
     parts = [part for part in rest.split("/") if part]
     if len(parts) < 2:
         return None
-    owner, repo = parts[0], parts[1]
+    owner, raw_repo = parts[0], parts[1]
     if _OWNER_RE.fullmatch(owner) is None or owner.lower() in _RESERVED_OWNERS:
         return None
-    repo = repo.removesuffix(".git") if repo.lower().endswith(".git") else repo
-    repo = repo.rstrip(_TRAILING_PUNCT)
-    if _REPO_RE.fullmatch(repo) is None or repo.strip(".") == "":
+    repo = _strip_repo_segment(raw_repo)
+    if repo is None:
         return None
     path: str | None = None
     if len(parts) >= 5 and parts[2].lower() in {"tree", "blob"}:
         path = "/".join(parts[4:])
     return f"https://github.com/{owner.lower()}/{repo.lower()}", path
+
+
+def _normalize_gitlab_repo_url(url: str) -> tuple[str, str | None] | None:
+    match = _GITLAB_PREFIX_RE.match(url.strip())
+    if match is None:
+        return None
+    rest = url.strip()[match.end() :]
+    rest = rest.split("#", 1)[0].split("?", 1)[0]
+    rest = rest.rstrip(_TRAILING_PUNCT)
+    parts = [part for part in rest.split("/") if part]
+    if len(parts) < 2:
+        return None
+    owner = parts[0]
+    if _OWNER_RE.fullmatch(owner) is None or owner.lower() in _GITLAB_RESERVED_OWNERS:
+        return None
+    path: str | None = None
+    if "-" in parts[2:]:
+        dash = parts.index("-", 2)
+        raw_segments = parts[:dash]
+        if dash + 3 < len(parts) and parts[dash + 1].lower() in {"tree", "blob"}:
+            path = "/".join(parts[dash + 3 :])
+    else:
+        raw_segments = parts[:2]
+        if len(parts) >= 5 and parts[2].lower() in {"tree", "blob"}:
+            path = "/".join(parts[4:])
+    cleaned: list[str] = [owner.lower()]
+    for idx, seg in enumerate(raw_segments[1:], start=1):
+        norm = _strip_repo_segment(seg) if idx == len(raw_segments) - 1 else seg
+        if norm is None or _REPO_RE.fullmatch(norm) is None or norm.strip(".") == "":
+            return None
+        cleaned.append(norm.lower())
+    return f"https://gitlab.com/{'/'.join(cleaned)}", path
+
+
+def _normalize_bitbucket_repo_url(url: str) -> tuple[str, str | None] | None:
+    match = _BITBUCKET_PREFIX_RE.match(url.strip())
+    if match is None:
+        return None
+    rest = url.strip()[match.end() :]
+    rest = rest.split("#", 1)[0].split("?", 1)[0]
+    rest = rest.rstrip(_TRAILING_PUNCT)
+    parts = [part for part in rest.split("/") if part]
+    if len(parts) < 2:
+        return None
+    owner, raw_repo = parts[0], parts[1]
+    if _OWNER_RE.fullmatch(owner) is None or owner.lower() in _BITBUCKET_RESERVED_OWNERS:
+        return None
+    repo = _strip_repo_segment(raw_repo)
+    if repo is None:
+        return None
+    path: str | None = None
+    if len(parts) >= 5 and parts[2].lower() in {"src", "raw"}:
+        path = "/".join(parts[4:])
+    return f"https://bitbucket.org/{owner.lower()}/{repo.lower()}", path
+
+
+def normalize_code_repo_url(url: str) -> tuple[ArtifactSource, str, str | None] | None:
+    """Normalize a repository URL on a recognized code host, or return None for non-repo URLs."""
+    github = normalize_repo_url(url)
+    if github is not None:
+        return ArtifactSource.GITHUB, github[0], github[1]
+    gitlab = _normalize_gitlab_repo_url(url)
+    if gitlab is not None:
+        return ArtifactSource.OTHER, gitlab[0], gitlab[1]
+    bitbucket = _normalize_bitbucket_repo_url(url)
+    if bitbucket is not None:
+        return ArtifactSource.OTHER, bitbucket[0], bitbucket[1]
+    return None
 
 
 def extract_github_urls(text: str) -> list[str]:
@@ -99,13 +225,80 @@ def extract_github_urls(text: str) -> list[str]:
     return found
 
 
-_HEADING_RE: Final = re.compile(
+_HEADING_PREFIX: Final = (
     r"^[ \t]*(?:\\(?:sub)*section\*?\{|\\paragraph\*?\{|#{1,6}[ \t]*|\*\*)?[ \t]*"
-    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?code[ \t]+availability\b"
-    r"(?:(?:[ \t]+statement)?[ \t]*[*}\]]*[ \t]*:[ \t]*[*}\]]*|[^\n]*$)",
+    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?"
+)
+_DASHES: Final = "-\u2013\u2014"
+_HEADING_SUFFIX: Final = (
+    rf"(?:[ \t]*[*}}\]]*[ \t]*(?:[:.][ \t]*[*}}\]]*|[ \t]*[{_DASHES}][ \t]+)"
+    r"|[ \t]*[*}\]]+[ \t]*"
+    r"|[ \t]*[*}\]]*[ \t]*$)"
+)
+_CODE_AVAILABILITY_TITLE: Final = (
+    r"(?:"
+    r"(?:code|software)(?:[ \t]+(?:and|&|/)[ \t]+(?:data|materials?))?[ \t]+availability"
+    r"|(?:data|materials?)[ \t]+(?:and|&|/)[ \t]+(?:code|software)[ \t]+availability"
+    r"|availability[ \t]+of[ \t]+(?:(?:data|materials?)[ \t]+(?:and|&|/)[ \t]+)?"
+    r"(?:code|software)(?:[ \t]+(?:and|&|/)[ \t]+(?:data|materials?))?"
+    r")(?:[ \t]+statement)?\b"
+)
+_HEADING_RE: Final = re.compile(
+    rf"(?:{_HEADING_PREFIX}{_CODE_AVAILABILITY_TITLE}{_HEADING_SUFFIX}"
+    rf"|(?<=[ \t]){_CODE_AVAILABILITY_TITLE}[ \t]*[*}}\]]*[ \t]*:[ \t]*[*}}\]]*)",
     re.IGNORECASE | re.MULTILINE,
 )
-_SECTION_END_RE: Final = re.compile(r"\\(?:sub)*section\b|\\paragraph\b|^#{1,6}[ \t]", re.MULTILINE)
+_FALLBACK_MULTIWORD_TITLE: Final = (
+    r"(?:"
+    r"data(?:[ \t]+(?:and|&|/)[ \t]+materials?)?[ \t]+availability"
+    r"|materials?[ \t]+(?:and|&|/)[ \t]+data[ \t]+availability"
+    r"|availability[ \t]+of[ \t]+(?:supporting[ \t]+)?(?:data|materials?)"
+    r"(?:[ \t]+(?:and|&|/)[ \t]+(?:data|materials?))?"
+    r"|(?:supplementary|supporting)[ \t]+(?:information|materials?|data|files?)"
+    r")(?:[ \t]+statement)?\b"
+)
+_BARE_AVAILABILITY_LINE: Final = (
+    r"^[ \t]*(?:"
+    r"(?:\\(?:sub)*section\*?\{|\\paragraph\*?\{|#{1,6}[ \t]*|\*\*)[ \t]*"
+    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?availability(?:[ \t]+statement)?\b"
+    r"[ \t]*[*}\]]*[ \t]*(?:[:.][ \t]*[*}\]]*|$)"
+    r"|(?:\d+(?:\.\d+)*\.?[ \t]+)?availability(?:[ \t]+statement)?\b"
+    r"(?:[ \t]*:[ \t]*|[ \t]*$)"
+    r")"
+)
+_FALLBACK_HEADING_RE: Final = re.compile(
+    rf"(?:{_HEADING_PREFIX}{_FALLBACK_MULTIWORD_TITLE}{_HEADING_SUFFIX}"
+    rf"|{_BARE_AVAILABILITY_LINE}"
+    rf"|(?<=[ \t])data[ \t]+availability(?:[ \t]+statement)?\b[ \t]*[*}}\]]*[ \t]*:[ \t]*[*}}\]]*)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_SECTION_END_RE: Final = re.compile(
+    r"\\(?:sub)*section\b|\\paragraph\b|^#{1,6}[ \t]"
+    r"|^[ \t]*(?:\d+(?:\.\d+)*\.?[ \t]+)?"
+    r"(?:Abstract|ABSTRACT|Introduction|INTRODUCTION|Background|BACKGROUND|"
+    r"Methods|METHODS|Materials and [Mm]ethods|MATERIALS AND METHODS|"
+    r"Results|RESULTS|Discussion|DISCUSSION|Conclusions?|CONCLUSIONS?|"
+    r"References|REFERENCES|Bibliography|BIBLIOGRAPHY|"
+    r"Acknowledg(?:e)?ments?|ACKNOWLEDG(?:E)?MENTS?|"
+    r"Author [Cc]ontributions?|AUTHOR CONTRIBUTIONS?|"
+    r"Ethics [Ss]tatement|ETHICS STATEMENT|Funding|FUNDING|"
+    r"Competing [Ii]nterests?|COMPETING INTERESTS?|"
+    r"Conflicts? of [Ii]nterest|CONFLICTS? OF INTEREST|"
+    r"Declarations?|DECLARATIONS?|"
+    r"(?:Code|CODE|Software|SOFTWARE|Data|DATA)"
+    r"(?:[ \t]+(?:and|AND|&|/)[ \t]+(?:Code|CODE|Data|DATA|Materials?|MATERIALS?))?"
+    r"[ \t]+(?:Availability|AVAILABILITY)(?:[ \t]+(?:Statement|STATEMENT))?)[ \t]*$"
+    r"|^[ \t]*(?:Funding|FUNDING|Competing [Ii]nterests?|COMPETING INTERESTS?|"
+    r"Conflicts? of [Ii]nterest|CONFLICTS? OF INTEREST|Copyright|COPYRIGHT|"
+    r"Citation|CITATION|Editor|EDITOR|Received|RECEIVED|Accepted|ACCEPTED|"
+    r"Published|PUBLISHED|Author [Cc]ontributions?|AUTHOR CONTRIBUTIONS?|"
+    r"Acknowledg(?:e)?ments?|ACKNOWLEDG(?:E)?MENTS?|"
+    r"Ethics [Ss]tatement|ETHICS STATEMENT|"
+    r"(?:Code|CODE|Software|SOFTWARE|Data|DATA)"
+    r"(?:[ \t]+(?:and|AND|&|/)[ \t]+(?:Code|CODE|Data|DATA|Materials?|MATERIALS?))?"
+    r"[ \t]+(?:Availability|AVAILABILITY)(?:[ \t]+(?:Statement|STATEMENT))?)[ \t]*:",
+    re.MULTILINE,
+)
 _SECTION_MAX_CHARS: Final = 2000
 _ZENODO_DOI_RE: Final = re.compile(r"^10\.5281/zenodo\.(\d+)$", re.IGNORECASE)
 _ZENODO_URL_RE: Final = re.compile(
@@ -113,27 +306,33 @@ _ZENODO_URL_RE: Final = re.compile(
 )
 
 
-def _github_urls_in(text: str) -> list[str]:
-    """GitHub URLs found in text, in order, keeping any path inside the repository."""
-    return ["https://github.com/" + m.group(1) for m in _URL_RE.finditer(rejoin_wrapped_urls(text))]
+def _code_repo_urls_in(text: str) -> list[str]:
+    """Recognized code-host URLs found in text, in order, keeping any path inside the repo."""
+    return [
+        f"https://{m.group(1).lower()}/{m.group(2)}"
+        for m in _CODE_HOST_URL_RE.finditer(rejoin_wrapped_urls(text))
+    ]
 
 
-def _github_artifacts(urls: list[str], step: DiscoveryStep) -> list[ArtifactRecord]:
+def _code_repo_artifacts(urls: list[str], step: DiscoveryStep) -> list[ArtifactRecord]:
     out: list[ArtifactRecord] = []
     seen: set[str] = set()
     for raw in urls:
-        normalized = normalize_repo_url(raw)
-        if normalized is None or normalized[0] in seen:
+        normalized = normalize_code_repo_url(raw)
+        if normalized is None:
             continue
-        seen.add(normalized[0])
+        source, normalized_url, repo_path = normalized
+        if normalized_url in seen:
+            continue
+        seen.add(normalized_url)
         out.append(
             ArtifactRecord(
                 kind=ArtifactKind.CODE,
-                source=ArtifactSource.GITHUB,
-                url=normalized[0],
-                normalized_url=normalized[0],
+                source=source,
+                url=normalized_url,
+                normalized_url=normalized_url,
                 discovery_step=step,
-                repo_path=normalized[1],
+                repo_path=repo_path,
             )
         )
     return out
@@ -160,15 +359,31 @@ def _dedupe(items: list[ArtifactRecord]) -> list[ArtifactRecord]:
     return out
 
 
+def extract_sections(text: str, heading_re: re.Pattern[str]) -> list[str]:
+    """Return bounded body slices after every heading match, stopping at the next section."""
+    sections: list[str] = []
+    for match in heading_re.finditer(text):
+        rest = text[match.end() :]
+        end = _SECTION_END_RE.search(rest)
+        section = rest[: end.start()] if end is not None else rest
+        sections.append(section[:_SECTION_MAX_CHARS])
+    return sections
+
+
 def code_availability_section(text: str) -> str | None:
     """The text of the first "code availability" section, or None when there is no heading."""
-    match = _HEADING_RE.search(text)
-    if match is None:
-        return None
-    rest = text[match.end() :]
-    end = _SECTION_END_RE.search(rest)
-    section = rest[: end.start()] if end is not None else rest
-    return section[:_SECTION_MAX_CHARS]
+    sections = extract_sections(text, _HEADING_RE)
+    return sections[0] if sections else None
+
+
+def code_availability_sections(text: str) -> list[str]:
+    """Texts of all explicit code/software availability sections, in document order."""
+    return extract_sections(text, _HEADING_RE)
+
+
+def fallback_availability_sections(text: str) -> list[str]:
+    """Texts of data availability, general availability, and supplementary sections."""
+    return extract_sections(text, _FALLBACK_HEADING_RE)
 
 
 def _zenodo_id(identifier: str) -> str | None:
@@ -191,9 +406,9 @@ def _from_datacite(doi: str, s: Sources) -> tuple[list[ArtifactRecord], SourceUn
     outage: SourceUnavailable | None = None
     for rel in relations:
         is_software = (rel.resource_type or "").lower() == "software"
-        github = _github_artifacts(_github_urls_in(rel.related_identifier), step)
-        if github:
-            found.extend(github)
+        repos_direct = _code_repo_artifacts(_code_repo_urls_in(rel.related_identifier), step)
+        if repos_direct:
+            found.extend(repos_direct)
             continue
         zenodo_id = _zenodo_id(rel.related_identifier)
         if zenodo_id is None:
@@ -207,10 +422,10 @@ def _from_datacite(doi: str, s: Sources) -> tuple[list[ArtifactRecord], SourceUn
             continue
         repos: list[str] = []
         for related in record.related_identifiers:
-            repos.extend(_github_urls_in(related))
-        repo_artifacts = _github_artifacts(repos, step)
+            repos.extend(_code_repo_urls_in(related))
+        repo_artifacts = _code_repo_artifacts(repos, step)
         if is_software or repo_artifacts:
-            # A Zenodo release made from GitHub: store both (R8.3).
+            # A Zenodo release made from a code repository: store both (R8.3).
             found.append(_zenodo_artifact(record.record_id or zenodo_id, step))
             found.extend(repo_artifacts)
     return _dedupe(found), outage
@@ -223,9 +438,9 @@ def _from_crossref(doi: str, s: Sources) -> tuple[list[ArtifactRecord], SourceUn
     if isinstance(work, NotFound):
         return [], None
     urls: list[str] = []
-    for url in (*work.relation_urls, *work.link_urls):
-        urls.extend(_github_urls_in(url))
-    return _github_artifacts(urls, DiscoveryStep.CROSSREF), None
+    for url in (*work.relation_urls, *work.link_urls, *work.dataset_urls, *work.supplementary_urls):
+        urls.extend(_code_repo_urls_in(url))
+    return _code_repo_artifacts(urls, DiscoveryStep.CROSSREF), None
 
 
 def find_code_links(
@@ -234,12 +449,14 @@ def find_code_links(
     """Try the code link discovery order and stop at the first step with a URL (R8.1).
 
     Step 1 scans the whole text when it is the arXiv text (the paper has an arXiv ID). Text of a
-    paper without arXiv source is PDF text, which only feeds step 4, the code availability
-    section (R8.7). Returns ``CODE_LINK_NOT_FOUND`` when no step yields a URL, or the first
-    ``SourceUnavailable`` when a step was down and no later step found a URL (R8.5, R8.6).
+    paper without arXiv source is PDF text, which checks explicit code availability sections first
+    (R8.7), then falls back to data availability, general availability, and supplementary sections
+    for repository URLs on recognized code hosts. Returns ``CODE_LINK_NOT_FOUND`` when no step
+    yields a URL, or the first ``SourceUnavailable`` when a step was down and no later step found
+    a URL (R8.5, R8.6).
     """
     if text and meta.identity.arxiv_id is not None:
-        found = _github_artifacts(_github_urls_in(text), DiscoveryStep.ARXIV_TEXT)
+        found = _code_repo_artifacts(_code_repo_urls_in(text), DiscoveryStep.ARXIV_TEXT)
         if found:
             return found
 
@@ -255,9 +472,26 @@ def find_code_links(
             return found
         outage = outage or down
 
-    section = code_availability_section(text) if text else None
-    if section:
-        found = _github_artifacts(_github_urls_in(section), DiscoveryStep.CODE_AVAILABILITY_SECTION)
+    if text:
+        code_urls: list[str] = []
+        for section in code_availability_sections(text):
+            code_urls.extend(_code_repo_urls_in(section))
+        found = _code_repo_artifacts(code_urls, DiscoveryStep.CODE_AVAILABILITY_SECTION)
+        if found:
+            return found
+
+        fallback_urls: list[str] = []
+        for section in fallback_availability_sections(text):
+            fallback_urls.extend(_code_repo_urls_in(section))
+        found = _code_repo_artifacts(fallback_urls, DiscoveryStep.DATA_AVAILABILITY_SECTION)
+        if found:
+            return found
+
+    if meta.supplementary_urls:
+        supp_urls: list[str] = []
+        for url in meta.supplementary_urls:
+            supp_urls.extend(_code_repo_urls_in(url))
+        found = _code_repo_artifacts(supp_urls, DiscoveryStep.OPENALEX)
         if found:
             return found
 
