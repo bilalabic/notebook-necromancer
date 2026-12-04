@@ -18,10 +18,11 @@ from necromancer_worker.core.clock import FakeClock
 from necromancer_worker.core.db import DbConfigError, DbRole
 from necromancer_worker.core.settings import WorkerSettings
 from necromancer_worker.core.stage import ErrorClass, StageContext, StageFn, StageName, StageResult
-from necromancer_worker.scheduler.registry import Registry
+from necromancer_worker.scheduler.registry import Registry, RegistryError
 from necromancer_worker.scheduler.types import CleanupTarget, JobKind, Pool
 from necromancer_worker.scheduler.wiring import load_wiring
 from necromancer_worker.verifier import wiring as verifier_wiring
+from necromancer_worker.verifier.adapters import RegistryFindingSink, SinkUnavailable
 from necromancer_worker.verifier.config import VerifierSettings
 from necromancer_worker.verifier.ports import StoredPaperText, VerifierDeps
 from necromancer_worker.verifier.stage import figures_prefix
@@ -198,11 +199,33 @@ def test_wire_with_no_verifier_dsn_succeeds_and_handler_fails_as_infrastructure(
 
 
 def test_critical_cells_factory_reads_code_pulse_dsn_not_verifier_dsn() -> None:
-    """Covers verifier R5.1: critical_cells is registered as a lazy callable using CODE_PULSE."""
-    registry = Registry()
-    wire(registry, {})
+    """Covers verifier R5.1. critical_cells receives a lazy callable and reads no verifier DSN."""
+    registered: list[object] = []
+
+    class _SpyRegistry(Registry):
+        def critical_cells(self, factory: Any) -> None:
+            registered.append(factory)
+            super().critical_cells(factory)
+
+    keys_read: list[str] = []
+
+    class _TrackingEnv(dict[str, str]):
+        def get(self, key: str, default: Any = None) -> Any:
+            keys_read.append(key)
+            return super().get(key, default)
+
+    registry = _SpyRegistry()
+    wire(registry, _TrackingEnv())
+
+    assert len(registered) == 1
+    assert callable(registered[0])
+    assert not isinstance(registered[0], CriticalCellSource)
+    assert keys_read == []
+
     with pytest.raises(DbConfigError, match="NECRO_DB_URL_CODE_PULSE"):
         registry.get_critical_cells()
+    assert "NECRO_DB_URL_VERIFIER" not in keys_read
+    assert "NECRO_DB_URL_CODE_PULSE" in keys_read
 
 
 def test_build_deps_without_paper_texts_store_fails() -> None:
@@ -443,26 +466,48 @@ def test_cleanup_participant_missing_dsn_returns_failed_result() -> None:
 
 
 def test_build_deps_wires_registry_finding_sink_with_verifier_role() -> None:
-    """Covers verifier R10.4: build_deps binds RegistryFindingSink querying DbRole.VERIFIER."""
+    """Covers verifier R10.1. Finding sink is looked up per call with DbRole.VERIFIER."""
     dummy = _DummyConn()
-    seen_roles: list[DbRole] = []
+    lookups: list[DbRole] = []
+    cards: list[tuple[str, Mapping[str, object]]] = []
 
     class _RecordingSink:
         def add_finding(self, run_id: str, card: Mapping[str, object]) -> None:
-            return None
+            cards.append((run_id, dict(card)))
 
-    def make_sink(role: DbRole) -> _RecordingSink:
-        seen_roles.append(role)
-        return _RecordingSink()
+    class _SpyRegistry(Registry):
+        def get_finding_sink(self, role: DbRole) -> Any:
+            lookups.append(role)
+            return super().get_finding_sink(role)
 
-    registry = Registry()
-    registry.finding_sink(make_sink)
+    registry = _SpyRegistry()
     providers = VerifierProviders(
         connect_verifier=lambda _env: cast(Any, dummy),
         model=lambda _env: FakeModel(),
     )
     deps = build_deps(_ctx(), {}, registry, providers=providers)
-    deps.findings.add_finding("run-1", {"what_broke": "synthetic"})
-    assert seen_roles == [DbRole.VERIFIER]
+    assert isinstance(deps.findings, RegistryFindingSink)
+
+    # Unregistered sink maps RegistryError -> SinkUnavailable on each attempt.
+    with pytest.raises(SinkUnavailable):
+        deps.findings.add_finding("run-0", {"what_broke": "synthetic"})
+    assert lookups == [DbRole.VERIFIER]
+
+    # Once registered, every add_finding call looks up the sink for DbRole.VERIFIER.
+    registry.finding_sink(lambda _role: _RecordingSink())
+    deps.findings.add_finding("run-1", {"what_broke": "first"})
+    deps.findings.add_finding("run-2", {"what_broke": "second"})
+    assert lookups == [DbRole.VERIFIER, DbRole.VERIFIER, DbRole.VERIFIER]
+    assert cards == [
+        ("run-1", {"what_broke": "first"}),
+        ("run-2", {"what_broke": "second"}),
+    ]
     verifier_wiring.close_deps(deps)
     assert dummy.closed is True
+
+    # Confirm RegistryError directly propagates as SinkUnavailable.
+    empty = Registry()
+    with pytest.raises(RegistryError):
+        empty.get_finding_sink(DbRole.VERIFIER)
+    with pytest.raises(SinkUnavailable):
+        RegistryFindingSink(empty).add_finding("run-3", {"what_broke": "missing"})
