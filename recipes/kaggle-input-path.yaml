@@ -1,0 +1,14 @@
+id: kaggle-input-path
+signature:
+  exception: FileNotFoundError
+  message: "[Errno <num>] No such file or directory: '<path>'"
+  package: unknown
+fix:
+  kind: platform-lock-in
+  description: >-
+    Kaggle only: the /kaggle/input directory does not exist outside Kaggle. Point the path at
+    the same relative location under the run's data directory.
+  before: '"/kaggle/input/$rest"'
+  after: '"/data/$rest"'
+verified_count: 0
+status: library

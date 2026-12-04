@@ -127,3 +127,33 @@ critical-cell honesty rule, or failing tests or CI; everything else is listed he
   scheduler-events land. Re-run them then.
 - The host-string scan checks string constants only; hosts built by concatenation or f-strings
   are not caught.
+
+## repair-loop (part 1)
+
+- Rule 1 is not enforced against the repair agent: the prompt and the gate do not forbid inventing
+  data, `np.random` or inline DataFrames in place of a read, or re-pointing a read to another URL.
+- Agent dependency edits are unrestricted (direct URLs, `git+`, `--index-url`) and `check_literals`
+  exempts whole dependency files; restrict agent edits to `name[extras]<specifier>` lines.
+- `rules_env` tries releases after the publication cutoff (after the in-cutoff ones, R6.1) while
+  `product.md` says never newer: confirm the intent and record it in the report text.
+- `guard_env.check` is not called anywhere yet; the part 2 entry point must run it before any
+  connection or provider is created.
+- `model_calls` text of confidential runs persists until the R19 deletion job; `clear_text` and
+  `delete_run_records` have no caller in part 1.
+- `_CumulativeTrials._merged` (loop.py) uses `bundle.dependencies or accepted.dependencies`: a later
+  round that legitimately empties the dependency list is ignored.
+- Run the DB-backed tests that verify skips when no database is configured.
+- The `kaggle-input-path` recipe rewrites to `/data/$rest` without checking the file exists; add a
+  test that the rewrite cannot hide a `data_missing`. It also matches only a `FileNotFoundError`
+  raised directly, not one raised inside pandas or numpy.
+- `MemoryRepairStore.finish_run` (`repair/testing.py`) lacks the `data_missing` guard that
+  `PgRepairStore` and the migration trigger now have.
+- `LimitHit` has no value for the quota stop or "nothing left to try" (both use `limit_hit=None`);
+  `CodeRuleResult.hint` cannot reach the agent (`RoundState` has no hint field); `CellSource` has no
+  cell-dependency list.
+- `openai_provider` remembers `function_call` batches in a bounded provider-side map because
+  `Message` has no tool-calls field; a durable fix needs a field in `model/types.py`. Reasoning
+  items are not echoed.
+- `design.md`'s `repair_runs` table does not list `error_class`, `not_before`, `fix_attempt_ids`.
+- Part 2 wiring: build `LearningDeps(PayloadJobVerdicts(), ...)`, `run_cli("repairing", ...)` and
+  fill `RepairDeps.files`, `data_files` and `retry_after_could_not_check` from the production ports.

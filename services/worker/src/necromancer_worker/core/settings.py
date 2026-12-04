@@ -137,6 +137,7 @@ class BlobStoreSettings:
     s3_region: str | None
     s3_access_key_id: Secret | None
     s3_secret_access_key: Secret | None
+    s3_addressing_style: Literal["path", "virtual"] = "path"
 
     @classmethod
     def from_env(cls, name: str, env: Mapping[str, str]) -> BlobStoreSettings:
@@ -154,6 +155,13 @@ class BlobStoreSettings:
         root = Path(env_str(env, prefix + "ROOT", f".data/blobs/{name}"))
         if backend == "fs":
             return cls(name, backend, root, None, None, None, None, None)
+        style_value = env_str(env, prefix + "S3_ADDRESSING_STYLE", "path").lower()
+        if style_value == "path":
+            style: Literal["path", "virtual"] = "path"
+        elif style_value == "virtual":
+            style = "virtual"
+        else:
+            raise SettingsError(f"{prefix}S3_ADDRESSING_STYLE must be 'path' or 'virtual'")
         return cls(
             name=name,
             backend=backend,
@@ -163,6 +171,7 @@ class BlobStoreSettings:
             s3_region=env_str(env, prefix + "S3_REGION"),
             s3_access_key_id=env_secret(env, prefix + "S3_ACCESS_KEY_ID"),
             s3_secret_access_key=env_secret(env, prefix + "S3_SECRET_ACCESS_KEY"),
+            s3_addressing_style=style,
         )
 
     def secrets(self) -> list[Secret]:

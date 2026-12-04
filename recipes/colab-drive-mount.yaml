@@ -1,0 +1,17 @@
+id: colab-drive-mount
+signature:
+  exception: ModuleNotFoundError
+  message: "No module named 'google.colab'"
+  package: google
+fix:
+  kind: platform-lock-in
+  description: >-
+    Colab only: the google.colab import and drive.mount call cannot run outside Colab. Remove
+    the import and the mount call; the data the cell mounted is pre-downloaded by the engine
+    into the run's data directory.
+  before: |-
+    from google.colab import drive
+    drive.mount($x)
+  after: pass
+verified_count: 0
+status: library
