@@ -343,7 +343,7 @@ def test_no_finding_sink_is_requested(tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 class FakeSink:
-    def write(self, card: Mapping[str, object]) -> None:
+    def add_finding(self, run_id: str, card: Mapping[str, object]) -> None:
         return None
 
 

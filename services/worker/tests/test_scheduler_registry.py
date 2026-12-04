@@ -8,7 +8,7 @@ import sys
 import textwrap
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -44,9 +44,10 @@ _RUN_KINDS = (JobKind.LINK_PULSE, JobKind.CODE_PULSE, JobKind.FULL_REPLICATION)
 class _Sink:
     def __init__(self, role: DbRole) -> None:
         self.role = role
+        self.added: list[tuple[str, object]] = []
 
-    def write(self, card: object) -> None:
-        return None
+    def add_finding(self, run_id: str, card: object) -> None:
+        self.added.append((run_id, card))
 
 
 class _Enqueuer:
@@ -260,6 +261,18 @@ def test_finding_sink_unset_raises_and_is_built_once_per_role() -> None:
     other = registry.get_finding_sink(DbRole.LINK_PULSE)
     assert other is not first
     assert built == [DbRole.CODE_PULSE, DbRole.LINK_PULSE]
+    assert cast("_Sink", first).role is DbRole.CODE_PULSE
+    assert cast("_Sink", other).role is DbRole.LINK_PULSE
+
+
+def test_finding_sink_receives_run_id_and_card() -> None:
+    """Covers scheduler-events R14.1: the factory gets the caller's role and add_finding runs."""
+    registry = Registry()
+    registry.finding_sink(_Sink)
+    sink: Any = registry.get_finding_sink(DbRole.REPORTER)
+    sink.add_finding("run-1", {"card": "summary"})
+    assert sink.role is DbRole.REPORTER
+    assert sink.added == [("run-1", {"card": "summary"})]
 
 
 def test_critical_cells_default_and_registered() -> None:
@@ -460,3 +473,29 @@ def test_load_wiring_rejects_module_without_wire(fake_root: str, tmp_path: Path)
     _write(root / "reports" / "wiring.py", "VALUE = 1\n")
     with pytest.raises(RegistryError):
         wiring.load_wiring(Registry(), {})
+
+
+def test_no_scheduler_module_implements_critical_cell_source() -> None:
+    """Covers scheduler-events R23.1: only the verifier ships a CriticalCellSource.
+
+    The scheduler holds the ``NoCriticalCells`` default in ``registry.py`` and reads the source
+    through ``registry.get_critical_cells()``; no other class under ``scheduler/`` defines a
+    ``critical_cells(run_id)`` method (``Registry.critical_cells(factory)`` only registers), and
+    there is no ``adapters/critical_cells.py``.
+    """
+    root = Path(registry_module.__file__).parent
+    assert not (root / "adapters" / "critical_cells.py").exists()
+    offenders: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef) or node.name == "NoCriticalCells":
+                continue
+            if any(
+                isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)
+                and item.name == "critical_cells"
+                and any(arg.arg == "run_id" for arg in item.args.args)
+                for item in node.body
+            ):
+                offenders.append(f"{path.name}:{node.name}")
+    assert offenders == []

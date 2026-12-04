@@ -312,8 +312,8 @@ class CleanupResult:
 class CardSink(Protocol):
     """Receives report cards; the reports FindingSink satisfies it."""
 
-    def write(self, card: Mapping[str, JsonValue]) -> None:
-        """Write one card shaped like CARD_SCHEMA."""
+    def add_finding(self, run_id: str, card: Mapping[str, JsonValue]) -> None:
+        """Add one card shaped like CARD_SCHEMA to the run's report."""
         ...
 
 

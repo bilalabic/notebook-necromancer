@@ -26,12 +26,12 @@ from necromancer_worker.code_pulse.ports import (
     RunLevelWriter,
 )
 from necromancer_worker.core.migrate import allow_set_role, apply_migrations, fresh_database
-from necromancer_worker.scheduler.adapters.critical_cells import NoCriticalCells
 from necromancer_worker.scheduler.adapters.paper_store import PgPaperStore
 from necromancer_worker.scheduler.adapters.run_level_writer import (
     PgRunLevelWriter,
     RunNotFoundError,
 )
+from necromancer_worker.scheduler.registry import NoCriticalCells
 
 Conn = psycopg.Connection[Any]
 

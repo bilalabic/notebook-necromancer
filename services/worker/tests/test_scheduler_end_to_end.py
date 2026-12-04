@@ -190,7 +190,8 @@ class FakeSink:
         self._cards = cards
         self._lock = lock
 
-    def write(self, card: Mapping[str, JsonValue]) -> None:
+    def add_finding(self, run_id: str, card: Mapping[str, JsonValue]) -> None:
+        del run_id
         with self._lock:
             self._cards.append(dict(card))
 
@@ -417,8 +418,8 @@ class Engine:
             return StageResult("completed", details={"fix_rejected": False})
         if stage == "reported":
             # The report JSON is stored and one card goes to the finding sink.
-            self.registry.get_finding_sink(DbRole.REPORTER).write(
-                {"run_id": ctx.run_id, "card": "summary"}
+            self.registry.get_finding_sink(DbRole.REPORTER).add_finding(
+                ctx.run_id, {"run_id": ctx.run_id, "card": "summary"}
             )
             self.report.mark_ready(ctx.run_id)
         return StageResult("completed")

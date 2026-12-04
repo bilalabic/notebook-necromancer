@@ -48,7 +48,7 @@ Pools other than `general` never write run state. They run their stage and call 
 | `registry.py` | `Registry`: stage, job and cleanup factories per pool, providers (`finding_sink`, `link_checker`, `critical_cells`, `report_status`), follow-up enqueuer; readiness | R14.1, X1 |
 | `wiring/__init__.py`, `wiring/resolver.py`, `wiring/code_pulse.py` | Discovery of `<subpackage>.wiring`; resolver and code-pulse wiring | W2 |
 | `adapters/target_reader.py` | `PgTargetReader` (resolver's `TargetReader`) | R9.3, W2 |
-| `adapters/paper_store.py`, `adapters/code_source.py`, `adapters/run_level_writer.py`, `adapters/critical_cells.py` | code-pulse ports | R4.6, R16.3, R19, W2 |
+| `adapters/paper_store.py`, `adapters/code_source.py`, `adapters/run_level_writer.py` | code-pulse ports (the `CriticalCellSource` is the verifier's, registered through `registry.critical_cells`; the scheduler ships none, X1) | R4.6, R16.3, W2 |
 | `worker.py` | Worker loop, lease renewal thread, stop signal, heartbeat | R1.3, R14 |
 | `schedules.py` | `target_schedules` due computation, tick, first due after `resolve_target`, catch-up, `notify_digest` tick | R3.8, R9, R10, R22.4, R23.3 |
 | `target_check.py` | `target_check` handler | R3.6, R22.4 |
@@ -116,7 +116,7 @@ class CleanupResult:
     detail: str | None               # error type only, never data
 
 class CardSink(Protocol):            # reports' production FindingSink satisfies it (X2)
-    def write(self, card: Mapping[str, JsonValue]) -> None: ...   # one CARD_SCHEMA-shaped card
+    def add_finding(self, run_id: str, card: Mapping[str, JsonValue]) -> None: ...   # one CARD_SCHEMA-shaped card (reports' FindingSink signature)
 
 class FollowUpEnqueuer(Protocol):    # offered to verifier-pool handlers (R23.5)
     def notify(self, run_id: str | None) -> None: ...
@@ -352,7 +352,7 @@ Code-pulse wiring (`wiring/code_pulse.py`): builds code-pulse's ports and regist
 | `PaperStore` | `adapters/paper_store.PgPaperStore` over `public.papers` and `public.artifacts` as `necro_code_pulse` (resolver grants select and insert) |
 | `CodeSource` | `adapters/code_source.ResolverCodeSource` over resolver's `GitAdapter`, `SwhAdapter`, `KaggleAdapter`, `ColabAdapter`; commit history from a blobless clone through resolver's `GitRunner` (`git log --format=%H %cI`), newest first; an artifact URL `necro-intake://<intake_id>/code/` copies the objects under `intake/<intake_id>/code/` from store `main` into `dest` (current version, no commits, R16.3) |
 | `LinkChecker` | `registry.get_link_checker()` |
-| `CriticalCellSource` | `registry.get_critical_cells()` |
+| `CriticalCellSource` | `registry.get_critical_cells()`: the verifier's `PgCriticalCellSource` registered through `registry.critical_cells(factory)`; `NoCriticalCells` (defined in `registry.py`) when the verifier is not wired |
 | `PackageIndex` | `clients/pypi.PyPiClient.upload_time` |
 | `RunLevelWriter` | `adapters/run_level_writer.PgRunLevelWriter`: `UPDATE public.runs SET achieved_level = %s WHERE id = %s` as `necro_code_pulse`, the only grant on that column |
 | `FindingSink` (code-pulse's) | adapted from `registry.get_finding_sink(DbRole.CODE_PULSE)` |
@@ -527,7 +527,7 @@ Interface assumptions on other specs (their designs must match or say so):
 | R16 | `intake/*`, `engine.private_key_ready`, `adapters/code_source.py` | `test_scheduler_intake_signature.py` (Hypothesis), `test_scheduler_intake.py`, `test_scheduler_intake_http.py`, `test_scheduler_code_source.py` |
 | R17 | `claimability.py`, `engine.claim_job`, `public.enqueue_job` | `test_scheduler_claimability.py`, `test_scheduler_migration_enqueue.py` |
 | R18 | `levels.py`, `public.enqueue_job` | `test_scheduler_levels.py` |
-| R19 | `router.py`, `adapters/critical_cells.py` | `test_scheduler_follow_up.py`, `test_scheduler_end_to_end.py` |
+| R19 | `router.py`, `registry.py` (`NoCriticalCells` default) | `test_scheduler_follow_up.py`, `test_scheduler_end_to_end.py` |
 | R20 | `router.py`, `cleanup.py` | `test_scheduler_follow_up.py`, `test_scheduler_cleanup.py` |
 | R21 | `cleanup.py`, `logs.py` | `test_scheduler_cleanup.py`, `test_scheduler_logs.py` |
 | R22 | `levels.derive_confidential`, `public.enqueue_job`, `engine.enqueue_follow_up`, `schedules.py`, `target_check.py`, `ecosystem.py`, confidential triggers | `test_scheduler_levels.py` (Hypothesis), `test_scheduler_follow_up.py`, `test_scheduler_schedules.py`, `test_scheduler_migration_queue.py` |
