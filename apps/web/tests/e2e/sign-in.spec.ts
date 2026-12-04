@@ -269,4 +269,97 @@ test.describe("Covers web-panel R2: sign-in page, OAuth redirects and email link
     await expect(page.getByText("ORCID sign-in failed")).toBeVisible();
     expect(hasAuthCookie(await page.context().cookies())).toBe(false);
   });
+
+  test("password sign-in is collapsed by default, rejects wrong credentials neutrally, and redirects to /board by default (R2.2, R2.6)", async ({
+    page,
+  }) => {
+    const user = seedUserOf("other");
+
+    await page.goto("/sign-in");
+
+    const details = page.locator("details", { hasText: "Sign in with password" });
+    const summary = details.locator("summary");
+    await expect(summary).toBeVisible();
+    await expect(summary).toHaveText("Sign in with password");
+    expect(await details.evaluate((el: HTMLDetailsElement) => el.open)).toBe(false);
+
+    await expect(page.getByLabel("Account email")).toBeHidden();
+    await expect(page.getByLabel("Password")).toBeHidden();
+    await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+
+    // Expanding reveals email and password inputs plus submit button.
+    await summary.click();
+    expect(await details.evaluate((el: HTMLDetailsElement) => el.open)).toBe(true);
+
+    const emailInput = page.getByLabel("Account email");
+    const passwordInput = page.getByLabel("Password");
+    const submitButton = details.getByRole("button", { name: "Sign in", exact: true });
+    await expect(emailInput).toBeVisible();
+    await expect(passwordInput).toBeVisible();
+    await expect(submitButton).toBeVisible();
+
+    // Empty submission shows neutral error without creating a session.
+    await submitButton.click();
+    await expect(details.getByRole("alert")).toContainText("Invalid email or password.");
+    expect(hasAuthCookie(await page.context().cookies())).toBe(false);
+
+    // Wrong password for an existing account shows the same neutral error and creates no session.
+    await emailInput.fill(user.email);
+    await passwordInput.fill("wrong-synthetic-password-0000");
+    await expect(details.getByRole("alert")).toHaveCount(0);
+    await submitButton.click();
+    await expect(details.getByRole("alert")).toContainText("Invalid email or password.");
+    expect(hasAuthCookie(await page.context().cookies())).toBe(false);
+
+    // Valid password signs in and redirects to /board by default.
+    await passwordInput.fill(user.password);
+    await submitButton.click();
+    await page.waitForURL(/\/board(?:\?|$)/);
+    expect(hasAuthCookie(await page.context().cookies())).toBe(true);
+    await expect(page.getByRole("heading", { level: 1, name: "Your pulse board" })).toBeVisible();
+  });
+
+  test("password sign-in respects safe next path and rejects unsafe external next targets (R2.6)", async ({
+    browser,
+  }) => {
+    const user = seedUserOf("other");
+    const requestedPath = "/targets/new?query=10.5555%2Fpassword-return";
+
+    const nextContext = await browser.newContext();
+    try {
+      const nextPage = await nextContext.newPage();
+      await nextPage.goto(`/sign-in?next=${encodeURIComponent(requestedPath)}`);
+      const details = nextPage.locator("details", { hasText: "Sign in with password" });
+      await details.locator("summary").click();
+      await nextPage.getByLabel("Account email").fill(user.email);
+      await nextPage.getByLabel("Password").fill(user.password);
+      await details.getByRole("button", { name: "Sign in", exact: true }).click();
+
+      await nextPage.waitForURL(
+        (url) =>
+          url.pathname === "/targets/new" &&
+          url.searchParams.get("query") === "10.5555/password-return",
+      );
+      expect(hasAuthCookie(await nextContext.cookies())).toBe(true);
+    } finally {
+      await nextContext.close();
+    }
+
+    const unsafeContext = await browser.newContext();
+    try {
+      const unsafePage = await unsafeContext.newPage();
+      await unsafePage.goto(`/sign-in?next=${encodeURIComponent("https://evil.example/phish")}`);
+      const details = unsafePage.locator("details", { hasText: "Sign in with password" });
+      await details.locator("summary").click();
+      await unsafePage.getByLabel("Account email").fill(user.email);
+      await unsafePage.getByLabel("Password").fill(user.password);
+      await details.getByRole("button", { name: "Sign in", exact: true }).click();
+
+      await unsafePage.waitForURL(/\/board(?:\?|$)/);
+      expect(new URL(unsafePage.url()).hostname).not.toBe("evil.example");
+      expect(hasAuthCookie(await unsafeContext.cookies())).toBe(true);
+    } finally {
+      await unsafeContext.close();
+    }
+  });
 });

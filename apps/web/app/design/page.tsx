@@ -156,7 +156,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
         <Section
           id="tokens"
           title="Tokens and type"
-          intro="Graphite ground, one verdigris line, and a gold tag that appears nowhere else. Type is IBM Plex Sans with IBM Plex Mono for identifiers, paths, dates and code."
+          intro="Walnut ground, one verdigris line, and a gold tag that appears nowhere else. Type is Literata with Spline Sans Mono for identifiers, paths, dates and code."
         >
           <Table>
             <TableCaption>Colour tokens. Swatches use the token classes themselves.</TableCaption>
@@ -197,7 +197,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Searc
                 </li>
               ))}
               <li className="grid items-baseline gap-x-6 border-t border-rule pt-3 md:grid-cols-[13rem_minmax(0,1fr)_minmax(0,16rem)]">
-                <span className="text-sm text-ink-soft">Plex Mono</span>
+                <span className="text-sm text-ink-soft">Spline Sans Mono</span>
                 <code className="text-base">2021.0412-s42256-021-00325-y</code>
                 <span className="text-sm text-ink-soft">Accession numbers, DOIs, paths, dates</span>
               </li>

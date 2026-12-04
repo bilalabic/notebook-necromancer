@@ -324,6 +324,14 @@ def _summary_section(
         pairs.append(("Revision", summary.get("revision"), True))
     if _text_or_none(summary.get("revision_reason")):
         pairs.append(("Revision reason", summary.get("revision_reason"), False))
+    code_pulse = _mapping(summary.get("code_pulse"))
+    checked_at = _text_or_none(code_pulse.get("checked_at"))
+    if checked_at:
+        try:
+            checked_display = datetime.fromisoformat(checked_at).date().isoformat()
+        except ValueError:
+            checked_display = checked_at
+        pairs.append(("Latest code check", checked_display, True))
     return [_key_values(pairs, styles)]
 
 

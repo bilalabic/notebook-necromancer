@@ -22,7 +22,10 @@
       "properties": {
         "id": {"type": "string", "format": "uuid"},
         "type": {"type": "string", "enum": ["link_pulse", "code_pulse", "full_replication"]},
-        "outcome": {"type": "string", "enum": ["working", "repaired", "unrepairable", "data_missing"]},
+        "outcome": {
+          "type": ["string", "null"],
+          "enum": ["working", "repaired", "unrepairable", "data_missing", null]
+        },
         "reason_code": {"type": ["string", "null"]},
         "requested_level": {"type": "integer", "minimum": 0, "maximum": 3},
         "achieved_level": {"type": ["integer", "null"], "minimum": 0, "maximum": 3},
@@ -55,7 +58,10 @@
       "type": "object",
       "required": ["overall_status"],
       "properties": {
-        "overall_status": {"type": "string", "enum": ["working", "repairable", "unrepairable", "data_missing"]},
+        "overall_status": {
+          "type": ["string", "null"],
+          "enum": ["working", "repairable", "unrepairable", "data_missing", null]
+        },
         "reason_code": {"type": ["string", "null"]},
         "requested_level": {"type": "integer", "minimum": 0, "maximum": 3},
         "achieved_level": {"type": ["integer", "null"], "minimum": 0, "maximum": 3},
@@ -236,5 +242,35 @@
       "type": ["string", "null"],
       "format": "uuid"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "run": {
+            "type": "object",
+            "properties": {
+              "type": {"enum": ["code_pulse", "full_replication"]}
+            },
+            "required": ["type"]
+          }
+        },
+        "required": ["run"]
+      },
+      "then": {
+        "properties": {
+          "run": {
+            "properties": {
+              "outcome": {"type": "string"}
+            }
+          },
+          "summary": {
+            "properties": {
+              "overall_status": {"type": "string"}
+            }
+          }
+        }
+      }
+    }
+  ]
 }

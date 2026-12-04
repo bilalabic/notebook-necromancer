@@ -23,12 +23,14 @@ from necromancer_worker.reports.types import (
     FixStatus,
     LinkState,
     LinkView,
+    OverallStatus,
     PaperView,
     Priority,
     ReportInputs,
     RunOutcome,
     RunType,
     RunView,
+    StoredReport,
 )
 
 RUN = str(uuid.UUID(int=21))
@@ -239,6 +241,89 @@ def test_link_pulse_pdf_has_only_the_sections_in_the_report() -> None:
     assert "Environment" not in text
     assert "Result comparison" not in text
     assert text.index("https://example.org/b") < text.index("https://example.org/a")
+
+
+def test_link_pulse_without_outcome_renders_pdf_honestly() -> None:
+    """Covers reports R1.5, R14.1, R17.2: real link_pulse (outcome=None) renders cleanly."""
+    unchecked_run = RunView(
+        id=RUN,
+        paper_id=PAPER,
+        type=RunType.LINK_PULSE,
+        confidential=False,
+        requested_level=0,
+        outcome=None,
+        reason_code=None,
+        achieved_level=None,
+        started_at=WHEN,
+        ended_at=LATER,
+    )
+    unchecked_text = _text(
+        render_pdf(
+            _report(
+                unchecked_run,
+                links=(LinkView("https://example.org/code", "code", LinkState.ALIVE),),
+            )
+        )
+    )
+    assert "Not checked yet" in unchecked_text
+    assert "https://example.org/code" in unchecked_text
+    assert "Environment" not in unchecked_text
+    assert "Result comparison" not in unchecked_text
+    for label in FORBIDDEN_LABELS:
+        assert label not in unchecked_text
+
+    # Repeating a prior code_pulse includes the repeated status, reason code and code-check date.
+    prev = StoredReport(
+        id=str(uuid.UUID(int=29)),
+        run_id=str(uuid.UUID(int=28)),
+        paper_id=PAPER,
+        run_type=RunType.CODE_PULSE,
+        schema_version=1,
+        report={"summary": {"level_label": "Code runs"}},
+        confidential=False,
+        checked_at=WHEN,
+        overall_status=OverallStatus.REPAIRABLE,
+        reason_code="fix_tested",
+        public_label=PUBLIC_LABELS["repaired"],
+        achieved_level=1,
+    )
+    repeated = cast(
+        dict[str, Any],
+        build_report(
+            ReportInputs(
+                run=unchecked_run,
+                paper=PaperView(id=PAPER, title=TITLE),
+                links=(LinkView("https://example.org/data.csv", "data", LinkState.DEAD),),
+                findings=(),
+                environment=None,
+                claims=(),
+                previous=prev,
+            ),
+            SETTINGS,
+        ).report,
+    )
+    repeated_text = _text(render_pdf(repeated))
+    assert PUBLIC_LABELS["repaired"] in repeated_text
+    assert "fix_tested" in repeated_text
+    assert "Code runs" in repeated_text
+    assert "2030-01-02" in repeated_text
+
+    # Confidential link_pulse without outcome emits no public status labels.
+    conf_run = RunView(
+        id=RUN,
+        paper_id=PAPER,
+        type=RunType.LINK_PULSE,
+        confidential=True,
+        requested_level=0,
+        outcome=None,
+        reason_code=None,
+        achieved_level=None,
+        started_at=WHEN,
+        ended_at=LATER,
+    )
+    conf_text = _text(render_pdf(_report(conf_run)))
+    for label in PUBLIC_LABELS.values():
+        assert label not in conf_text
 
 
 def test_empty_sections_say_so() -> None:

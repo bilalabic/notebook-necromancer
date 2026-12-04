@@ -26,6 +26,15 @@ _FORBIDDEN_LABELS_DATA_MISSING = frozenset(
     ]
 )
 
+# Level labels that claim code executed or replicated (forbidden for an unchecked link_pulse).
+_CODE_EXECUTED_LEVEL_LABELS = frozenset(
+    [
+        "Code runs",
+        "Replicated on critical cells",
+        "Fully replicated",
+    ]
+)
+
 # Status text that must only appear on works_in_sandbox fixes (R4.2)
 _WORKS_IN_SANDBOX_TEXT = "tried in sandbox, works"
 
@@ -45,9 +54,31 @@ def validate_report(doc: dict[str, Any]) -> None:
     # Semantic checks that JSON Schema cannot express cleanly
     errors: list[str] = []
 
+    run = doc.get("run", {})
+    run_type = run.get("type") if isinstance(run, dict) else None
+
     # R9.4: data_missing status cannot have replicated/partial verdicts
     summary = doc.get("summary", {})
     overall_status = summary.get("overall_status")
+
+    # Honesty invariant (R1.5, R19.3): a link_pulse never carries a badge and, when no code check
+    # has run yet (overall_status is None), never claims code ran or is reproducible.
+    if run_type == "link_pulse":
+        if doc.get("badge") is not None:
+            errors.append("link_pulse report cannot carry badge data")
+        if overall_status is None:
+            public_label_val = summary.get("public_label")
+            if public_label_val is not None and public_label_val != "Not checked yet":
+                errors.append(
+                    "link_pulse report without overall_status cannot carry "
+                    f"public_label '{public_label_val}'"
+                )
+            level_label_val = summary.get("level_label")
+            if level_label_val in _CODE_EXECUTED_LEVEL_LABELS:
+                errors.append(
+                    "link_pulse report without overall_status cannot carry "
+                    f"level_label '{level_label_val}'"
+                )
 
     if overall_status == "data_missing":
         # Check for forbidden verdicts in result_comparison

@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { CircleAlertIcon, MailCheckIcon } from "lucide-react";
+import { ChevronDownIcon, CircleAlertIcon, MailCheckIcon } from "lucide-react";
 
 import {
   NEXT_COOKIE_NAME,
+  neutralPasswordSignInError,
+  resolvePasswordSignInNext,
+  validatePasswordCredentials,
   type SignInErrorCode,
 } from "@/app/sign-in/auth-redirect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -26,7 +29,7 @@ type SignInFormProps = {
   initialError: SignInErrorCode | null;
 };
 
-type BusyKind = "orcid" | "github" | "google" | "email" | null;
+type BusyKind = "orcid" | "github" | "google" | "email" | "password" | null;
 
 type ErrorNotice = {
   title: string;
@@ -67,10 +70,14 @@ export function SignInForm({ nextPath, initialError }: SignInFormProps) {
   const [notice, setNotice] = useState<ErrorNotice | null>(
     initialError ? ERROR_COPY[initialError] : null,
   );
+  const [passwordEmail, setPasswordEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   function handleOrcid() {
     setBusy("orcid");
     setNotice(null);
+    setPasswordError(null);
     storeNextCookie(nextPath);
     const target = nextPath
       ? `/auth/orcid/start?next=${encodeURIComponent(nextPath)}`
@@ -81,6 +88,7 @@ export function SignInForm({ nextPath, initialError }: SignInFormProps) {
   async function handleOAuth(provider: "github" | "google") {
     setBusy(provider);
     setNotice(null);
+    setPasswordError(null);
     storeNextCookie(nextPath);
     try {
       const supabase = createClient();
@@ -113,6 +121,7 @@ export function SignInForm({ nextPath, initialError }: SignInFormProps) {
 
     setBusy("email");
     setEmailProblem(null);
+    setPasswordError(null);
     setNotice(null);
     setEmailSentTo(null);
     storeNextCookie(nextPath);
@@ -139,6 +148,37 @@ export function SignInForm({ nextPath, initialError }: SignInFormProps) {
         description: "Try again in a moment or use another sign-in method.",
       });
     } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const validationError = validatePasswordCredentials(passwordEmail, password);
+    if (validationError) {
+      setPasswordError(validationError);
+      return;
+    }
+
+    setBusy("password");
+    setPasswordError(null);
+    setNotice(null);
+
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: passwordEmail.trim(),
+        password,
+      });
+      if (error || !data.session) {
+        setPasswordError(neutralPasswordSignInError());
+        setBusy(null);
+        return;
+      }
+      storeNextCookie(null);
+      window.location.assign(resolvePasswordSignInNext(nextPath));
+    } catch {
+      setPasswordError(neutralPasswordSignInError());
       setBusy(null);
     }
   }
@@ -234,6 +274,71 @@ export function SignInForm({ nextPath, initialError }: SignInFormProps) {
             </Alert>
           )}
         </form>
+
+        <details className="group border-t border-rule pt-4">
+          <summary className="flex list-none items-center justify-between gap-2 rounded-sm py-1 text-sm font-medium text-ink-soft transition-[color] hover:text-ink [&::-webkit-details-marker]:hidden">
+            <span>Sign in with password</span>
+            <ChevronDownIcon
+              aria-hidden="true"
+              className="size-4 shrink-0 transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none"
+            />
+          </summary>
+
+          <form
+            noValidate
+            onSubmit={(event) => void handlePasswordSubmit(event)}
+            className="mt-4 grid gap-3"
+          >
+            {passwordError && (
+              <Alert id="sign-in-password-error" variant="destructive">
+                <CircleAlertIcon aria-hidden="true" />
+                <AlertTitle>Sign-in failed</AlertTitle>
+                <AlertDescription>{passwordError}</AlertDescription>
+              </Alert>
+            )}
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="sign-in-password-email">Account email</Label>
+              <Input
+                id="sign-in-password-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                placeholder="researcher@example.edu"
+                value={passwordEmail}
+                onChange={(event) => {
+                  setPasswordEmail(event.target.value);
+                  if (passwordError) setPasswordError(null);
+                }}
+                aria-invalid={passwordError ? true : undefined}
+                aria-describedby={passwordError ? "sign-in-password-error" : undefined}
+                disabled={busy !== null}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="sign-in-password">Password</Label>
+              <Input
+                id="sign-in-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  if (passwordError) setPasswordError(null);
+                }}
+                aria-invalid={passwordError ? true : undefined}
+                aria-describedby={passwordError ? "sign-in-password-error" : undefined}
+                disabled={busy !== null}
+              />
+            </div>
+
+            <Button type="submit" variant="outline" className="w-full" disabled={busy !== null}>
+              {busy === "password" ? "Signing in..." : "Sign in"}
+            </Button>
+          </form>
+        </details>
       </CardContent>
     </Card>
   );
