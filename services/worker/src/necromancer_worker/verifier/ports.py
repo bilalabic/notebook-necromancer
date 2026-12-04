@@ -30,6 +30,7 @@ VerifierPurpose = Literal[
 ]
 
 ModelTier = Literal["extract", "repair"]
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high"]
 RefusalReason = Literal["quota_deferred", "key_unavailable", "provider_error", "invalid_json"]
 PaperTextKind = Literal["arxiv_source", "pdf", "submission_manuscript"]
 FixFileKind = Literal["notebook_cell", "code_file", "dependency_manifest"]
@@ -54,6 +55,8 @@ class Prompt:
     system: str
     user: str
     images: tuple[bytes, ...] = ()
+    max_output_tokens: int | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +74,7 @@ class ModelRefused:
     """The model call did not produce a usable reply."""
 
     reason: RefusalReason
+    truncated: bool = False
 
 
 @runtime_checkable

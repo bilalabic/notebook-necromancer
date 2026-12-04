@@ -14,7 +14,7 @@ from necromancer_worker.core.settings import SettingsError, env_int, env_str
 
 DEFAULT_REL_TOL = Decimal("0.01")
 DEFAULT_PARTIAL_FACTOR = Decimal(5)
-DEFAULT_MAX_TEXT_CHARS = 200_000
+DEFAULT_MAX_TEXT_CHARS = 24_000
 DEFAULT_MAX_CELL_SOURCE_CHARS = 60_000
 
 

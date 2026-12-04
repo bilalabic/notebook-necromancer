@@ -62,7 +62,11 @@ def assess_qualitative(
         "table_figure": claim.table_figure,
         "cell_output": text[: deps.settings.max_text_chars],
     }
-    prompt = Prompt(system=_SYSTEM_PROMPT, user=json.dumps(payload, ensure_ascii=False))
+    prompt = Prompt(
+        system=_SYSTEM_PROMPT,
+        user=json.dumps(payload, ensure_ascii=False),
+        reasoning_effort="low",
+    )
     judged = ask_verdict(ctx, claim, "qualitative_assessment", prompt, deps, tier="extract")
     return QualitativeOutcome(
         per_claim=judged.per_claim, rationale=judged.rationale, token_count=judged.token_count

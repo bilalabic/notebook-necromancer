@@ -17,7 +17,7 @@ def test_defaults() -> None:
     assert s.partial_factor == Decimal(5)
     assert s.partial_factor_numeric is None
     assert s.partial_factor_figure is None
-    assert s.max_text_chars == 200_000
+    assert s.max_text_chars == 24_000
     assert s.max_cell_source_chars == 60_000
 
 

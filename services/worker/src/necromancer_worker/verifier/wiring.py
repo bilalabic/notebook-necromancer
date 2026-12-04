@@ -153,6 +153,9 @@ def close_deps(deps: VerifierDeps) -> None:
             close_fn = getattr(conn, "close", None)
             if callable(close_fn):
                 close_fn()
+    close_model = getattr(deps.model, "close", None)
+    if callable(close_model):
+        close_model()
 
 
 def _counts_total(counts: CleanupCounts) -> int:

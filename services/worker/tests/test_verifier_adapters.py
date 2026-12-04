@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
+import tarfile
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -13,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import psycopg
 import pytest
 
@@ -20,6 +23,7 @@ from necromancer_worker.code_pulse.ports import CriticalCells, CriticalCellSourc
 from necromancer_worker.core.blobstore import MemoryBlobStore
 from necromancer_worker.core.clock import FakeClock
 from necromancer_worker.core.db import DbConfigError, DbRole
+from necromancer_worker.core.ids import content_hash
 from necromancer_worker.core.migrate import allow_set_role, apply_migrations, fresh_database
 from necromancer_worker.core.migrate import as_role as _as_role
 from necromancer_worker.core.settings import WorkerSettings
@@ -35,6 +39,7 @@ from necromancer_worker.model.facade import (
 from necromancer_worker.model.facade import (
     Prompt as FacadePrompt,
 )
+from necromancer_worker.model.openai_provider import OpenAIProvider
 from necromancer_worker.model.ports import ProviderResult
 from necromancer_worker.model.settings import ModelSettings
 from necromancer_worker.model.testing import (
@@ -66,6 +71,7 @@ from necromancer_worker.verifier.adapters import (
     parse_unified_diff,
 )
 from necromancer_worker.verifier.config import VerifierSettings
+from necromancer_worker.verifier.extraction import extract_claims
 from necromancer_worker.verifier.pg_store import PgVerifierStore
 from necromancer_worker.verifier.ports import (
     CellOutput,
@@ -92,10 +98,12 @@ from necromancer_worker.verifier.stage import run_verifying
 from necromancer_worker.verifier.testing import (
     FakeCells,
     FakeFindings,
+    FakeFixes,
     FakeModel,
     FakePaperTexts,
     FakeRunFacts,
     FakeRunOutputs,
+    InMemoryVerifierStore,
 )
 from necromancer_worker.verifier.types import (
     Claim,
@@ -408,6 +416,209 @@ def test_facade_model_works_with_real_model_facade_and_stores_metadata_only() ->
     assert row.key_project is KeyProject.PRIVATE
     assert row.prompt_text is None
     assert row.response_text is None
+
+
+def test_facade_model_forwards_output_budget_reasoning_and_truncated_flag() -> None:
+    """Covers verifier R1.1, R1.2: FacadeModel forwards max_output_tokens, reasoning, truncated."""
+    calls_store = MemoryModelCallStore()
+    provider = FakeProvider(
+        script=[
+            ProviderResult(
+                text='{"claims": [{"claim": "cut',
+                tool_calls=(),
+                input_tokens=500,
+                output_tokens=8192,
+                incomplete_reason="max_output_tokens",
+            )
+        ]
+    )
+    env = {
+        "OPENAI_MODEL_REPAIR": "fake-large",
+        "OPENAI_MODEL_EXTRACT": "fake-small",
+        "OPENAI_API_KEY_PUBLIC": "sk-synthetic-public-key",
+    }
+    settings = ModelSettings.from_env(env)
+    adapter = ModelAdapter(
+        settings,
+        {"openai": provider},
+        calls_store,
+        MemoryTokenCounterStore(),
+        FakeClock(NOW),
+        env,
+    )
+    model = FacadeModel(
+        ModelFacade(adapter),
+        model_ids={"extract": settings.model_small, "repair": settings.model_large},
+    )
+    schema: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {"claims": {"type": "array"}},
+        "required": ["claims"],
+    }
+    prompt = Prompt(
+        system="sys",
+        user="paper text",
+        max_output_tokens=8192,
+        reasoning_effort="low",
+    )
+    result = model(_ctx(confidential=False), "claim_extraction", schema, prompt)
+    assert result == ModelRefused("invalid_json", truncated=True)
+    (sent,) = provider.calls
+    assert sent.request.max_output_tokens == 8192
+    assert sent.request.reasoning_effort == "low"
+    assert len(calls_store.rows) == 1
+    assert calls_store.rows[0].output_tokens == 8192
+
+
+def test_end_to_end_extraction_with_openai_provider_recovers_from_truncation() -> None:
+    """Covers verifier R1.1, R1.2 and repair-loop R16.1: full mocked stack splits on truncation."""
+    sec_a = "Synthetic metric A reached 0.71 on fold one. " + ("alpha " * 350)
+    sec_b = "Synthetic metric B reached 0.89 on fold two. " + ("beta " * 350)
+    tex = (
+        "\\documentclass{article}\\begin{document}\n"
+        f"\\section{{First}}\n{sec_a}\n\n"
+        f"\\section{{Second}}\n{sec_b}\n"
+        "\\end{document}\n"
+    )
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+        raw_tex = tex.encode("utf-8")
+        info = tarfile.TarInfo(name="main.tex")
+        info.size = len(raw_tex)
+        archive.addfile(info, io.BytesIO(raw_tex))
+    archive_bytes = buf.getvalue()
+    stored = StoredPaperText(
+        kind="arxiv_source", sha256=content_hash(archive_bytes), data=archive_bytes
+    )
+
+    recorded_bodies: list[dict[str, Any]] = []
+    replies = [
+        (
+            "incomplete",
+            {"reason": "max_output_tokens"},
+            '{"claims": [{"claim": "truncated',
+            8192,
+        ),
+        (
+            "completed",
+            None,
+            json.dumps(
+                {
+                    "claims": [
+                        {
+                            "claim": "Metric A reached 0.71.",
+                            "value_text": "0.71",
+                            "unit": None,
+                            "table_figure": "Table 1",
+                            "kind": "numeric",
+                            "source_location": "First",
+                        }
+                    ]
+                }
+            ),
+            45,
+        ),
+        (
+            "completed",
+            None,
+            json.dumps(
+                {
+                    "claims": [
+                        {
+                            "claim": "Metric B reached 0.89.",
+                            "value_text": "0.89",
+                            "unit": None,
+                            "table_figure": "Table 2",
+                            "kind": "numeric",
+                            "source_location": "Second",
+                        }
+                    ]
+                }
+            ),
+            48,
+        ),
+    ]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        recorded_bodies.append(body)
+        status, incomplete_details, text, out_tok = replies.pop(0)
+        payload: dict[str, Any] = {
+            "id": "resp_synthetic",
+            "object": "response",
+            "created_at": 0,
+            "model": "fake-small",
+            "status": status,
+            "output": [
+                {
+                    "type": "message",
+                    "id": "msg_synthetic",
+                    "role": "assistant",
+                    "status": status,
+                    "content": [{"type": "output_text", "text": text, "annotations": []}],
+                }
+            ],
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": [],
+            "usage": {
+                "input_tokens": 200,
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens": out_tok,
+                "output_tokens_details": {"reasoning_tokens": 0},
+                "total_tokens": 200 + out_tok,
+            },
+        }
+        if incomplete_details is not None:
+            payload["incomplete_details"] = incomplete_details
+        return httpx2.Response(200, json=payload)
+
+    http_client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    calls_store = MemoryModelCallStore()
+    env = {
+        "OPENAI_MODEL_REPAIR": "fake-large",
+        "OPENAI_MODEL_EXTRACT": "fake-small",
+        "OPENAI_API_KEY_PUBLIC": "sk-synthetic-public-key",
+    }
+    settings = ModelSettings.from_env(env)
+    adapter = ModelAdapter(
+        settings,
+        {"openai": OpenAIProvider(http_client=http_client)},
+        calls_store,
+        MemoryTokenCounterStore(),
+        FakeClock(NOW),
+        env,
+    )
+    model = FacadeModel(
+        ModelFacade(adapter),
+        model_ids={"extract": settings.model_small, "repair": settings.model_large},
+    )
+    store = InMemoryVerifierStore()
+    deps = VerifierDeps(
+        model=model,
+        texts=FakePaperTexts(),
+        cells=FakeCells(),
+        outputs=FakeRunOutputs(),
+        facts=FakeRunFacts(),
+        fixes=FakeFixes(),
+        findings=FakeFindings(),
+        store=store,
+        settings=VerifierSettings(),
+        paper_texts=MemoryBlobStore(),
+        clock=FakeClock(NOW),
+    )
+
+    outcome = extract_claims(_ctx(confidential=False), stored, deps)
+    http_client.close()
+
+    assert outcome.status == "extracted"
+    assert [c.value_text for c in outcome.claims] == ["0.71", "0.89"]
+    assert len(recorded_bodies) == 3
+    for body in recorded_bodies:
+        assert body["max_output_tokens"] == 8192
+        assert body["reasoning"] == {"effort": "low"}
+        assert body["text"]["format"]["type"] == "json_schema"
+    assert len(calls_store.rows) == 3
 
 
 # -- RegistryFindingSink (unit) ----------------------------------------------------------------
