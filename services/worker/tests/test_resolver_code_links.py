@@ -32,7 +32,11 @@ DOI = "10.1234/example.1"
 ARXIV = "2101.00001"
 
 
-def meta(doi: str | None = DOI, arxiv_id: str | None = ARXIV) -> PaperMetadata:
+def meta(
+    doi: str | None = DOI,
+    arxiv_id: str | None = ARXIV,
+    supplementary_urls: tuple[str, ...] = (),
+) -> PaperMetadata:
     return PaperMetadata(
         identity=PaperIdentity(
             doi=doi, arxiv_id=arxiv_id, openalex_id=None, notebook_url=None, submission_id=None
@@ -42,6 +46,7 @@ def meta(doi: str | None = DOI, arxiv_id: str | None = ARXIV) -> PaperMetadata:
         publication_date_precision=None,
         publication_date_source=None,
         first_arxiv_version_date=None,
+        supplementary_urls=supplementary_urls,
     )
 
 
@@ -223,3 +228,159 @@ def test_step4_code_availability_rejoins_wrapped_github_url_and_inline_colon() -
     out = records(find_code_links(meta(arxiv_id=None), text, sources()))
     assert [a.discovery_step for a in out] == [DiscoveryStep.CODE_AVAILABILITY_SECTION]
     assert [a.normalized_url for a in out] == ["https://github.com/synthetic-org/movie-scene"]
+
+
+def test_data_availability_github_repo_resolves_as_code_candidate() -> None:
+    """Covers resolver R8.1, R8.4, R8.7: a GitHub repo under Data Availability resolves as code."""
+    text = (
+        "OPEN ACCESS\n"
+        "Data Availability: All scripts and dataset files are hosted at "
+        "https://github.com/Synthetic-Org/Demo_Dataset_Repo.\n"
+        "Funding: Supported by Synthetic Grant 42.\n"
+        "Introduction\n"
+        "Earlier pipelines used https://github.com/thirdparty/baseline.\n"
+    )
+    out = records(find_code_links(meta(arxiv_id=None), text, sources()))
+    assert len(out) == 1
+    assert out[0].kind is ArtifactKind.CODE
+    assert out[0].source is ArtifactSource.GITHUB
+    assert out[0].discovery_step is DiscoveryStep.DATA_AVAILABILITY_SECTION
+    assert out[0].normalized_url == "https://github.com/synthetic-org/demo_dataset_repo"
+
+
+def test_data_availability_wrapped_gitlab_and_bitbucket_repos_resolve_as_code() -> None:
+    """Covers resolver R8.1, R8.4, R8.7: GitLab and Bitbucket repos under Availability sections."""
+    text = (
+        "## Availability\n"
+        "Primary pipeline: https://gitlab\n"
+        ".com/synthetic-group/subteam/analysis-repo/-/blob/main/notebooks/run.ipynb\n"
+        "Mirror: https://bitbucket.org/Synthetic-Team/Alt-Repo/src/main/scripts/run.py\n"
+        "## References\n"
+    )
+    out = records(find_code_links(meta(arxiv_id=None), text, sources()))
+    assert [(a.kind, a.source, a.normalized_url, a.repo_path, a.discovery_step) for a in out] == [
+        (
+            ArtifactKind.CODE,
+            ArtifactSource.OTHER,
+            "https://gitlab.com/synthetic-group/subteam/analysis-repo",
+            "notebooks/run.ipynb",
+            DiscoveryStep.DATA_AVAILABILITY_SECTION,
+        ),
+        (
+            ArtifactKind.CODE,
+            ArtifactSource.OTHER,
+            "https://bitbucket.org/synthetic-team/alt-repo",
+            "scripts/run.py",
+            DiscoveryStep.DATA_AVAILABILITY_SECTION,
+        ),
+    ]
+
+
+def test_supporting_information_code_repo_resolves_when_availability_has_no_url() -> None:
+    """Covers resolver R8.1, R8.7: code repos in Supporting Information serve as fallback."""
+    text = (
+        "Data Availability: All relevant files are within the Supporting Information.\n"
+        "Funding: None.\n"
+        "Supporting Information\n"
+        "S1 File. Analysis notebooks at https://github.com/synthetic-lab/supp-notebooks.\n"
+        "References\n"
+        "1. https://github.com/cited-author/unrelated-lib\n"
+    )
+    out = records(find_code_links(meta(arxiv_id=None), text, sources()))
+    assert [(a.source, a.normalized_url, a.discovery_step) for a in out] == [
+        (
+            ArtifactSource.GITHUB,
+            "https://github.com/synthetic-lab/supp-notebooks",
+            DiscoveryStep.DATA_AVAILABILITY_SECTION,
+        )
+    ]
+
+
+def test_explicit_code_availability_outranks_data_availability() -> None:
+    """Covers resolver R8.1, R8.7: explicit Code Availability retains highest section priority."""
+    text = (
+        "Data Availability: Raw tables are mirrored at https://github.com/synthetic-org/data-repo.\n"
+        "Code Availability: Analysis scripts are at https://github.com/synthetic-org/code-repo.\n"
+    )
+    out = records(find_code_links(meta(arxiv_id=None), text, sources()))
+    assert [(a.normalized_url, a.discovery_step) for a in out] == [
+        ("https://github.com/synthetic-org/code-repo", DiscoveryStep.CODE_AVAILABILITY_SECTION)
+    ]
+
+
+def test_empty_code_availability_falls_back_to_data_availability() -> None:
+    """Covers resolver R8.1, R8.7: Code Availability without a repo falls back cleanly."""
+    text = (
+        "Code Availability: Scripts are bundled with the data archive.\n"
+        "Data Availability: Archive at https://github.com/synthetic-org/bundled-repo.\n"
+    )
+    out = records(find_code_links(meta(arxiv_id=None), text, sources()))
+    assert [(a.normalized_url, a.discovery_step) for a in out] == [
+        ("https://github.com/synthetic-org/bundled-repo", DiscoveryStep.DATA_AVAILABILITY_SECTION)
+    ]
+
+
+def test_combined_data_and_code_availability_heading_uses_code_step() -> None:
+    """Covers resolver R8.1, R8.7: combined Data and Code Availability headings resolve as code."""
+    text = (
+        "Data and Code Availability. Scripts are hosted at "
+        "https://github.com/synthetic-org/combined-repo.\n"
+        "References\n"
+    )
+    out = records(find_code_links(meta(arxiv_id=None), text, sources()))
+    assert [(a.normalized_url, a.discovery_step) for a in out] == [
+        ("https://github.com/synthetic-org/combined-repo", DiscoveryStep.CODE_AVAILABILITY_SECTION)
+    ]
+
+
+def test_data_availability_non_code_hosts_stay_not_found_for_code() -> None:
+    """Covers resolver R8.5, R9.3: Dryad, Figshare, OSF and Zenodo data links are not code."""
+    text = (
+        "Data Availability: Datasets are archived at "
+        "https://datadryad.org/stash/dataset/doi:10.5061/dryad.synthetic123, "
+        "https://figshare.com/articles/dataset/synthetic/999999, "
+        "https://osf.io/xyz99/, and https://zenodo.org/records/12345.\n"
+        "Funding: Example Foundation.\n"
+        "Introduction\n"
+        "We compare with https://github.com/thirdparty/reference-impl.\n"
+    )
+    result = find_code_links(meta(arxiv_id=None), text, sources())
+    assert result is ResolutionResult.CODE_LINK_NOT_FOUND
+
+
+def test_data_availability_rejects_generic_non_repo_code_host_pages() -> None:
+    """Covers resolver R8.4, R8.5: profile and platform pages on code hosts are ignored."""
+    text = (
+        "Data Availability: Contact https://github.com/orgs/synthetic-org, "
+        "https://github.com/synthetic-user, https://github.com/topics/reproducibility, "
+        "https://gitlab.com/explore, https://gitlab.com/groups/synthetic-team, "
+        "and https://bitbucket.org/product.\n"
+    )
+    result = find_code_links(meta(arxiv_id=None), text, sources())
+    assert result is ResolutionResult.CODE_LINK_NOT_FOUND
+
+
+def test_prose_mentioning_availability_does_not_match_as_section_heading() -> None:
+    """Covers resolver R8.5: ordinary prose starting with availability words is not a heading."""
+    text = (
+        "Data availability is discussed in prior work using https://github.com/other/tool.\n"
+        "We also review code\n"
+        "availability. Another paper used https://github.com/other/second.\n"
+    )
+    result = find_code_links(meta(arxiv_id=None), text, sources())
+    assert result is ResolutionResult.CODE_LINK_NOT_FOUND
+
+
+def test_openalex_supplementary_code_repo_fallback() -> None:
+    """Covers resolver R8.1: OpenAlex supplementary URLs pointing to a code repo act as fallback."""
+    m = meta(
+        arxiv_id=None,
+        supplementary_urls=(
+            "https://figshare.com/articles/dataset/demo/1",
+            "https://gitlab.com/synthetic-lab/supp-code",
+        ),
+    )
+    out = records(find_code_links(m, None, sources()))
+    assert [(a.source, a.normalized_url, a.discovery_step) for a in out] == [
+        (ArtifactSource.OTHER, "https://gitlab.com/synthetic-lab/supp-code", DiscoveryStep.OPENALEX)
+    ]

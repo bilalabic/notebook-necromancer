@@ -9,6 +9,7 @@ import re
 from typing import Final
 from urllib.parse import urlsplit, urlunsplit
 
+from necromancer_worker.resolver.code_links import extract_sections
 from necromancer_worker.resolver.deps import Sources
 from necromancer_worker.resolver.metadata import PaperMetadata
 from necromancer_worker.resolver.models import (
@@ -25,14 +26,24 @@ _URL_RE: Final = re.compile(r"https?://[^\s<>\"'`\[\]{}()]+", re.IGNORECASE)
 _DOI_RE: Final = re.compile(
     r"(?<![A-Za-z0-9/])(?:doi:\s*)?(10\.\d{4,9}/[^\s<>\"'`]+)", re.IGNORECASE
 )
+_DATA_AVAILABILITY_TITLE: Final = (
+    r"(?:"
+    r"data(?:[ \t]+(?:and|&|/)[ \t]+(?:code|materials?))?[ \t]+availability"
+    r"|(?:code|materials?)[ \t]+(?:and|&|/)[ \t]+data[ \t]+availability"
+    r"|availability[ \t]+of[ \t]+(?:supporting[ \t]+)?data"
+    r"(?:[ \t]+(?:and|&|/)[ \t]+(?:code|materials?))?"
+    r")(?:[ \t]+statement)?\b"
+)
+_DASHES: Final = "-\u2013\u2014"
 _HEADING_RE: Final = re.compile(
-    r"^[ \t]*(?:\\(?:sub)*section\*?\{|\\paragraph\*?\{|#{1,6}[ \t]*|\*\*)?[ \t]*"
-    r"(?:\d+(?:\.\d+)*\.?[ \t]+)?data[ \t]+availability\b"
-    r"(?:(?:[ \t]+statement)?[ \t]*[*}\]]*[ \t]*:[ \t]*[*}\]]*|[^\n]*$)",
+    r"(?:^[ \t]*(?:\\(?:sub)*section\*?\{|\\paragraph\*?\{|#{1,6}[ \t]*|\*\*)?[ \t]*"
+    rf"(?:\d+(?:\.\d+)*\.?[ \t]+)?{_DATA_AVAILABILITY_TITLE}"
+    rf"(?:[ \t]*[*}}\]]*[ \t]*(?:[:.][ \t]*[*}}\]]*|[ \t]*[{_DASHES}][ \t]+)"
+    r"|[ \t]*[*}\]]+[ \t]*"
+    r"|[ \t]*[*}\]]*[ \t]*$)"
+    rf"|(?<=[ \t]){_DATA_AVAILABILITY_TITLE}[ \t]*[*}}\]]*[ \t]*:[ \t]*[*}}\]]*)",
     re.IGNORECASE | re.MULTILINE,
 )
-_SECTION_END_RE: Final = re.compile(r"\\(?:sub)*section\b|\\paragraph\b|^#{1,6}[ \t]", re.MULTILINE)
-_SECTION_MAX_CHARS: Final = 2000
 _KAGGLE_HOSTS: Final = frozenset({"kaggle.com", "www.kaggle.com"})
 _ZENODO_HOSTS: Final = frozenset({"zenodo.org", "www.zenodo.org"})
 _GITHUB_HOSTS: Final = frozenset({"github.com", "www.github.com"})
@@ -40,15 +51,15 @@ _COLAB_HOSTS: Final = frozenset({"colab.research.google.com"})
 _ZENODO_DOI_PREFIX: Final = "/10.5281/zenodo."
 
 
+def data_availability_sections(text: str) -> list[str]:
+    """Texts of all "data availability" sections, in document order."""
+    return extract_sections(text, _HEADING_RE)
+
+
 def data_availability_section(text: str) -> str | None:
     """The text of the first "data availability" section, or None when there is no heading."""
-    match = _HEADING_RE.search(text)
-    if match is None:
-        return None
-    rest = text[match.end() :]
-    end = _SECTION_END_RE.search(rest)
-    section = rest[: end.start()] if end is not None else rest
-    return section[:_SECTION_MAX_CHARS]
+    sections = data_availability_sections(text)
+    return sections[0] if sections else None
 
 
 def normalize_link(url: str) -> str:
@@ -158,8 +169,8 @@ def find_data_links(
                 out.add(ArtifactKind.SUPPLEMENTARY, url, DiscoveryStep.CROSSREF)
     for url in meta.supplementary_urls:
         out.add(ArtifactKind.SUPPLEMENTARY, url, DiscoveryStep.OPENALEX)
-    section = data_availability_section(text) if text else None
-    if section:
-        for url in _links_in_section(section):
-            out.add(ArtifactKind.DATA, url, DiscoveryStep.DATA_AVAILABILITY_SECTION)
+    if text:
+        for section in data_availability_sections(text):
+            for url in _links_in_section(section):
+                out.add(ArtifactKind.DATA, url, DiscoveryStep.DATA_AVAILABILITY_SECTION)
     return out.items, unavailable

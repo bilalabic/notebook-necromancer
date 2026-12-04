@@ -189,3 +189,28 @@ def test_data_availability_does_not_swallow_following_prose_after_url() -> None:
         "https://github.com/synthetic-org/demo-repo",
         "https://zenodo.org/records/123456",
     ]
+
+
+def test_data_availability_stops_before_following_metadata_and_keeps_data_hosts() -> None:
+    """Covers resolver R9.3: Dryad/Figshare stay data artifacts without bleeding into later text."""
+    text = (
+        "OPEN ACCESS Data Availability: Files are at "
+        "https://datadryad.org/stash/dataset/doi:10.5061/dryad.synthetic123 "
+        "and https://figshare.com/articles/dataset/demo/42.\n"
+        "Funding: Example Grant.\n"
+        "Introduction\n"
+        "Third-party tool: https://github.com/thirdparty/unrelated.\n"
+    )
+    out, _ = find_data_links(meta(), text, sources())
+    assert [(a.kind, a.source, a.normalized_url) for a in out] == [
+        (
+            ArtifactKind.DATA,
+            ArtifactSource.OTHER,
+            "https://datadryad.org/stash/dataset/doi:10.5061/dryad.synthetic123",
+        ),
+        (
+            ArtifactKind.DATA,
+            ArtifactSource.OTHER,
+            "https://figshare.com/articles/dataset/demo/42",
+        ),
+    ]
