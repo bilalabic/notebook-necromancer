@@ -22,7 +22,7 @@ from typing import Final, cast
 
 from necromancer_worker.core.cache import DiskCache
 from necromancer_worker.core.clock import SystemClock
-from necromancer_worker.core.db import DbRole, dsn_for
+from necromancer_worker.core.db import DbConfigError, DbRole, dsn_for
 from necromancer_worker.core.http import DEFAULT_USER_AGENT, HttpClient, HttpPolicy
 from necromancer_worker.core.settings import WorkerSettings
 from necromancer_worker.core.stage import StageFn
@@ -91,6 +91,10 @@ def _cli_finding_sink(env: Mapping[str, str]) -> Callable[[], FindingSink | None
         if cached:
             return cached[0]
         try:
+            dsn = dsn_for(DbRole.LINK_PULSE, env).reveal()
+        except DbConfigError:
+            return None
+        try:
             module = importlib.import_module(_REPORTS_SINK_MODULE)
         except ModuleNotFoundError:
             return None
@@ -99,11 +103,10 @@ def _cli_finding_sink(env: Mapping[str, str]) -> Callable[[], FindingSink | None
             return None
         from_env = getattr(sink_cls, "from_env", None)
         if callable(from_env):
-            sink = cast("FindingSink", from_env(DbRole.LINK_PULSE, env=env))
+            sink = cast("FindingSink", from_env({"NECRO_DB_URL_LINK_PULSE": dsn}))
             cached.append(sink)
             return sink
         try:
-            dsn = dsn_for(DbRole.LINK_PULSE, env).reveal()
             sink = cast("FindingSink", sink_cls({STAGE_NAME: dsn}))
         except Exception:
             logger.debug("could not instantiate CLI finding sink from %s", _REPORTS_SINK_MODULE)
