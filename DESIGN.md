@@ -1,6 +1,6 @@
 # DESIGN.md: Notebook Necromancer web panel
 
-The design reference for `apps/web`, written from the built tokens and components (2026-12-03). The short rule sheet is `.kiro/steering/design.md`; this file wins on any detail. `/design` in the app shows every component and state live.
+The design reference for `apps/web`, written from the built tokens and components (2026-12-03; live Supabase rollout 2026-12-04). The short rule sheet is `.kiro/steering/design.md`; this file wins on any detail. `/design` in the app shows every component and state live.
 
 How it was reached: `docs/design/brief.md` (users, jobs, feeling, rules), three Phase 1 directions with an independent critique (`docs/design/phase1/`), the owner's pick, and three critique rounds on the built app (`docs/design/phase3/`). The first Google Stitch pass (near-black with an acid-green accent) was rejected as a generic look.
 
@@ -145,14 +145,14 @@ All under `apps/web/components/`; they take data as props and never fetch. Names
 
 | Route | Screen | Data today |
 | --- | --- | --- |
-| `/explore` | Public paper board: counters (public papers, notebooks re-run this week, tested fixes), filters, board table | `lib/demo` |
-| `/p/[paperId]` | Paper page: title, specimen fields, tag, pulse history, latest report, badge, removal request; a running banner while a check runs | `lib/demo`; unknown ids return 404 |
-| `/targets/[id]` | Person or institution register with the same table | `lib/demo` (`sample-person`, `sample-institution`) |
-| `/targets/new` | Add a target with the intake slip | stub Server Action |
-| `/design` | Every component and state, the motion spec, the accession rules | fixtures |
-| `/` | Redirects to `/explore` until the landing page (web-panel step 19) | |
+| `/` | Landing page: counters (public papers, notebooks re-run this week, tested fixes) and live public pulse board | Live Supabase RPCs (`public_counters`, `public_board`) |
+| `/explore` | Public paper board: counters, search/label/sort filters, board table | Live Supabase RPCs (`public_counters`, `public_board`) |
+| `/p/[paperId]` | Paper page: title, specimen fields, tag, pulse history, latest report, badge, removal request; a running banner while a check runs | Live Supabase RPC (`public_paper`); unknown ids return HTTP 404 |
+| `/targets/[id]` | Person or institution register with the same table | Live Supabase RLS queries (`web-panel` auth-gated) |
+| `/targets/new` | Add a target with the intake slip | Live Supabase Server Action (`web-panel` auth-gated) |
+| `/design` | Every component and state, the motion spec, the accession rules | `lib/demo` fixtures (offline component reference) |
 
-Fixtures use the nine real papers in `docs/demo-papers.md` (real metadata only; histories and reports are illustrative, and every screen showing them carries `IllustrativeNote`). The person sample is ORCID's documented fictional test researcher, Josiah Carberry (`0000-0002-1825-0097`), with synthetic papers; the institution sample is synthetic. No paper's result numbers appear anywhere.
+Fixtures on `/design` (and unit tests) use the nine curated papers in `docs/demo-papers.md` (real metadata only; illustrative histories and reports carry `IllustrativeNote`). Live routes (`/`, `/explore`, `/p/[paperId]`) query production Supabase data with zero `IllustrativeNote` banners. The person fixture is ORCID's documented test researcher, Josiah Carberry (`0000-0002-1825-0097`), with synthetic papers; the institution fixture is synthetic. No paper's result numbers appear anywhere.
 
 ## 11. Wording
 
