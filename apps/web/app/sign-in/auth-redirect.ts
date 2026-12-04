@@ -3,6 +3,10 @@
 
 export const NEXT_COOKIE_NAME = "necro_next";
 export const DEFAULT_AFTER_SIGN_IN = "/explore";
+export const DEFAULT_AFTER_PASSWORD_SIGN_IN = "/board";
+export const PASSWORD_SIGN_IN_ERROR = "Invalid email or password.";
+
+const PASSWORD_EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type SignInErrorCode = "expired" | "orcid_failed" | "oauth_failed";
 
@@ -56,4 +60,22 @@ export function decodeNextCookie(raw: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** Resolve the safe post-sign-in path for password sign-in, defaulting to /board (R2.6). */
+export function resolvePasswordSignInNext(raw: string | null | undefined): string {
+  return resolveNextPath(raw, DEFAULT_AFTER_PASSWORD_SIGN_IN);
+}
+
+/** Validate password sign-in inputs before calling Supabase; returns a neutral error or null. */
+export function validatePasswordCredentials(email: string, password: string): string | null {
+  if (!PASSWORD_EMAIL_SHAPE.test(email.trim()) || password.length === 0) {
+    return PASSWORD_SIGN_IN_ERROR;
+  }
+  return null;
+}
+
+/** Return a neutral error for any password sign-in failure to avoid account enumeration. */
+export function neutralPasswordSignInError(): string {
+  return PASSWORD_SIGN_IN_ERROR;
 }
