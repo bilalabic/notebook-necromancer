@@ -26,7 +26,7 @@ Key files:
 
 ## 2. What is on main
 
-Main commit: `4eac01e` (`feat(reports)`, PR #30).
+Main commit: `3d6236e` (`feat(web-panel)`, PR #33). All 10 feature plans (274/274 steps) are now landed on `main`.
 
 Plans and fixes fully landed on main:
 
@@ -46,6 +46,7 @@ Plans and fixes fully landed on main:
 | verifier | `74c31fd` (PR #24) | `archive/verifier` |
 | repair-loop part 2 | `b05ce99` (PR #25) | `archive/repair-loop-2` |
 | reports | `4eac01e` (PR #30) | `archive/reports` |
+| web-panel | `3d6236e` (PR #33) | `archive/web-panel` |
 
 ---
 
@@ -59,7 +60,7 @@ Each `build/*` branch is a running integration branch. Steps are merged/cherry-p
 
 | Branch | Progress | Status |
 |---|---|---|
-| `build/web-panel` | 28/33 steps | Building — `t07-migration-rls` -> `t08` -> `t09`, then `t29` + `t30` (final plan) |
+| *(none — all feature plans landed)* | 274/274 steps | All 10 feature plans merged to `main` and archived on `archive/<plan>` |
 
 ---
 
@@ -216,3 +217,4 @@ Changes Claude Code needs in the deploy-owned paths are listed here for the depl
 - `verifier` (PR #24, `74c31fd`): apply new migration `supabase/migrations/20261205010000_verifier_tables.sql` (`verifier_private` schema/tables, `engine.critical_cells`, `verifier_private.delete_confidential`, and role grants) on hosted Supabase; keep `verifier_private` excluded from PostgREST exposed schemas (`supabase/config.toml` `[api] schemas`). Worker now depends on `pillow==13.0.0` and `pypdfium2==5.15.2` (rebuild worker image).
 - `repair-loop-2` (PR #25, `b05ce99`): no new migrations; registers `repairing`, `recipe_learning`, and confidential cleanup participant `repairer` in `Pool.REPAIRER` (unblocks live EC2 repairer/general worker startup; requires `NECRO_DB_URL_REPAIRER`, `OPENAI_API_KEY_PUBLIC`/`OPENAI_API_KEY_PRIVATE` per pool rules).
 - `reports` (PR #30, `4eac01e`): apply new migrations `supabase/migrations/20261205020000_reports_tables.sql` (`reports`, `findings`, `notifications`, `necro_reporter` grants/RLS) and `supabase/migrations/20261205020100_reports_paper_status.sql` (`engine.paper_status` projection) on hosted Supabase. Worker now depends on `reportlab` and `jsonschema` (rebuild worker image). Registers `reported`, `render_pdf`, `notify`, `notify_digest`, `check_failed_notice`, and confidential cleanup participant `reports` in `Pool.VERIFIER` (live EC2 verifier worker is now unblocked; requires `NECRO_DB_URL_REPORTER` plus optional Resend/webhook env vars).
+- `web-panel` (PR #33, `3d6236e`): apply 4 new migrations on hosted Supabase in order — `20261205030000_web-panel_tables.sql`, `20261205030100_web-panel_rls.sql`, `20261205030200_web-panel_public_api.sql`, and `20261205030300_web-panel_removals.sql` (panel tables, triggers, Realtime publication on `runs`/`run_stages`/`reports`/`badges`/`paper_status`, RLS & least-privilege engine grants, six `SECURITY DEFINER` public functions, and `removal_requests` + `service_role`-only `request_removal`). Ensure hosted Supabase Auth redirect URLs include `<NEXT_PUBLIC_SITE_URL>/auth/callback` and `<NEXT_PUBLIC_SITE_URL>/auth/confirm`, private buckets `main` and `reports` exist, and Vercel production env vars include `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `REMOVAL_IP_SALT`, and `ORCID_CLIENT_ID`/`ORCID_CLIENT_SECRET`/`ORCID_BASE_URL` (placeholders documented in `.env.example`).
