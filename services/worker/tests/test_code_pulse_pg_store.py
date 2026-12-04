@@ -13,8 +13,11 @@ from typing import Any
 import pytest
 
 from necromancer_worker.code_pulse.cleanup import CleanupDeps, cleanup_confidential_run
+from necromancer_worker.code_pulse.environment import EnvPlan, build_environment
 from necromancer_worker.code_pulse.notebooks import record_notebooks, select_notebooks
 from necromancer_worker.code_pulse.pg_store import PgCodePulseStore
+from necromancer_worker.code_pulse.sandbox.runner import InstallResult
+from necromancer_worker.code_pulse.sandbox.spec import RunMounts
 from necromancer_worker.code_pulse.snapshot import (
     MISSING_CODE_LABEL,
     Ports,
@@ -25,9 +28,12 @@ from necromancer_worker.code_pulse.snapshot import (
 from necromancer_worker.code_pulse.testing import (
     FakeCodeSource,
     FakeLinkChecker,
+    FakePackageIndex,
     FakePaperStore,
     FakeRepo,
+    FakeSandboxRunner,
 )
+from necromancer_worker.code_pulse.timemachine import lock_hash
 from necromancer_worker.code_pulse.types import (
     Artifact,
     Cell,
@@ -546,3 +552,82 @@ def test_snapshot_missing_code_persists_level0_label_with_pg_store(
     ).fetchone()
     conn.commit()
     assert row2 == (MISSING_CODE_LABEL,)
+
+
+@db
+def test_rerun_with_existing_failed_lock_hash_links_code_run_in_pg(
+    store: PgCodePulseStore, tmp_path: Path
+) -> None:
+    """Covers code-pulse R9.3, R10.4: rerun against a failed lock_hash joins to environments."""
+    lock_text = "alpha==1.0\n"
+    expected_key = lock_hash(lock_text, "3.9", "linux/amd64")
+    out_dir = tmp_path / "install-out"
+    out_dir.mkdir()
+    (out_dir / "lock.txt").write_text(lock_text, encoding="utf-8")
+
+    class _Clock:
+        def now(self) -> datetime:
+            return datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    class _Blob:
+        def __init__(self) -> None:
+            self.items: dict[str, bytes] = {}
+
+        def put(self, key: str, data: bytes) -> None:
+            self.items[key] = data
+
+    class _EnvCtx:
+        def __init__(self, run_id: str) -> None:
+            self.run_id = run_id
+            self.confidential = False
+            self.clock = _Clock()
+            self.blob = _Blob()
+
+    plan = EnvPlan(
+        image="notebook-necromancer/sandbox:py39",
+        python="3.9",
+        python_path="/env/bin/python",
+        platform="linux/amd64",
+        requirements_text="alpha\n",
+        cutoff=None,
+        out_dir=out_dir,
+        mounts=RunMounts(workspace_subpath="r/ws", out_subpath="r/out"),
+    )
+    ok = InstallResult(True, 0, None, None, "k", "ok")
+    fail = InstallResult(False, 1, "environment", None, "k", "install boom")
+    index = FakePackageIndex({"alpha": {"1.0": datetime(2020, 1, 1, tzinfo=UTC)}})
+
+    first_run = _rid()
+    first = build_environment(
+        _EnvCtx(first_run),
+        plan,
+        FakeSandboxRunner(install_results=[ok, ok, fail]),
+        store,
+        index,
+    )
+    assert first.status == "failed" and first.error_class == "environment"
+    assert store.code_run(first_run).lock_hash == expected_key
+
+    second_run = _rid()
+    second = build_environment(
+        _EnvCtx(second_run),
+        plan,
+        FakeSandboxRunner(install_results=[ok, ok, fail]),
+        store,
+        index,
+    )
+    assert second.status == "failed" and second.error_class == "environment"
+    assert store.code_run(second_run).lock_hash == expected_key
+
+    conn: Any = store._conn
+    row = conn.execute(
+        "select e.lock_hash, e.status, e.built_by_run::text, r.run_id::text "
+        "from engine.environments e "
+        "left join engine.code_runs r "
+        "  on r.lock_hash = e.lock_hash and r.run_id = %s::uuid "
+        "where e.status = 'failed' "
+        "  and (r.run_id is not null or e.built_by_run = %s::uuid)",
+        [second_run, second_run],
+    ).fetchone()
+    conn.commit()
+    assert row == (expected_key, "failed", first_run, second_run)

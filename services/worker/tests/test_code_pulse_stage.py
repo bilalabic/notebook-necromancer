@@ -46,7 +46,9 @@ from necromancer_worker.code_pulse.types import (
     CellRecord,
     CellStatus,
     Commit,
+    EnvironmentRecord,
     ExecutionResult,
+    InstallPath,
     LinkResult,
     PaperInfo,
     RevisionRole,
@@ -329,6 +331,38 @@ def test_every_install_step_failing_is_an_environment_error(tmp_path: Path) -> N
     result = rig.build()
     _assert_failed(result, ErrorClass.ENVIRONMENT)
     assert _details(result)["install_log"] == "boom"
+
+
+def test_rerun_with_existing_failed_lock_hash_persists_lock_hash(tmp_path: Path) -> None:
+    """Covers code-pulse R9.3, R10.4: failed install on a rerun still links code_runs.lock_hash."""
+    ok = InstallResult(True, 0, None, None, "k", "ok")
+    fail = InstallResult(False, 1, "environment", None, "k", "wheel build failed")
+    rig = _make_rig(
+        tmp_path,
+        runner_kwargs={"install_results": [ok, ok, fail, ok, ok, fail]},
+    )
+    for python in ("3.7", "3.8", "3.9", "3.10", "3.11", "3.12"):
+        key = lock_hash(LOCK, python, "linux/amd64")
+        rig.store.claim_environment_build(key, "earlier-run")
+        rig.store.save_environment(
+            EnvironmentRecord(
+                lock_hash=key,
+                python_version=python,
+                platform="linux/amd64",
+                install_path=InstallPath.UNPINNED,
+                packages=("alpha==1.0",),
+                engine_packages=("ipykernel",),
+                lock_key=f"envs/{key}/lock.txt",
+                status="failed",
+                confidential=False,
+            )
+        )
+    result = rig.build()
+    _assert_failed(result, ErrorClass.ENVIRONMENT)
+    recorded = rig.store.code_run(RUN).lock_hash
+    assert recorded is not None
+    env = rig.store.find_environment(recorded)
+    assert env is not None and env.status == "failed"
 
 
 def test_unreachable_engine_is_an_infrastructure_error(tmp_path: Path) -> None:
