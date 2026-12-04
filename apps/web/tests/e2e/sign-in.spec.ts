@@ -1,0 +1,251 @@
+import { randomUUID } from "node:crypto";
+
+import { expect, test } from "@playwright/test";
+
+import {
+  adminClient,
+  clearMailbox,
+  e2eEnv,
+  linksIn,
+  waitForMail,
+} from "./helpers";
+import { seedUserOf } from "./seed";
+
+function hasAuthCookie(cookies: readonly { name: string }[]): boolean {
+  return cookies.some((cookie) => /^sb-.*-auth-token(\.\d+)?$/.test(cookie.name));
+}
+
+test.describe("Covers web-panel R2: sign-in page, OAuth redirects and email links", () => {
+  test("sign-in page renders all four sign-in buttons inside the viewport", async ({ page }) => {
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 768, height: 1024 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/sign-in");
+
+      await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+
+      const buttons = [
+        page.getByRole("button", { name: /ORCID/i }),
+        page.getByRole("button", { name: /GitHub/i }),
+        page.getByRole("button", { name: /Google/i }),
+        page.getByRole("button", { name: /email link/i }),
+      ];
+
+      for (const button of buttons) {
+        await expect(button).toBeVisible();
+        const box = await button.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+      }
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBeLessThanOrEqual(0);
+    }
+  });
+
+  test("GitHub and Google buttons redirect to the provider authorize URLs (R2.1, R2.2)", async ({
+    page,
+  }) => {
+    const supabaseOrigin = e2eEnv().supabaseUrl;
+
+    for (const provider of [
+      { label: /GitHub/i, slug: "github", externalHost: "github.com" },
+      { label: /Google/i, slug: "google", externalHost: "accounts.google.com" },
+    ]) {
+      let authorizeRequestUrl: URL | null = null;
+      let providerAuthorizeUrl: URL | null = null;
+
+      await page.route(`${supabaseOrigin}/auth/v1/authorize**`, async (route) => {
+        authorizeRequestUrl = new URL(route.request().url());
+        await route.continue();
+      });
+      await page.route(`https://${provider.externalHost}/**`, async (route) => {
+        providerAuthorizeUrl = new URL(route.request().url());
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: `<html><body>Stub ${provider.slug} authorize</body></html>`,
+        });
+      });
+
+      await page.goto("/sign-in");
+      await page.getByRole("button", { name: provider.label }).click();
+      await page.waitForURL(new RegExp(`^https://${provider.externalHost.replace(/\./g, "\\.")}/`));
+
+      expect(authorizeRequestUrl).not.toBeNull();
+      expect(authorizeRequestUrl!.searchParams.get("provider")).toBe(provider.slug);
+      expect(authorizeRequestUrl!.searchParams.get("redirect_to")).toMatch(/\/auth\/callback$/);
+
+      expect(providerAuthorizeUrl).not.toBeNull();
+      expect(providerAuthorizeUrl!.hostname).toBe(provider.externalHost);
+      expect(providerAuthorizeUrl!.searchParams.get("client_id")).toBeTruthy();
+
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+
+  test("email link creates a session and a public.users row, and reusing it shows expired (R2.2, R2.5)", async ({
+    browser,
+    page,
+  }) => {
+    const admin = adminClient();
+    const email = `signin-${randomUUID()}@seed.example.test`;
+    let createdUserId: string | null = null;
+
+    try {
+      await clearMailbox();
+      await page.goto("/sign-in");
+
+      await page.getByLabel("Email address").fill(email);
+      await page.getByRole("button", { name: /email link/i }).click();
+      await expect(page.getByText("Check your email")).toBeVisible();
+
+      const mail = await waitForMail(email);
+      const links = linksIn(mail);
+      expect(links.length).toBeGreaterThan(0);
+      const verifyLink = links[0];
+
+      await page.goto(verifyLink);
+      await page.waitForURL(/\/explore(?:\?|$)/);
+
+      const cookies = await page.context().cookies();
+      expect(hasAuthCookie(cookies)).toBe(true);
+
+      const listed = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      expect(listed.error).toBeNull();
+      const authUser = listed.data.users.find((candidate) => candidate.email === email);
+      expect(authUser).toBeDefined();
+      createdUserId = authUser!.id;
+
+      const userRow = await admin
+        .from("users")
+        .select("id, sign_in_method, is_operator")
+        .eq("id", createdUserId)
+        .single();
+      expect(userRow.error).toBeNull();
+      expect(userRow.data).toEqual({
+        id: createdUserId,
+        sign_in_method: "email",
+        is_operator: false,
+      });
+
+      // Reusing the one-time link in a clean context shows "This link has expired" and creates no session.
+      const freshContext = await browser.newContext();
+      try {
+        const freshPage = await freshContext.newPage();
+        await freshPage.goto(verifyLink);
+        await freshPage.waitForURL(/\/sign-in\?error=expired/);
+        await expect(freshPage.getByText("This link has expired")).toBeVisible();
+        expect(hasAuthCookie(await freshContext.cookies())).toBe(false);
+      } finally {
+        await freshContext.close();
+      }
+    } finally {
+      if (createdUserId) {
+        await admin.from("users").delete().eq("id", createdUserId);
+        await admin.auth.admin.deleteUser(createdUserId);
+      }
+    }
+  });
+
+  test("confirm route verifies token_hash with verifyOtp and rejects reused or invalid tokens (R2.5, R2.6)", async ({
+    browser,
+    page,
+  }) => {
+    const admin = adminClient();
+    const user = seedUserOf("other");
+
+    const generated = await admin.auth.admin.generateLink({
+      type: "magiclink",
+      email: user.email,
+    });
+    expect(generated.error).toBeNull();
+    const hashedToken = generated.data.properties?.hashed_token;
+    expect(hashedToken).toBeTruthy();
+
+    const confirmUrl = `/auth/confirm?token_hash=${encodeURIComponent(hashedToken!)}&type=email&next=${encodeURIComponent("/targets/new")}`;
+    await page.goto(confirmUrl);
+    await page.waitForURL(/\/targets\/new(?:\?|$)/);
+    expect(hasAuthCookie(await page.context().cookies())).toBe(true);
+
+    // Reusing the same token_hash must fail with "This link has expired" and create no session.
+    const reuseContext = await browser.newContext();
+    try {
+      const reusePage = await reuseContext.newPage();
+      await reusePage.goto(confirmUrl);
+      await reusePage.waitForURL(/\/sign-in\?error=expired/);
+      await expect(reusePage.getByText("This link has expired")).toBeVisible();
+      expect(hasAuthCookie(await reuseContext.cookies())).toBe(false);
+    } finally {
+      await reuseContext.close();
+    }
+
+    // A fabricated token_hash is also rejected with no session.
+    const badContext = await browser.newContext();
+    try {
+      const badPage = await badContext.newPage();
+      await badPage.goto("/auth/confirm?token_hash=expired-synthetic-token&type=email");
+      await badPage.waitForURL(/\/sign-in\?error=expired/);
+      await expect(badPage.getByText("This link has expired")).toBeVisible();
+      expect(hasAuthCookie(await badContext.cookies())).toBe(false);
+    } finally {
+      await badContext.close();
+    }
+  });
+
+  test("sign-in returns to the requested next path and rejects external redirect targets (R2.6)", async ({
+    browser,
+    page,
+  }) => {
+    const user = seedUserOf("owner");
+    const requestedPath = "/targets/new?query=10.5555%2Fsynthetic-return";
+
+    await clearMailbox();
+    await page.goto(`/sign-in?next=${encodeURIComponent(requestedPath)}`);
+    await page.getByLabel("Email address").fill(user.email);
+    await page.getByRole("button", { name: /email link/i }).click();
+    await expect(page.getByText("Check your email")).toBeVisible();
+
+    const mail = await waitForMail(user.email);
+    await page.goto(linksIn(mail)[0]);
+    await page.waitForURL((url) => url.pathname === "/targets/new" && url.searchParams.get("query") === "10.5555/synthetic-return");
+    expect(hasAuthCookie(await page.context().cookies())).toBe(true);
+
+    // External next targets must be ignored and fall back to /explore.
+    const safeContext = await browser.newContext();
+    try {
+      const safePage = await safeContext.newPage();
+      await clearMailbox();
+      await safePage.goto(`/sign-in?next=${encodeURIComponent("https://evil.example/phish")}`);
+      await safePage.getByLabel("Email address").fill(user.email);
+      await safePage.getByRole("button", { name: /email link/i }).click();
+      await expect(safePage.getByText("Check your email")).toBeVisible();
+
+      const secondMail = await waitForMail(user.email);
+      await safePage.goto(linksIn(secondMail)[0]);
+      await safePage.waitForURL(/\/explore(?:\?|$)/);
+      expect(new URL(safePage.url()).hostname).not.toBe("evil.example");
+    } finally {
+      await safeContext.close();
+    }
+  });
+
+  test("callback without a valid code and ORCID error query render alerts without creating a session", async ({
+    page,
+  }) => {
+    await page.goto("/auth/callback?error=access_denied");
+    await page.waitForURL(/\/sign-in\?error=oauth_failed/);
+    await expect(page.getByText("Sign-in failed")).toBeVisible();
+    expect(hasAuthCookie(await page.context().cookies())).toBe(false);
+
+    await page.goto("/sign-in?error=orcid_failed");
+    await expect(page.getByText("ORCID sign-in failed")).toBeVisible();
+    expect(hasAuthCookie(await page.context().cookies())).toBe(false);
+  });
+});
