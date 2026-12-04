@@ -33,6 +33,12 @@ from necromancer_worker.resolver.url_extract import has_valid_public_host, rejoi
     [
         ("https://github\n.com/org/repo", "https://github.com/org/repo"),
         ("https://github.\ncom/org/repo", "https://github.com/org/repo"),
+        ("https://api.github.\ncom/org/repo", "https://api.github.com/org/repo"),
+        ("https://github.\nco.uk", "https://github.co.uk"),
+        (
+            "https://colab.research.\ngoogle.com/drive/1",
+            "https://colab.research.google.com/drive/1",
+        ),
         ("https://github.com\n/org/repo", "https://github.com/org/repo"),
         ("https://github.com/\norg/repo", "https://github.com/org/repo"),
         ("https://github.com/org\n/repo", "https://github.com/org/repo"),
@@ -78,6 +84,13 @@ def test_rejoin_wrapped_urls_handles_two_column_pdf_breaks(raw: str, expected: s
         "See https://github.com/org/repo/\n\\section{Methods}",
         "See https://github.com/org/repo/\n\nrepo-name",
         "See https://example.org.\nand more prose.",
+        "Data are hosted at https://zenodo.org.\nFig. 2 shows the results.",
+        "See https://osf.io.\n3.1 Methods",
+        "Available at https://zenodo.org.\nInput/output files are archived.",
+        "Available at https://zenodo.org.\ninput/output files are archived.",
+        "Available at https://zenodo.org.\nand/or supplementary tables.",
+        "See https://zenodo.org.\ne.g. in Table 1.",
+        "See https://zenodo.org\n.5 seconds elapsed.",
         "See https://github\nThe repository is private.",
     ],
 )

@@ -32,6 +32,30 @@ _DOI_PREFIX_PATH_RE: Final = re.compile(r"^/10\.\d{4,9}/$")
 
 _PROSE_SLASH_WORDS: Final = frozenset({"and/or", "or/and", "yes/no", "either/or"})
 _KNOWN_HOST_STEMS: Final = frozenset({"github", "zenodo", "osf", "kaggle", "doi", "arxiv", "www"})
+_COMMON_TLDS: Final = frozenset(
+    {
+        "academy",
+        "app",
+        "biz",
+        "cloud",
+        "com",
+        "data",
+        "dev",
+        "edu",
+        "gov",
+        "info",
+        "int",
+        "mil",
+        "net",
+        "online",
+        "org",
+        "research",
+        "science",
+        "site",
+        "tech",
+    }
+)
+_DNS_LABEL_RE: Final = re.compile(r"^[a-z](?:[a-z0-9-]*[a-z0-9])?$")
 _PROSE_WORDS: Final = frozenset(
     {
         "a",
@@ -194,6 +218,42 @@ def _is_incomplete_slash_prefix(host_part: str, path_part: str) -> bool:
     return host in ("doi.org", "dx.doi.org") and _DOI_PREFIX_PATH_RE.match(path_part) is not None
 
 
+def _is_tld_label(label: str) -> bool:
+    """True when ``label`` looks like a lowercase ASCII TLD (2-letter ccTLD or common gTLD)."""
+    if not (label.isascii() and label.isalpha() and label.islower()):
+        return False
+    if label in _PROSE_WORDS:
+        return False
+    return len(label) == 2 or label in _COMMON_TLDS
+
+
+def _is_domain_continuation_after_dot(stem: str, clean_tok: str) -> bool:
+    """True when ``clean_tok`` continues a hostname split right after a dot.
+
+    Allows ``github.\\ncom/org/repo``, ``api.github.\\ncom/org/repo``, ``github.\\nco.uk`` and
+    ``colab.research.\\ngoogle.com/drive/1`` while rejecting sentence-ending bare hosts before
+    prose such as ``zenodo.org.\\nFig. 2``, ``osf.io.\\n3.1`` or ``zenodo.org.\\nInput/output``.
+    """
+    if not clean_tok or clean_tok.lower() in _PROSE_SLASH_WORDS:
+        return False
+    host_rest = clean_tok.split("/", 1)[0]
+    labels = host_rest.split(".")
+    if not labels or not all(_DNS_LABEL_RE.match(label) for label in labels):
+        return False
+    first, tld = labels[0], labels[-1]
+    if not (first.isascii() and first.isalpha() and first.islower()) or first in _PROSE_WORDS:
+        return False
+    if not (tld.isascii() and tld.isalpha() and tld.islower()) or not (2 <= len(tld) <= 12):
+        return False
+    if tld in _PROSE_WORDS:
+        return False
+    if "." in stem:
+        if "." in host_rest:
+            return True
+        return "/" in clean_tok and _is_tld_label(host_rest)
+    return True
+
+
 def _should_join_line_break(url: str, next_tok: str, line_rest: str) -> bool:
     """True when ``next_tok`` on the next line is a wrapped continuation of ``url``."""
     if not next_tok:
@@ -211,7 +271,12 @@ def _should_join_line_break(url: str, next_tok: str, line_rest: str) -> bool:
     clean_lower = clean_tok.lower()
 
     # Rule A: continuation starts with a dot label (e.g. "https://github\n.com/org/repo").
-    if next_tok.startswith(".") and len(next_tok) >= 2 and next_tok[1].isalnum():
+    if (
+        next_tok.startswith(".")
+        and len(next_tok) >= 2
+        and next_tok[1].isascii()
+        and next_tok[1].isalpha()
+    ):
         return not url.endswith((".", "/")) and bool(host_part)
 
     # Rule B: continuation starts with "/" after a multi-label host (e.g. "github.com\n/org/repo").
@@ -230,19 +295,7 @@ def _should_join_line_break(url: str, next_tok: str, line_rest: str) -> bool:
 
     # Rule E: break right after a dot inside the hostname ("https://github.\ncom/org/repo").
     if not has_path and url.endswith(".") and len(host_part) > 1:
-        if not next_tok[0].isalnum():
-            return False
-        if "/" in next_tok or "." in next_tok:
-            return True
-        stem = host_part.rstrip(".")
-        return (
-            "." not in stem
-            and bool(clean_tok)
-            and clean_tok.islower()
-            and clean_tok.isalpha()
-            and len(clean_tok) <= 12
-            and clean_lower not in _PROSE_WORDS
-        )
+        return _is_domain_continuation_after_dot(host_part.rstrip("."), clean_tok)
 
     # Rule F: break after an internal delimiter inside a path/query (".../movie-\nscene").
     if has_path and url[-1] in "-_?&=~%" and next_tok[0].isalnum():
