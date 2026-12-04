@@ -26,9 +26,9 @@ Key files:
 
 ## 2. What is on main
 
-Main commit: `361ffeb` (fix: engine RLS).
+Main commit: `f4a4f76` (`feat(link-pulse)`, PR #22).
 
-Plans fully landed on main:
+Plans and fixes fully landed on main:
 
 | Plan | Squash commit | Archive branch |
 |---|---|---|
@@ -38,25 +38,28 @@ Plans fully landed on main:
 | necromancer-mcp part 2 | `95eb7d4` (PR #10) | `archive/necromancer-mcp-2` |
 | fix: sandbox arch | `ba534a8` (PR #9) | — |
 | fix: engine RLS | `361ffeb` (PR #11) | — |
+| repair-loop part 1 | `e909290` (PR #13) | `archive/repair-loop-1` |
+| fix: Supavisor & S3 settings | `eed0686` | — |
+| scheduler-events | `b4ae96f` (PR #17) | `archive/scheduler-events` |
+| fix: Google API key masking | `e80e8b0` (PR #20) | — |
+| link-pulse | `f4a4f76` (PR #22) | `archive/link-pulse` |
 
 ---
 
 ## 3. Integration branches (building)
 
-Each `build/*` branch is a running integration branch. Steps are cherry-picked onto it from slot branches as they finish. It lands on main as **one squash commit** after:
+Each `build/*` branch is a running integration branch. Steps are merged/cherry-picked onto it from slot branches as they finish. It lands on main as **one squash commit** after:
 1. `python scripts/verify.py` passes (including db and docker tests)
-2. `necro-reviewer` (Sonnet high) returns PASS on the full plan diff
+2. `necro-reviewer` returns PASS on the full plan diff
 3. The step history is pushed as `archive/<plan>` first
 4. CI is green on the PR
 
-| Branch | Ahead of main | Last commit | Status |
-|---|---|---|---|
-| `build/scheduler-events` | 38 commits | `773c1f0` worker loop t36 | Building — 5 must-fixes open (see §6) |
-| `build/repair-loop-part1` | 28 commits | `10cdb32` model facade t09 | Building — env.example test fails (see §6) |
-| `build/reports` | 16 commits | `0674694` report builder t14 | Building |
-| `build/verifier` | 17 commits | `87cd664` fx01 cheat-check fix | Building |
-| `build/link-pulse` | 7 commits | `77f5b1d` store t14 | Building |
-| `build/web-panel` | 0 commits | at main | Not started |
+| Branch | Progress | Status |
+|---|---|---|
+| `build/repair-loop-2` | 5/5 steps | Ready for landing review (syncing with main) |
+| `build/verifier` | 23/23 steps | In landing review (unblocks `reports:t19`) |
+| `build/reports` | 20/25 steps | Building — waiting on `verifier` landing for `t19`–`t20`, `t22`, `t24`, `rf01` |
+| `build/web-panel` | 7/31 steps | Building — waiting on `reports` landing for `t07`+ |
 
 ---
 
@@ -209,3 +212,4 @@ Changes Claude Code needs in the deploy-owned paths are listed here for the depl
 - Database (landed with `fix(worker): make the database and blob store settings work with Supavisor and Supabase Storage`): `NECRO_DB_URL_<ROLE>` may use the pooler user `necro_<x>.<project_ref>`. Use the Supavisor session-mode pooler (port 5432) or the direct connection, not transaction mode (6543): the worker sets `TimeZone` and `statement_timeout` with session `SET` after connecting, and server-side prepared statements are off.
 - Blob stores (`main`, `paper_texts`, `reports`): each takes `NECRO_BLOB_<N>_BACKEND=s3`, `_S3_ENDPOINT` (`https://<ref>.storage.supabase.co/storage/v1/s3`), `_S3_REGION`, `_S3_BUCKET`, `_S3_ACCESS_KEY_ID`, `_S3_SECRET_ACCESS_KEY`. `paper_texts` needs its own private bucket and its own access key. `_S3_ADDRESSING_STYLE` defaults to `path`; set `virtual` only for real AWS S3.
 - `docs/deploy.md` still describes AWS S3 for `paper_texts`: update it.
+- `link-pulse` (PR #22, `f4a4f76`): apply new migration `supabase/migrations/20261204200000_link-pulse_link_checks.sql` (`engine.link_checks` table, immutability trigger, and role grants) on hosted Supabase; optional `LINK_PULSE_*` tuning vars were added to `.env.example` (defaults work without overrides; `NECRO_DB_URL_LINK_PULSE` is required by the general worker).
