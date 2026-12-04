@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Literata, Spline_Sans_Mono } from "next/font/google";
 import "./globals.css";
+import { EngineBanner } from "@/components/common/EngineBanner";
 import { MotionProvider } from "@/components/common/MotionProvider";
 import { SiteFooter } from "@/components/common/SiteFooter";
 import { SiteHeader } from "@/components/common/SiteHeader";
@@ -42,6 +44,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <a className="skip-link" href="#main">
             Skip to the content
           </a>
+          <Suspense fallback={null}>
+            <EngineBanner />
+          </Suspense>
           <SiteHeader />
           <main id="main" tabIndex={-1} className="flex-1 outline-none">
             {children}
