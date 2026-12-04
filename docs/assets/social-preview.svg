@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t d">
 <title id="t">Notebook Necromancer</title>
-<desc id="d">Notebook Necromancer. A pen line on graph paper runs flat with one tick for each check, lifts over a hatched gap where a check did not finish, then beats again in green. A gold specimen tag reads: condition, reproducible with a tested fix.</desc>
+<desc id="d">Notebook Necromancer. Tests the code behind scientific papers and repairs what breaks. A pen line on graph paper runs flat with one tick for each check, lifts over a hatched gap where a check did not finish, then beats again in green.</desc>
 <style>.s{font-family:'Iowan Old Style','Palatino Linotype',Georgia,serif}.m{font-family:ui-monospace,'Cascadia Mono',Consolas,monospace}.pen{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
 <defs><pattern id="gn" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#4a4033" stroke-width="1" opacity=".55"/></pattern><pattern id="gj" width="160" height="160" patternUnits="userSpaceOnUse"><path d="M160 0H0V160" fill="none" stroke="#4a4033" stroke-width="1.5"/></pattern></defs>
 <rect width="1280" height="640" fill="#1e1913"/>
