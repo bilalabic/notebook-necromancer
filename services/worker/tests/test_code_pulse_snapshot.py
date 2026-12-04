@@ -95,6 +95,7 @@ def test_alive_fetches_original_and_records_revision(tmp_path: Path) -> None:
     assert out.revision.sha == "old"
     assert out.revision.source is RevisionSource.PUBLICATION_DATE
     run = store.code_run("r1")
+    assert out.snapshot_id == "old"
     assert run.snapshot_id == "old"
     assert run.revision == out.revision
     assert out.revision.committed_at == datetime(2019, 1, 1, tzinfo=UTC)
@@ -194,6 +195,7 @@ def test_notebook_artifact_is_the_code_source(tmp_path: Path) -> None:
     assert out.revision.source is RevisionSource.CURRENT
     assert out.revision.sha is None
     assert source.checkout_calls == []
+    assert out.snapshot_id == "v7"
     assert store.code_run("r1").snapshot_id == "v7"
 
 

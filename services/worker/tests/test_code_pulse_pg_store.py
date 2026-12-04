@@ -6,20 +6,40 @@ import os
 import threading
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from necromancer_worker.code_pulse.cleanup import CleanupDeps, cleanup_confidential_run
+from necromancer_worker.code_pulse.notebooks import record_notebooks, select_notebooks
 from necromancer_worker.code_pulse.pg_store import PgCodePulseStore
+from necromancer_worker.code_pulse.snapshot import (
+    MISSING_CODE_LABEL,
+    Ports,
+    SnapshotContext,
+    SnapshotStatus,
+    fetch_snapshot,
+)
+from necromancer_worker.code_pulse.testing import (
+    FakeCodeSource,
+    FakeLinkChecker,
+    FakePaperStore,
+    FakeRepo,
+)
 from necromancer_worker.code_pulse.types import (
+    Artifact,
     Cell,
     CellRecord,
     CellStatus,
+    Commit,
     EnvironmentRecord,
     ExecutionResult,
     InstallPath,
+    LinkResult,
+    PaperInfo,
+    ReasonCode,
     RevisionChoice,
     RevisionRole,
     RevisionSource,
@@ -178,9 +198,56 @@ def test_achieved_level_range_enforced(store: PgCodePulseStore) -> None:
 def test_unsupported_fields_are_refused() -> None:
     """Covers code-pulse R14.3: only known columns are ever written."""
     unused = PgCodePulseStore(None)
-    for name in ("snapshot_id", "reason_code", "notebooks", "id", "x; drop table t"):
+    for name in ("notebooks", "skipped_notebooks", "id", "x; drop table t"):
         with pytest.raises(ValueError, match="code_runs"):
             unused.update_code_run(_rid(), **{name: "v"})
+    with pytest.raises(TypeError, match="snapshot_id"):
+        unused.update_code_run(_rid(), snapshot_id=123)
+    with pytest.raises(TypeError, match="reason_code"):
+        unused.update_code_run(_rid(), reason_code=123)
+    with pytest.raises(TypeError, match="revision"):
+        unused.update_code_run(_rid(), revision="bad")
+
+
+def test_update_code_run_accepts_snapshot_id_and_reason_code_without_sql_columns() -> None:
+    """Covers code-pulse R1.1, R1.3, R14.3: non-column CodeRun fields never enter SQL."""
+    executed: list[tuple[str, list[object]]] = []
+
+    class _FakeConn:
+        def __init__(self) -> None:
+            self.commits = 0
+            self.rollbacks = 0
+
+        def execute(self, sql: str, params: list[object]) -> None:
+            executed.append((sql, list(params)))
+
+        def commit(self) -> None:
+            self.commits += 1
+
+        def rollback(self) -> None:
+            self.rollbacks += 1
+
+    conn = _FakeConn()
+    store = PgCodePulseStore(conn)
+    run = _rid()
+    when = datetime(2020, 1, 2, tzinfo=UTC)
+    choice = RevisionChoice("abc123", when, RevisionSource.PUBLICATION_DATE, None)
+
+    store.update_code_run(run, snapshot_id="abc123", revision=choice)
+    store.update_code_run(
+        run, level0_label=MISSING_CODE_LABEL, reason_code=ReasonCode.CODE_UNAVAILABLE
+    )
+    store.update_code_run(run, reason_code=ReasonCode.CODE_UNAVAILABLE)
+
+    assert conn.commits == 3
+    assert conn.rollbacks == 0
+    assert len(executed) == 3
+    for sql_text, _ in executed:
+        assert "snapshot_id" not in sql_text
+        assert "reason_code" not in sql_text
+    assert "revision_sha" in executed[0][0]
+    assert "level0_label" in executed[1][0]
+    assert "do nothing" in executed[2][0]
 
 
 @db
@@ -355,3 +422,127 @@ def test_deletion_state_check_refuses_unknown_values(store: PgCodePulseStore) ->
     with pytest.raises(Exception, match="deletion_state"):
         store.update_code_run(run, deletion_state="deleted")
     store.update_code_run(run, deletion_state="done")  # the connection is usable afterwards
+
+
+@db
+def test_snapshot_fetch_and_notebooks_round_trip_with_pg_store(
+    database_url: str, store: PgCodePulseStore, tmp_path: Path
+) -> None:
+    """Covers code-pulse R1.1, R1.5, R1.8, R2.5: fetch_snapshot works against PgCodePulseStore."""
+    nb_json = (
+        '{"nbformat": 4, "nbformat_minor": 5, "metadata": {}, '
+        '"cells": [{"cell_type": "code", "source": ["x = 1"]}]}'
+    )
+    repo_url = "https://example.org/lab/project"
+    git_run = _rid()
+    git_art = Artifact("a1", "p1", "code", repo_url, "resolver")
+    git_repo = FakeRepo(
+        files={"analysis.ipynb": nb_json},
+        commits=(
+            Commit("newsha", datetime(2022, 1, 1, tzinfo=UTC)),
+            Commit("oldsha", datetime(2020, 1, 1, tzinfo=UTC)),
+        ),
+        default_head="newsha",
+    )
+    git_ports = Ports(
+        papers=FakePaperStore(
+            {"p1": PaperInfo("p1", date(2021, 6, 1), "journal", False)}, {"p1": [git_art]}
+        ),
+        source=FakeCodeSource({repo_url: git_repo}),
+        checker=FakeLinkChecker({"a1": LinkResult("alive", None, False, repo_url, None, None)}),
+        store=store,
+    )
+
+    out = fetch_snapshot(SnapshotContext(git_run, "p1", tmp_path / "git"), git_ports)
+    assert out.status is SnapshotStatus.FETCHED
+    assert out.snapshot_id == "oldsha"
+    assert out.root is not None
+    # Before put_cells, code_run already reflects the revision and pending snapshot_id.
+    record = store.code_run(git_run)
+    assert record.revision == out.revision
+    assert record.snapshot_id == "oldsha"
+
+    # Persist notebooks/cells as building_environment does; a fresh connection reads it from DB.
+    selection = select_notebooks(out.root, (git_art,))
+    record_notebooks(git_run, out.root, selection, record.snapshot_id or "current", store)
+    reader = _open(database_url)
+    try:
+        persisted = reader.code_run(git_run)
+        assert persisted.revision == out.revision
+        assert persisted.snapshot_id == "oldsha"
+    finally:
+        reader.close()
+
+    # Notebook-only source (no git sha, notebook_version='v7') preserves snapshot_id into cells.
+    nb_url = "https://www.kaggle.com/code/someone/synthetic-nb"
+    nb_run = _rid()
+    nb_art = Artifact("a2", "p2", "notebook", nb_url, "resolver")
+    nb_ports = Ports(
+        papers=FakePaperStore({"p2": PaperInfo("p2", None, None, True)}, {"p2": [nb_art]}),
+        source=FakeCodeSource(
+            {nb_url: FakeRepo(files={"run.ipynb": nb_json}, notebook_version="v7")}
+        ),
+        checker=FakeLinkChecker({"a2": LinkResult("alive", None, False, nb_url, None, None)}),
+        store=store,
+    )
+    nb_out = fetch_snapshot(SnapshotContext(nb_run, "p2", tmp_path / "nb"), nb_ports)
+    assert nb_out.status is SnapshotStatus.FETCHED
+    assert nb_out.snapshot_id == "v7"
+    assert nb_out.root is not None
+    assert store.code_run(nb_run).snapshot_id == "v7"
+    nb_sel = select_notebooks(nb_out.root, (nb_art,))
+    record_notebooks(
+        nb_run, nb_out.root, nb_sel, store.code_run(nb_run).snapshot_id or "current", store
+    )
+    reader2 = _open(database_url)
+    try:
+        assert reader2.code_run(nb_run).snapshot_id == "v7"
+    finally:
+        reader2.close()
+
+
+@db
+def test_snapshot_missing_code_persists_level0_label_with_pg_store(
+    store: PgCodePulseStore, tmp_path: Path
+) -> None:
+    """Covers code-pulse R1.3, R1.7: missing code updates code_runs cleanly without ValueError."""
+    dead_run = _rid()
+    repo_url = "https://example.org/lab/gone"
+    art = Artifact("a1", "p1", "code", repo_url, "resolver")
+    dead_ports = Ports(
+        papers=FakePaperStore(
+            {"p1": PaperInfo("p1", date(2020, 6, 1), "journal", False)}, {"p1": [art]}
+        ),
+        source=FakeCodeSource({}),
+        checker=FakeLinkChecker(
+            {"a1": LinkResult("dead", "not_found", True, repo_url, None, None)}
+        ),
+        store=store,
+    )
+    out = fetch_snapshot(SnapshotContext(dead_run, "p1", tmp_path / "dead"), dead_ports)
+    assert out.status is SnapshotStatus.DATA_MISSING
+    assert out.reason_code is ReasonCode.CODE_UNAVAILABLE
+    assert out.level0_label == MISSING_CODE_LABEL
+    conn: Any = store._conn
+    row = conn.execute(
+        "select level0_label from engine.code_runs where run_id = %s::uuid", [dead_run]
+    ).fetchone()
+    conn.commit()
+    assert row == (MISSING_CODE_LABEL,)
+
+    # No artifact at all also succeeds against Postgres.
+    empty_run = _rid()
+    empty_ports = Ports(
+        papers=FakePaperStore({"p2": PaperInfo("p2", None, None, True)}, {"p2": []}),
+        source=FakeCodeSource({}),
+        checker=FakeLinkChecker(),
+        store=store,
+    )
+    empty_out = fetch_snapshot(SnapshotContext(empty_run, "p2", tmp_path / "empty"), empty_ports)
+    assert empty_out.status is SnapshotStatus.DATA_MISSING
+    assert empty_out.reason_code is ReasonCode.CODE_UNAVAILABLE
+    row2 = conn.execute(
+        "select level0_label from engine.code_runs where run_id = %s::uuid", [empty_run]
+    ).fetchone()
+    conn.commit()
+    assert row2 == (MISSING_CODE_LABEL,)
