@@ -343,6 +343,83 @@ def test_the_stage_opens_and_closes_the_repair_run_record(monkeypatch: pytest.Mo
     assert result.outcome == "repaired" and result.reason_code == "fix_tested"
 
 
+def test_a_redelivered_job_after_data_missing_returns_it_and_runs_no_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Covers repair-loop R1.9 and necro-rules 6: lost data never ends as a repair later."""
+    rig = Rig()
+    missing = RepairOutcome(OutcomeKind.DATA_MISSING, ReasonCode.DATA_UNAVAILABLE, rounds_used=1)
+    rig.store.start_run(RUN, NOW)
+    rig.store.finish_run(RUN, missing)
+    loops: list[int] = []
+
+    def answer() -> RepairOutcome:
+        loops.append(1)
+        return RepairOutcome(OutcomeKind.REPAIRED, ReasonCode.FIX_TESTED, rounds_used=1)
+
+    _patch_loop(monkeypatch, answer)
+    result = make_run_repairing(rig.deps)(_ctx())
+    assert loops == []
+    assert result == to_stage_result(missing)
+    assert result.outcome == "data_missing" and result.reason_code == "data_unavailable"
+    row = rig.store.run_row(RUN)
+    assert row is not None and row.outcome == missing
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        RepairOutcome(OutcomeKind.REPAIRED, ReasonCode.FIX_TESTED, rounds_used=2),
+        RepairOutcome(
+            OutcomeKind.UNREPAIRABLE,
+            ReasonCode.LIMITS_REACHED,
+            rounds_used=4,
+            limit_hit=LimitHit.ROUNDS,
+        ),
+    ],
+)
+def test_a_redelivered_job_after_a_final_outcome_returns_the_stored_result(
+    monkeypatch: pytest.MonkeyPatch, stored: RepairOutcome
+) -> None:
+    """Covers repair-loop R1.5: a finished run is answered from its record, not run again."""
+    rig = Rig()
+    rig.store.start_run(RUN, NOW)
+    rig.store.finish_run(RUN, stored)
+    loops: list[int] = []
+
+    def answer() -> RepairOutcome:
+        loops.append(1)
+        return RepairOutcome(OutcomeKind.DATA_MISSING, ReasonCode.DATA_UNAVAILABLE)
+
+    _patch_loop(monkeypatch, answer)
+    result = make_run_repairing(rig.deps)(_ctx())
+    assert loops == [] and result == to_stage_result(stored)
+    row = rig.store.run_row(RUN)
+    assert row is not None and row.outcome == stored
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        RepairOutcome(OutcomeKind.FAILED, error_class=ErrorClass.NETWORK_EXTERNAL),
+        RepairOutcome(OutcomeKind.DEFERRED, not_before=NOW),
+    ],
+)
+def test_a_failed_or_deferred_run_is_resumed_and_finished(
+    monkeypatch: pytest.MonkeyPatch, stored: RepairOutcome
+) -> None:
+    """Covers repair-loop R1.7, R18.5: only a final outcome stops the loop from running."""
+    rig = Rig()
+    rig.store.start_run(RUN, NOW)
+    rig.store.finish_run(RUN, stored)
+    repaired = RepairOutcome(OutcomeKind.REPAIRED, ReasonCode.FIX_TESTED, rounds_used=1)
+    _patch_loop(monkeypatch, lambda: repaired)
+    result = make_run_repairing(rig.deps)(_ctx())
+    assert result.outcome == "repaired"
+    row = rig.store.run_row(RUN)
+    assert row is not None and row.outcome == repaired
+
+
 def test_a_missing_finding_sink_is_failed_infrastructure(monkeypatch: pytest.MonkeyPatch) -> None:
     """Covers repair-loop R1.10: no sink gives infrastructure with the detail, no outcome."""
 

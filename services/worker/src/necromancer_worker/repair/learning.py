@@ -483,7 +483,7 @@ def _failed(
     deps: LearningDeps, ctx: StageContext, closure: RunClosure | None, exc: Exception
 ) -> StageResult:
     """Record ``failed`` only on the final attempt; either way report ``failed`` (R13.8)."""
-    ctx.logger.error("recipe_learning failed: %s", type(exc).__name__, exc_info=True)
+    ctx.logger.error("recipe_learning failed: %s", type(exc).__name__)
     if closure is not None:
         final, run_id = closure.final_attempt, closure.run_id
     else:

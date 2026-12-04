@@ -14,7 +14,9 @@ core ``StageResult`` exactly as in the design's outcome table:
 * ``deferred`` with ``details`` ``not_before`` and ``reason`` ``quota_deferred`` (R18.5).
 
 ``fix_rejected`` is never written here; it follows the verifier's cheat check. The stage never
-raises: an unexpected error becomes ``failed`` / ``infrastructure``. Only the error class and
+raises: an unexpected error becomes ``failed`` / ``infrastructure``. A run whose stored outcome
+is final (``repaired``, ``unrepairable``, ``data_missing``) is not run again: the stage returns
+the stored outcome's result. Only the error class and
 the exception type are logged, never an exception message. The CLI entry is created in step 39.
 """
 
@@ -43,6 +45,12 @@ REASON_QUOTA_DEFERRED: Final[str] = "quota_deferred"
 # ``check_failed``. ``environment`` and ``code`` would send the run back to the repairer (R1.7).
 _FAILED_CLASSES: Final[frozenset[ErrorClass]] = frozenset(
     {ErrorClass.NETWORK_EXTERNAL, ErrorClass.INFRASTRUCTURE}
+)
+
+
+# The outcomes a stored run keeps for good; ``failed`` and ``deferred`` are resumed (R1.7, R18.5).
+_FINAL_KINDS: Final[frozenset[OutcomeKind]] = frozenset(
+    {OutcomeKind.REPAIRED, OutcomeKind.UNREPAIRABLE, OutcomeKind.DATA_MISSING}
 )
 
 
@@ -94,7 +102,13 @@ def make_run_repairing(deps: RepairDeps) -> Callable[[StageContext], StageResult
     def run_repairing(ctx: StageContext) -> StageResult:
         detail: str | None = None
         try:
-            deps.store.start_run(ctx.run_id, ctx.clock.now())
+            row = deps.store.start_run(ctx.run_id, ctx.clock.now())
+            stored = row.outcome
+            if stored is not None and stored.kind in _FINAL_KINDS:
+                # A redelivered job of a finished run: answer with what was stored, run no
+                # loop. A stored ``data_missing`` in particular can never turn into a repair
+                # (necro-rules 6). ``failed`` and ``deferred`` rows are resumed instead.
+                return to_stage_result(stored)
             try:
                 outcome = run_loop(ctx, deps)
             except FindingSinkMissing:

@@ -371,6 +371,49 @@ def test_finish_run_replaces_the_previous_outcome_columns(repair: PgRepairStore)
 
 
 @pytest.mark.db
+def test_a_finished_data_missing_run_cannot_be_finished_otherwise(
+    repair: PgRepairStore, clock: FakeClock
+) -> None:
+    """Covers repair-loop R1.9 and necro-rules 6: data_missing is final at the store."""
+    run = _rid()
+    repair.start_run(run, T0)
+    missing = RepairOutcome(OutcomeKind.DATA_MISSING, ReasonCode.DATA_UNAVAILABLE)
+    repair.finish_run(run, missing)
+    ended = repair.start_run(run, T0).ended_at
+    clock.advance(timedelta(hours=1))
+    for other in (
+        RepairOutcome(
+            OutcomeKind.REPAIRED, ReasonCode.FIX_TESTED, rounds_used=1, fix_attempt_ids=(_rid(),)
+        ),
+        RepairOutcome(OutcomeKind.FAILED, error_class=ErrorClass.INFRASTRUCTURE),
+        RepairOutcome(OutcomeKind.DEFERRED, not_before=T0),
+    ):
+        with pytest.raises(ValueError, match="final"):
+            repair.finish_run(run, other)
+        row = repair.start_run(run, T0)
+        assert row.outcome == missing and row.ended_at == ended
+    # Finishing it again as data_missing changes nothing and does not fail.
+    repair.finish_run(run, missing)
+    row = repair.start_run(run, T0)
+    assert row.outcome == missing and row.ended_at == ended
+    # An unknown run is still a KeyError.
+    with pytest.raises(KeyError):
+        repair.finish_run(_rid(), missing)
+
+
+@pytest.mark.db
+def test_a_failed_or_deferred_run_can_still_be_finished(repair: PgRepairStore) -> None:
+    """Covers repair-loop R1.7, R18.5: only data_missing is final."""
+    run = _rid()
+    repair.start_run(run, T0)
+    repair.finish_run(run, RepairOutcome(OutcomeKind.FAILED, error_class=ErrorClass.INFRASTRUCTURE))
+    repair.finish_run(run, RepairOutcome(OutcomeKind.DEFERRED, not_before=T0))
+    missing = RepairOutcome(OutcomeKind.DATA_MISSING, ReasonCode.DATA_UNAVAILABLE)
+    repair.finish_run(run, missing)
+    assert repair.start_run(run, T0).outcome == missing
+
+
+@pytest.mark.db
 def test_learning_state_round_trip(repair: PgRepairStore, clock: FakeClock) -> None:
     """Covers repair-loop R13.3: the learning state of a run is stored and replaced."""
     run, other = _rid(), _rid()

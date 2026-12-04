@@ -141,7 +141,27 @@ create trigger repair_attempts_verifier_guard
     before update on engine.repair_attempts
     for each row execute function engine.repair_attempts_verifier_guard();
 
-revoke execute on function engine.recipes_origin_immutable(), engine.repair_attempts_verifier_guard()
+-- A run that ended as data_missing stays data_missing, for every role including the table owner:
+-- lost data is never reported as repaired later (necro-rules 6). Other outcomes stay changeable,
+-- so failed and deferred runs can be resumed and finished.
+create function engine.repair_runs_data_missing_final() returns trigger
+    language plpgsql
+    set search_path = ''
+as $$
+begin
+    if old.outcome = 'data_missing' and new.outcome is distinct from 'data_missing' then
+        raise exception 'repair_runs.outcome data_missing is final';
+    end if;
+    return new;
+end;
+$$;
+
+create trigger repair_runs_data_missing_final
+    before update on engine.repair_runs
+    for each row execute function engine.repair_runs_data_missing_final();
+
+revoke execute on function engine.recipes_origin_immutable(), engine.repair_attempts_verifier_guard(),
+    engine.repair_runs_data_missing_final()
     from public, anon, authenticated;
 
 revoke all on engine.recipes, engine.recipe_uses, engine.cell_labels, engine.repair_runs,

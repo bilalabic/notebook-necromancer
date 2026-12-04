@@ -178,6 +178,10 @@ class OpenAIProvider:
             "model": model_id,
             "input": _input_items(request.messages, self._snapshot()),
             "max_output_tokens": request.max_output_tokens,
+            # Never let the provider retain the request or the reply: they can carry
+            # confidential code. Function-call batches are resent by this class, not recalled
+            # from a stored response, so nothing needs the provider-side copy.
+            "store": False,
         }
         if request.tools:
             kwargs["tools"] = [_tool_param(tool) for tool in request.tools]

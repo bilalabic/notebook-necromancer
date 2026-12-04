@@ -313,12 +313,18 @@ class PgRepairStore(_PgStore):
         return _run_from_row(row)
 
     def finish_run(self, run_id: str, outcome: RepairOutcome) -> None:
-        """Record the outcome and the end time; ``KeyError`` for an unknown run."""
+        """Record the outcome and the end time; ``KeyError`` for an unknown run.
+
+        A stored ``data_missing`` outcome is final (necro-rules 6): finishing such a run again
+        leaves the row untouched when the new outcome is ``data_missing`` too, and raises
+        ``ValueError`` for any other outcome. ``failed`` and ``deferred`` rows can be finished.
+        """
         with self._tx() as conn:
             cur = conn.execute(
                 "update engine.repair_runs set ended_at = %s, outcome = %s, reason_code = %s, "
                 "rounds_used = %s, limit_hit = %s, error_class = %s, not_before = %s, "
-                "fix_attempt_ids = %s::uuid[] where run_id = %s::uuid",
+                "fix_attempt_ids = %s::uuid[] where run_id = %s::uuid "
+                "and outcome is distinct from 'data_missing'",
                 (
                     self._clock.now(),
                     outcome.kind.value,
@@ -332,7 +338,14 @@ class PgRepairStore(_PgStore):
                 ),
             )
             if cur.rowcount != 1:
-                raise KeyError(run_id)
+                stored = conn.execute(
+                    "select outcome from engine.repair_runs where run_id = %s::uuid",
+                    (run_id,),
+                ).fetchone()
+                if stored is None:
+                    raise KeyError(run_id)
+                if outcome.kind is not OutcomeKind.DATA_MISSING:
+                    raise ValueError("a data_missing run is final")
 
     def learning_state(self, run_id: str) -> LearningState | None:
         """Return the state of the run's ``recipe_learning`` job, or ``None``."""

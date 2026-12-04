@@ -171,6 +171,43 @@ def test_request_carries_model_limit_key_and_messages() -> None:
     ]
 
 
+def test_every_call_asks_the_provider_not_to_store_it() -> None:
+    """Covers repair-loop R16.1: confidential code and replies are not retained provider-side."""
+    schema = {"type": "object", "properties": {}}
+    tool = ToolSpec("edit_cell", "edit one cell", {"type": "object", "properties": {}})
+    variants = (
+        _request(),
+        _request(tools=(tool,)),
+        _request(json_schema=schema),
+        _request(tools=(tool,), json_schema=schema),
+    )
+    for request in variants:
+        recorder = Recorder(_ok([_text_item("ok")], _usage(1, 1)))
+        _complete(recorder, request)
+        assert recorder.body()["store"] is False
+    # A second turn of a tool conversation is also sent with store=False.
+    recorder = Recorder(
+        _ok([_call_item("call_a", "edit_cell", "{}")], _usage(1, 1)),
+        _ok([_text_item("done")], _usage(1, 1)),
+    )
+    provider = OpenAIProvider(http_client=recorder.client())
+    for messages in (
+        (Message("user", (TextPart("go"),)),),
+        (
+            Message("user", (TextPart("go"),)),
+            Message("tool", (TextPart("result"),), tool_call_id="call_a"),
+        ),
+    ):
+        provider.complete(
+            _request(messages=messages, tools=(tool,)),
+            model_id=MODEL_ID,
+            api_key=Secret(KEY_VALUE),
+            timeout_s=5.0,
+            max_retries=0,
+        )
+    assert [recorder.body(i)["store"] for i in range(2)] == [False, False]
+
+
 def test_function_calls_are_mapped_to_tool_calls() -> None:
     recorder = Recorder(
         _ok(

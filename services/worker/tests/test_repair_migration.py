@@ -191,6 +191,54 @@ def test_repair_runs_outcome_columns_are_checked(db_conn: psycopg.Connection[Any
             db_conn.execute(statement)
 
 
+def test_a_data_missing_run_stays_data_missing(db_conn: psycopg.Connection[Any]) -> None:
+    """Covers repair-loop R1.9 and necro-rules 6: lost data is never reported as repaired."""
+    db_conn.execute(f"INSERT INTO engine.repair_runs (run_id) VALUES ('{RUN_ID}')")
+    with as_role(db_conn, "necro_repairer"):
+        db_conn.execute(
+            "UPDATE engine.repair_runs SET outcome = 'data_missing', "
+            "reason_code = 'data_unavailable'"
+        )
+        for statement in (
+            "UPDATE engine.repair_runs SET outcome = 'repaired', reason_code = 'fix_tested'",
+            "UPDATE engine.repair_runs SET outcome = 'failed', error_class = 'infrastructure'",
+            "UPDATE engine.repair_runs SET outcome = 'deferred', not_before = now()",
+            "UPDATE engine.repair_runs SET outcome = NULL",
+        ):
+            with pytest.raises(psycopg.errors.RaiseException), db_conn.transaction():
+                db_conn.execute(statement)
+        # The same outcome, and other columns, can still be written.
+        db_conn.execute("UPDATE engine.repair_runs SET outcome = 'data_missing', rounds_used = 2")
+    row = db_conn.execute("SELECT outcome, rounds_used FROM engine.repair_runs").fetchone()
+    assert row == ("data_missing", 2)
+    # The table owner is held to it too.
+    with pytest.raises(psycopg.errors.RaiseException), db_conn.transaction():
+        db_conn.execute("UPDATE engine.repair_runs SET outcome = 'repaired'")
+
+
+def test_other_repair_run_outcomes_stay_changeable(db_conn: psycopg.Connection[Any]) -> None:
+    """Covers repair-loop R1.7, R18.5: failed and deferred runs are resumed and finished."""
+    db_conn.execute(f"INSERT INTO engine.repair_runs (run_id) VALUES ('{RUN_ID}')")
+    with as_role(db_conn, "necro_repairer"):
+        db_conn.execute(
+            "UPDATE engine.repair_runs SET outcome = 'failed', error_class = 'infrastructure'"
+        )
+        db_conn.execute(
+            "UPDATE engine.repair_runs SET outcome = 'deferred', error_class = NULL, "
+            "not_before = now()"
+        )
+        db_conn.execute(
+            "UPDATE engine.repair_runs SET outcome = 'repaired', not_before = NULL, "
+            "reason_code = 'fix_tested'"
+        )
+        db_conn.execute(
+            "UPDATE engine.repair_runs SET outcome = 'data_missing', "
+            "reason_code = 'data_unavailable'"
+        )
+    row = db_conn.execute("SELECT outcome FROM engine.repair_runs").fetchone()
+    assert row == ("data_missing",)
+
+
 def test_works_in_sandbox_requires_execution_id(db_conn: psycopg.Connection[Any]) -> None:
     """Covers repair-loop R9.3."""
     with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():
@@ -431,7 +479,11 @@ def test_trigger_functions_are_not_executable_from_the_api(
     db_conn: psycopg.Connection[Any],
 ) -> None:
     """Covers repair-loop R15.8."""
-    for function in ("recipes_origin_immutable", "repair_attempts_verifier_guard"):
+    for function in (
+        "recipes_origin_immutable",
+        "repair_attempts_verifier_guard",
+        "repair_runs_data_missing_final",
+    ):
         for role in ("public", "anon", "authenticated"):
             row = db_conn.execute(
                 "SELECT has_function_privilege(%s, %s::regprocedure, 'EXECUTE')",
