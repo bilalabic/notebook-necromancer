@@ -20,6 +20,7 @@
   - link-pulse (28 steps: link probing, SSRF guard, archive recovery, findings, and confidential cleanup), landed in PR 22.
   - verifier (23 steps: claim extraction, cell mapping, numeric/figure/qualitative verification, cheat check, and confidential cleanup), landed in PR 24.
   - repair-loop, part 2 (5 steps: production adapters, scheduler wiring, CLI entry points, boundary/role checks, and confidential cleanup), landed in PR 25.
+  - reports (25 steps: report builder, JSON schema, secret masking, ReportLab PDF rendering, finding sink, notification outbox/delivery, paper status projection, and confidential cleanup), landed in PR 30.
 - From 2026-12-04, deployment work (Supabase migrations, Vercel panel deployment, EC2 t4g.large engine setup, and live smoke testing) is carried out with Google Antigravity (Gemini 4 Neon) on `deploy/*` branches, following `docs/deploy.md` and the deployment scripts under `scripts/deploy/`, together with scoped production bug fixes caught during live rollout:
   - Deployment script, compose, and runbook updates (`scripts/deploy/`, `docs/deploy.md`, `docs/deploy-status.md`), landed in PR 19 and PR 21.
   - Scoped container and compose fixes (sandbox native sdist build toolchain, `.github/workflows/release-images.yml` Python 3.7 exclusion, worker `/runs`/`/envs`/`/data` ownership, and pool-scoped `NECRO_BLOB_*_S3_ADDRESSING_STYLE` forwarding in `docker-compose.yml`), landed in PR 27.
