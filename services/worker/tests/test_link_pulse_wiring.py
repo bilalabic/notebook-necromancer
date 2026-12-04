@@ -16,6 +16,7 @@ import pytest
 
 from necromancer_worker.code_pulse.types import Artifact
 from necromancer_worker.core.clock import FakeClock
+from necromancer_worker.core.db import DbRole
 from necromancer_worker.core.settings import WorkerSettings
 from necromancer_worker.core.stage import StageContext, StageFn, StageName, StageResult
 from necromancer_worker.link_pulse import __main__ as cli
@@ -53,7 +54,7 @@ from necromancer_worker.link_pulse.wiring import (
     close_deps,
     wire,
 )
-from necromancer_worker.scheduler.registry import Registry
+from necromancer_worker.scheduler.registry import Registry, RegistryError
 from necromancer_worker.scheduler.types import CleanupResult, CleanupTarget, JobKind, Pool
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -341,3 +342,66 @@ def test_cli_entry_builds_deps_and_hands_stage_fn_to_run_cli(
     assert prober.closed is True
     assert store.closed is True
     assert reader.closed is True
+
+
+def test_build_deps_finding_sink_uses_get_finding_sink_per_call_and_handles_registry_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Covers link-pulse R7.1. Sink is looked up per call as LINK_PULSE; RegistryError -> None."""
+
+    class _FakeRegistry(Registry):
+        def __init__(self) -> None:
+            super().__init__()
+            self.seen_roles: list[DbRole] = []
+            self.current_sink: InMemoryFindingSink | None = None
+
+        def get_finding_sink(self, role: DbRole) -> InMemoryFindingSink:
+            self.seen_roles.append(role)
+            if self.current_sink is None:
+                raise RegistryError("no finding sink is registered")
+            return self.current_sink
+
+    dummy_store = PgLinkCheckStore(cast("Any", object()))
+    dummy_reader = PgArtifactReader(cast("Any", object()))
+    monkeypatch.setattr(
+        PgLinkCheckStore, "from_env", classmethod(lambda cls, env=None: dummy_store)
+    )
+    monkeypatch.setattr(
+        PgArtifactReader, "from_env", classmethod(lambda cls, env=None: dummy_reader)
+    )
+    monkeypatch.setattr(wiring, "client_from_env", lambda _env=None: object())
+
+    fake_registry = _FakeRegistry()
+    deps = build_deps({"NECRO_CACHE_DIR": str(tmp_path / "cache")}, fake_registry)
+    try:
+        # Unset: RegistryError maps to the no-sink (None) path.
+        assert deps.checker.finding_sink() is None
+        first_sink = InMemoryFindingSink()
+        fake_registry.current_sink = first_sink
+        assert deps.checker.finding_sink() is first_sink
+        second_sink = InMemoryFindingSink()
+        fake_registry.current_sink = second_sink
+        assert deps.checker.finding_sink() is second_sink
+        fake_registry.current_sink = None
+        assert deps.checker.finding_sink() is None
+        assert fake_registry.seen_roles == [DbRole.LINK_PULSE] * 4
+    finally:
+        close_deps(deps)
+
+    # Also verify against a real scheduler Registry instance.
+    real_registry = Registry()
+    real_roles: list[DbRole] = []
+    real_sink = InMemoryFindingSink()
+
+    def build_sink(role: DbRole) -> InMemoryFindingSink:
+        real_roles.append(role)
+        return real_sink
+
+    real_deps = build_deps({"NECRO_CACHE_DIR": str(tmp_path / "cache")}, real_registry)
+    try:
+        assert real_deps.checker.finding_sink() is None
+        real_registry.finding_sink(build_sink)
+        assert real_deps.checker.finding_sink() is real_sink
+        assert real_roles == [DbRole.LINK_PULSE]
+    finally:
+        close_deps(real_deps)

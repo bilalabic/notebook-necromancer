@@ -399,24 +399,43 @@ class PgArtifactReader:
 
 
 class SinkRegistry(Protocol):
-    """What ``RegistryFindingSink`` needs of the registry: the sink reports registered, if any."""
+    """What ``RegistryFindingSink`` needs of the registry: role-scoped finding-sink lookup."""
 
-    @property
-    def finding_sink(self) -> FindingSink | None:
-        """Return the registered finding sink, or ``None`` before reports registers one."""
+    def get_finding_sink(self, role: DbRole) -> FindingSink:
+        """Return the finding sink for ``role``, raising ``RegistryError`` when unset."""
         ...
 
 
-class RegistryFindingSink:
-    """Resolves the finding sink at call time, because reports registers it after link-pulse."""
+def _is_registry_error(exc: Exception) -> bool:
+    """True when ``exc`` is ``RegistryError`` (checked by MRO without importing ``scheduler``)."""
+    return any(cls.__name__ == "RegistryError" for cls in type(exc).__mro__)
 
-    def __init__(self, registry: SinkRegistry | None) -> None:
+
+class RegistryFindingSink:
+    """Resolves the finding sink per call as ``DbRole.LINK_PULSE`` (R7.1)."""
+
+    def __init__(
+        self,
+        registry: SinkRegistry | None,
+        *,
+        missing_error: type[Exception] | None = None,
+    ) -> None:
         self._registry = registry
+        self._missing_error = missing_error
 
     def __call__(self) -> FindingSink | None:
         if self._registry is None:
             return None
-        return self._registry.finding_sink
+        try:
+            return self._registry.get_finding_sink(DbRole.LINK_PULSE)
+        except Exception as exc:
+            if self._missing_error is not None:
+                if isinstance(exc, self._missing_error):
+                    return None
+                raise
+            if _is_registry_error(exc):
+                return None
+            raise
 
 
 __all__ = [

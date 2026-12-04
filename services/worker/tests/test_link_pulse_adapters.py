@@ -54,19 +54,28 @@ def _uid() -> str:
     return str(uuid.uuid4())
 
 
+class _StubRegistryError(Exception):
+    """Stub error whose class is named ``RegistryError`` for unit tests."""
+
+
+_StubRegistryError.__name__ = "RegistryError"
+
+
 class _StubRegistry:
-    """Minimal registry exposing ``finding_sink`` for unit tests."""
+    """Minimal registry exposing ``get_finding_sink(role)`` for unit tests."""
 
     def __init__(self, sink: FindingSink | None = None) -> None:
-        self._sink = sink
+        self.sink = sink
+        self.roles: list[DbRole] = []
+        self.error: Exception | None = None
 
-    @property
-    def finding_sink(self) -> FindingSink | None:
-        return self._sink
-
-    @finding_sink.setter
-    def finding_sink(self, sink: FindingSink | None) -> None:
-        self._sink = sink
+    def get_finding_sink(self, role: DbRole) -> FindingSink:
+        self.roles.append(role)
+        if self.error is not None:
+            raise self.error
+        if self.sink is None:
+            raise _StubRegistryError("no finding sink is registered")
+        return self.sink
 
 
 @pytest.fixture(scope="module")
@@ -166,21 +175,27 @@ def test_adapters_satisfy_protocols() -> None:
 
 
 def test_registry_finding_sink_resolves_at_call_time() -> None:
-    """Covers link-pulse R7.1. RegistryFindingSink looks up registry.finding_sink per call."""
+    """Covers link-pulse R7.1. RegistryFindingSink calls get_finding_sink(LINK_PULSE) per call."""
     stub = _StubRegistry()
     lookup = RegistryFindingSink(stub)
     assert lookup() is None
 
     first = InMemoryFindingSink()
-    stub.finding_sink = first
+    stub.sink = first
     assert lookup() is first
 
     second = InMemoryFindingSink()
-    stub.finding_sink = second
+    stub.sink = second
     assert lookup() is second
 
-    stub.finding_sink = None
+    stub.sink = None
     assert lookup() is None
+    assert stub.roles == [DbRole.LINK_PULSE] * 4
+
+    stub.error = RuntimeError("unexpected provider failure")
+    with pytest.raises(RuntimeError, match="unexpected provider failure"):
+        lookup()
+
     assert RegistryFindingSink(None)() is None
 
 

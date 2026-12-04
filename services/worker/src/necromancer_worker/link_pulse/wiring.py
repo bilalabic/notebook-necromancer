@@ -30,7 +30,6 @@ from necromancer_worker.link_pulse.adapters import (
     PgArtifactReader,
     PgLinkCheckStore,
     RegistryFindingSink,
-    SinkRegistry,
 )
 from necromancer_worker.link_pulse.checker import CheckerDeps
 from necromancer_worker.link_pulse.cleanup import PARTICIPANT as CLEANUP_PARTICIPANT
@@ -51,7 +50,7 @@ from necromancer_worker.link_pulse.special import github_state
 from necromancer_worker.link_pulse.stage import StageDeps, make_run_link_check
 from necromancer_worker.link_pulse.types import ProbeResult
 from necromancer_worker.mcp_sources import client_from_env
-from necromancer_worker.scheduler.registry import CleanupFn, Registry
+from necromancer_worker.scheduler.registry import CleanupFn, Registry, RegistryError
 from necromancer_worker.scheduler.types import Pool
 
 logger = logging.getLogger(__name__)
@@ -192,7 +191,7 @@ def build_deps(env: Mapping[str, str], registry: Registry | None) -> StageDeps:
 
     finding_sink: Callable[[], FindingSink | None]
     if registry is not None:
-        finding_sink = RegistryFindingSink(cast("SinkRegistry", registry))
+        finding_sink = RegistryFindingSink(registry, missing_error=RegistryError)
     else:
         finding_sink = _cli_finding_sink(env)
 
