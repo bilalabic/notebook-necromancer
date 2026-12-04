@@ -58,10 +58,49 @@ def ensure_supabase_roles(conn: psycopg.Connection[Any]) -> None:
     conn.commit()
 
 
+def ensure_supabase_stubs(conn: psycopg.Connection[Any]) -> None:
+    """Create minimal ``auth`` and ``supabase_realtime`` stubs in plain test databases.
+
+    ``fresh_database`` clones ``template1``, which lacks the Supabase-managed ``auth`` schema and
+    ``supabase_realtime`` publication. Every check is idempotent so this is a no-op on full
+    Supabase Postgres databases where those objects already exist.
+    """
+    has_auth = conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'auth'").fetchone()
+    if has_auth is None:
+        conn.execute("CREATE SCHEMA auth")
+        conn.execute("GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role")
+
+    has_auth_users = conn.execute("SELECT to_regclass('auth.users')").fetchone()
+    if has_auth_users is None or has_auth_users[0] is None:
+        conn.execute("CREATE TABLE auth.users (id uuid PRIMARY KEY, raw_app_meta_data jsonb)")
+
+    has_auth_uid = conn.execute(
+        "SELECT 1 FROM pg_proc AS p "
+        "JOIN pg_namespace AS n ON n.oid = p.pronamespace "
+        "WHERE n.nspname = 'auth' AND p.proname = 'uid' AND p.pronargs = 0"
+    ).fetchone()
+    if has_auth_uid is None:
+        conn.execute(
+            "CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ "
+            "SELECT nullif("
+            "nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub', ''"
+            ")::uuid $$"
+        )
+        conn.execute("GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role")
+
+    has_pub = conn.execute(
+        "SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime'"
+    ).fetchone()
+    if has_pub is None:
+        conn.execute("CREATE PUBLICATION supabase_realtime")
+    conn.commit()
+
+
 def apply_migrations(conn: psycopg.Connection[Any], directory: Path | None = None) -> list[str]:
     """Apply every migration file, one transaction each; stop at the first failure."""
     files = migration_files(directory if directory is not None else default_migrations_dir())
     ensure_supabase_roles(conn)
+    ensure_supabase_stubs(conn)
     applied: list[str] = []
     for path in files:
         text = path.read_text(encoding="utf-8")
