@@ -159,8 +159,8 @@ def test_the_scheduler_wiring_module_is_loaded_with_the_others(tmp_path: Path) -
     for pool in PHASE_POOLS:
         assert (JobKind.CONFIDENTIAL_CLEANUP, pool.value) in registry.phases_for(pool)
         assert f"confidential_cleanup:{pool.value}" not in registry.missing_handlers(pool)
-    # The verifier pool holds no participant of another spec on this branch; repairer holds its own.
-    assert set(registry.cleanups_for(Pool.VERIFIER)) == {SCHEDULER_REPORTS_LOGS}
+    # Verifier and repairer each wire their own confidential cleanup participant.
+    assert set(registry.cleanups_for(Pool.VERIFIER)) == {SCHEDULER_REPORTS_LOGS, "verifier"}
     assert set(registry.cleanups_for(Pool.REPAIRER)) == {"repairer"}
 
 

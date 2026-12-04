@@ -235,6 +235,12 @@ Security and exposure:
 - `test_link_pulse_findings.py`'s `validate_card` test skips until `necromancer_worker.reports` lands on `main`.
 - `test_link_pulse_boundaries.py` allow-lists `link_pulse/cleanup.py` strictly for `CleanupResult` and `CleanupTarget` from `necromancer_worker.scheduler.registry`.
 
+## verifier (landing review)
+
+- `services/worker/src/necromancer_worker/verifier/wiring.py:127,146-156`: `close_deps` closes the verifier DB connection but does not close any underlying DB/HTTP resources held inside `FacadeModel`; consider adding a `close()` hook on `FacadeModel`/`ModelFacade`.
+- `services/worker/src/necromancer_worker/verifier/__main__.py:488`: CLI setup `except` tuple omits `ModelConfigError` (already caught in `wiring.py:324`).
+- `services/worker/src/necromancer_worker/verifier/wiring.py:244-250`: `cleanup_participant` returns `done` (0 deleted) when `target.paper_id` is empty/None; safe today since verifier writes require `paper_id`, though checking `critical_cells` or logging a warning would add extra defense-in-depth.
+
 ## repair-loop (part 2)
 
 - `services/worker/src/necromancer_worker/repair/wiring.py:295-322,593-594`: `build_deps`/`build_learning_deps` open persistent DB connections and `PyPiPackageVersions`'s `HttpClient` via `_Once` without a shutdown hook, and `__main__.py`/`learning_main.py` do not close deps in a `finally` block.
