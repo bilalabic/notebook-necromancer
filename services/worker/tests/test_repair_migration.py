@@ -496,27 +496,42 @@ def test_trigger_functions_are_not_executable_from_the_api(
 def test_repairer_is_refused_on_claims(db_conn: psycopg.Connection[Any], table: str) -> None:
     """Covers repair-loop R15.1 (necro-rules 4).
 
-    The claims table belongs to the verifier spec and may not exist on this branch, so the test
-    creates a stand-in with the same name as the owner; the grants the roles get on new tables
-    are the ones from worker-foundation's migration.
+    When the verifier migration has already created ``verifier_private.claims``, test that real
+    table directly; otherwise create a stand-in with the same name as the owner so worker-
+    foundation's schema and default grants are still verified.
     """
     schema, name = table.split(".")
-    db_conn.execute(f"CREATE TABLE {table} (id int, claim text)")
-    db_conn.execute(f"INSERT INTO {table} VALUES (1, 'synthetic claim')")
-    for statement in (
-        f"SELECT * FROM {table}",
-        f"SELECT id FROM {table}",
-        f"INSERT INTO {table} VALUES (2, 'x')",
-        f"UPDATE {table} SET claim = 'x'",
-        f"DELETE FROM {table}",
-    ):
+    exists_row = db_conn.execute("SELECT to_regclass(%s) IS NOT NULL", (table,)).fetchone()
+    assert exists_row is not None
+    if exists_row[0]:
+        statements = (
+            f"SELECT * FROM {table}",
+            f"SELECT id FROM {table}",
+            f"INSERT INTO {table} DEFAULT VALUES",
+            f"UPDATE {table} SET id = id",
+            f"DELETE FROM {table}",
+        )
+    else:
+        db_conn.execute(f"CREATE TABLE {table} (id int, claim text)")
+        db_conn.execute(f"INSERT INTO {table} VALUES (1, 'synthetic claim')")
+        statements = (
+            f"SELECT * FROM {table}",
+            f"SELECT id FROM {table}",
+            f"INSERT INTO {table} VALUES (2, 'x')",
+            f"UPDATE {table} SET claim = 'x'",
+            f"DELETE FROM {table}",
+        )
+    for statement in statements:
         with (
             pytest.raises(psycopg.errors.InsufficientPrivilege),
             as_role(db_conn, "necro_repairer"),
         ):
             db_conn.execute(statement)
-    row = db_conn.execute("SELECT has_table_privilege('necro_repairer', %s, 'SELECT')", (table,))
-    assert row.fetchone() == (False,)
+    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+        row = db_conn.execute(
+            "SELECT has_table_privilege('necro_repairer', %s, %s)", (table, privilege)
+        )
+        assert row.fetchone() == (False,), (schema, name, privilege)
     row = db_conn.execute(
         "SELECT has_any_column_privilege('necro_repairer', %s, 'SELECT')", (table,)
     )
