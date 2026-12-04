@@ -8,7 +8,8 @@ outside it.
 * ``SUPABASE_SERVICE_ROLE_KEY`` in any form;
 * a ``NECRO_DB_URL_*`` variable other than the three allowed ones;
 * a DSN in an allowed variable whose user is ``postgres``, ``supabase_admin`` or not that
-  variable's own role (or that cannot be parsed, which fails closed);
+  variable's own role (either bare ``<role>`` or the Supavisor pooler form
+  ``<role>.<20-lowercase-letter-ref>``), or that cannot be parsed (which fails closed);
 * ``NECRO_BLOB_STORES`` with any value other than exactly ``main``;
 * a ``NECRO_BLOB_<X>_*`` variable whose ``<X>`` is not ``MAIN``.
 
@@ -19,6 +20,7 @@ The module names no blob store other than ``main`` (the allow-list needs no othe
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Final
 from urllib.parse import parse_qsl, unquote, urlsplit
@@ -32,6 +34,8 @@ _ALLOWED_STORE: Final[str] = "main"
 _ALLOWED_STORE_PREFIX: Final[str] = "NECRO_BLOB_MAIN_"
 _SERVICE_ROLE_KEY: Final[str] = "SUPABASE_SERVICE_ROLE_KEY"
 _ADMIN_USERS: Final[frozenset[str]] = frozenset({"postgres", "supabase_admin"})
+# Supabase Supavisor Session Pooler appends ``.<project_ref>`` (20 lowercase ASCII letters).
+_PROJECT_REF_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]{20}")
 
 # Allowed DSN variable -> the one role its DSN may log in as.
 _ALLOWED_DSNS: Final[dict[str, str]] = {
@@ -61,12 +65,20 @@ def _dsn_user(dsn: str) -> str | None:
     return unquote(username) if username else None
 
 
+def _user_matches_role(user: str, role: str) -> bool:
+    """True for ``<role>`` or the Supavisor pooler form ``<role>.<20-lowercase-letter-ref>``."""
+    if user == role:
+        return True
+    head, dot, ref = user.partition(".")
+    return dot == "." and head == role and _PROJECT_REF_RE.fullmatch(ref) is not None
+
+
 def _dsn_problem(name: str, value: str) -> bool:
     """True when the DSN in the allowed variable ``name`` must be refused."""
     if not value:
         return False  # an empty value is the same as unset
     user = _dsn_user(value)
-    return user is None or user in _ADMIN_USERS or user != _ALLOWED_DSNS[name]
+    return user is None or user in _ADMIN_USERS or not _user_matches_role(user, _ALLOWED_DSNS[name])
 
 
 def check(env: Mapping[str, str]) -> None:

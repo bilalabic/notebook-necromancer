@@ -13,9 +13,10 @@ COPY src ./src
 COPY --from=necromancer_mcp . /srv/packages/necromancer-mcp
 RUN uv sync --locked --no-dev
 
-RUN useradd --create-home --uid 10001 necro \
-    && mkdir -p /var/cache/necromancer-mcp \
-    && chown -R necro:necro /srv /var/cache/necromancer-mcp
+RUN groupadd --gid 10001 necro \
+    && useradd --create-home --uid 10001 --gid 10001 necro \
+    && mkdir -p /var/cache/necromancer-mcp /runs /envs /data \
+    && chown -R necro:necro /srv /var/cache/necromancer-mcp /runs /envs /data
 USER necro
 
 ENV PATH="/srv/services/worker/.venv/bin:$PATH" \

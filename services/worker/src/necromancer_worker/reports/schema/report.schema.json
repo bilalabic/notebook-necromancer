@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://necromancer.ilynt.com/schemas/report/v1",
+  "title": "Notebook Necromancer Report",
+  "description": "Validated report JSON for a completed run",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run",
+    "paper",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Report schema version"
+    },
+    "run": {
+      "type": "object",
+      "required": ["id", "type", "outcome", "requested_level", "achieved_level", "confidential", "started_at", "ended_at"],
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "type": {"type": "string", "enum": ["link_pulse", "code_pulse", "full_replication"]},
+        "outcome": {"type": "string", "enum": ["working", "repaired", "unrepairable", "data_missing"]},
+        "reason_code": {"type": ["string", "null"]},
+        "requested_level": {"type": "integer", "minimum": 0, "maximum": 3},
+        "achieved_level": {"type": ["integer", "null"], "minimum": 0, "maximum": 3},
+        "confidential": {"type": "boolean"},
+        "started_at": {"type": "string", "format": "date-time"},
+        "ended_at": {"type": "string", "format": "date-time"},
+        "revision": {"type": ["string", "null"]},
+        "current_version": {
+          "type": ["object", "null"],
+          "properties": {
+            "commit": {"type": "string"},
+            "checked_at": {"type": "string", "format": "date-time"}
+          }
+        }
+      }
+    },
+    "paper": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "title": {"type": "string"},
+        "doi": {"type": ["string", "null"]},
+        "arxiv_id": {"type": ["string", "null"]},
+        "publication_date": {"type": ["string", "null"], "format": "date"},
+        "publication_date_source": {"type": ["string", "null"], "enum": ["journal", "preprint"]}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["overall_status"],
+      "properties": {
+        "overall_status": {"type": "string", "enum": ["working", "repairable", "unrepairable", "data_missing"]},
+        "reason_code": {"type": ["string", "null"]},
+        "requested_level": {"type": "integer", "minimum": 0, "maximum": 3},
+        "achieved_level": {"type": ["integer", "null"], "minimum": 0, "maximum": 3},
+        "level_label": {"type": "string"},
+        "changes_since_previous": {"type": "string"},
+        "repairable_note": {"type": ["string", "null"]},
+        "current_version": {
+          "type": ["object", "null"],
+          "properties": {
+            "commit": {"type": "string"},
+            "checked_at": {"type": "string", "format": "date-time"},
+            "note": {"type": "string"}
+          }
+        },
+        "publication_date": {"type": ["string", "null"], "format": "date"},
+        "publication_date_source": {"type": ["string", "null"]},
+        "revision": {"type": ["string", "null"]},
+        "revision_reason": {"type": ["string", "null"]}
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["what_broke", "why", "class", "priority", "stage", "run_id"],
+        "properties": {
+          "what_broke": {"type": "string", "minLength": 1},
+          "why": {"type": "string"},
+          "evidence": {
+            "type": ["object", "null"],
+            "required": ["excerpt", "log_location"],
+            "properties": {
+              "excerpt": {"type": "string"},
+              "log_location": {"type": "string"}
+            }
+          },
+          "before_snippet": {"type": ["string", "null"]},
+          "after_snippet": {"type": ["string", "null"]},
+          "fix_status": {
+            "type": ["string", "null"],
+            "enum": ["works_in_sandbox", "failed_in_sandbox", "rejected_scientific_cell", "rejected_target_constant", null]
+          },
+          "class": {"type": "string", "enum": ["plumbing", "scientific"]},
+          "priority": {"type": "string", "enum": ["high", "medium", "low"]},
+          "stage": {"type": "string", "enum": ["link_check", "repairing", "verifying", "reported"]},
+          "run_id": {"type": "string", "format": "uuid"},
+          "cell_id": {"type": ["string", "null"]},
+          "notebook_path": {"type": ["string", "null"]},
+          "url": {"type": ["string", "null"]},
+          "claim_id": {"type": ["string", "null"], "format": "uuid"},
+          "file": {"type": ["string", "null"]},
+          "line": {"type": ["integer", "null"], "minimum": 1}
+        }
+      }
+    },
+    "environment": {
+      "type": ["object", "null"],
+      "properties": {
+        "python_version": {"type": "string"},
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "version"],
+            "properties": {
+              "name": {"type": "string"},
+              "version": {"type": "string"}
+            }
+          }
+        },
+        "install_path": {"type": "string", "enum": ["pinned_to_publication_date", "unpinned", "repaired"]},
+        "note": {"type": ["string", "null"]}
+      }
+    },
+    "links": {
+      "type": "object",
+      "properties": {
+        "checked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["url", "state"],
+            "properties": {
+              "url": {"type": "string"},
+              "state": {"type": "string", "enum": ["alive", "dead", "recovered", "could_not_check"]},
+              "kind": {"type": "string"},
+              "recovered_address": {"type": ["string", "null"]},
+              "recovery_source": {"type": ["string", "null"], "enum": ["wayback", "zenodo", "figshare", "software_heritage", null]},
+              "outage_service": {"type": ["string", "null"]},
+              "outage_time": {"type": ["string", "null"], "format": "date-time"}
+            }
+          }
+        },
+        "code_link_not_found": {"type": "boolean"}
+      }
+    },
+    "result_comparison": {
+      "type": "object",
+      "properties": {
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["claim", "verdict"],
+            "properties": {
+              "claim": {"type": "string"},
+              "table_figure": {"type": ["string", "null"]},
+              "verdict": {"type": "string", "enum": ["replicated", "partial", "not_replicated", "data_missing", "not_checked", "budget_exceeded"]},
+              "paper_value": {"type": ["string", "number", "null"]},
+              "produced_value": {"type": ["string", "number", "null"]},
+              "tolerance": {"type": ["number", "null"]},
+              "partial_factor": {"type": ["number", "null"]},
+              "confidence_label": {"type": ["string", "null"]},
+              "note": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "diff": {
+      "type": "object",
+      "properties": {
+        "first_report": {"type": "boolean"},
+        "status": {
+          "type": ["array", "null"],
+          "items": {"type": "string"},
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "level": {
+          "type": ["array", "null"],
+          "items": {"type": ["integer", "null"]},
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "findings_added": {"type": "array", "items": {"type": "string"}},
+        "findings_resolved": {"type": "array", "items": {"type": "string"}},
+        "links_changed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {"type": ["string", "null"]},
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "claims_changed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {"type": ["string", "null"]},
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "packages_changed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {"type": ["string", "null"]},
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      }
+    },
+    "badge": {
+      "type": ["object", "null"],
+      "properties": {
+        "text": {"type": "string"},
+        "level_label": {"type": ["string", "null"]},
+        "checked_at": {"type": "string", "format": "date"},
+        "issuer": {"type": "string"},
+        "criteria_path": {"type": "string"}
+      }
+    },
+    "resurrection_spec_id": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    }
+  }
+}

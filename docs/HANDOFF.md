@@ -26,7 +26,7 @@ Key files:
 
 ## 2. What is on main
 
-Main commit: `f4a4f76` (`feat(link-pulse)`, PR #22).
+Main commit: `b05ce99` (`feat(repair-loop)`, PR #25).
 
 Plans and fixes fully landed on main:
 
@@ -43,6 +43,8 @@ Plans and fixes fully landed on main:
 | scheduler-events | `b4ae96f` (PR #17) | `archive/scheduler-events` |
 | fix: Google API key masking | `e80e8b0` (PR #20) | — |
 | link-pulse | `f4a4f76` (PR #22) | `archive/link-pulse` |
+| verifier | `74c31fd` (PR #24) | `archive/verifier` |
+| repair-loop part 2 | `b05ce99` (PR #25) | `archive/repair-loop-2` |
 
 ---
 
@@ -56,9 +58,7 @@ Each `build/*` branch is a running integration branch. Steps are merged/cherry-p
 
 | Branch | Progress | Status |
 |---|---|---|
-| `build/repair-loop-2` | 5/5 steps | Ready for landing review (syncing with main) |
-| `build/verifier` | 23/23 steps | In landing review (unblocks `reports:t19`) |
-| `build/reports` | 20/25 steps | Building — waiting on `verifier` landing for `t19`–`t20`, `t22`, `t24`, `rf01` |
+| `build/reports` | 20/25 steps | Building — `t19-migration-tables` running (`verifier` landed) |
 | `build/web-panel` | 7/31 steps | Building — waiting on `reports` landing for `t07`+ |
 
 ---
@@ -213,3 +213,5 @@ Changes Claude Code needs in the deploy-owned paths are listed here for the depl
 - Blob stores (`main`, `paper_texts`, `reports`): each takes `NECRO_BLOB_<N>_BACKEND=s3`, `_S3_ENDPOINT` (`https://<ref>.storage.supabase.co/storage/v1/s3`), `_S3_REGION`, `_S3_BUCKET`, `_S3_ACCESS_KEY_ID`, `_S3_SECRET_ACCESS_KEY`. `paper_texts` needs its own private bucket and its own access key. `_S3_ADDRESSING_STYLE` defaults to `path`; set `virtual` only for real AWS S3.
 - `docs/deploy.md` still describes AWS S3 for `paper_texts`: update it.
 - `link-pulse` (PR #22, `f4a4f76`): apply new migration `supabase/migrations/20261204200000_link-pulse_link_checks.sql` (`engine.link_checks` table, immutability trigger, and role grants) on hosted Supabase; optional `LINK_PULSE_*` tuning vars were added to `.env.example` (defaults work without overrides; `NECRO_DB_URL_LINK_PULSE` is required by the general worker).
+- `verifier` (PR #24, `74c31fd`): apply new migration `supabase/migrations/20261205010000_verifier_tables.sql` (`verifier_private` schema/tables, `engine.critical_cells`, `verifier_private.delete_confidential`, and role grants) on hosted Supabase; keep `verifier_private` excluded from PostgREST exposed schemas (`supabase/config.toml` `[api] schemas`). Worker now depends on `pillow==13.0.0` and `pypdfium2==5.15.2` (rebuild worker image).
+- `repair-loop-2` (PR #25, `b05ce99`): no new migrations; registers `repairing`, `recipe_learning`, and confidential cleanup participant `repairer` in `Pool.REPAIRER` (unblocks live EC2 repairer/general worker startup; requires `NECRO_DB_URL_REPAIRER`, `OPENAI_API_KEY_PUBLIC`/`OPENAI_API_KEY_PRIVATE` per pool rules). Note: `Pool.VERIFIER` still awaits `reports` (`reported`, `render_pdf`, `notify`, `notify_digest`, `check_failed_notice`).

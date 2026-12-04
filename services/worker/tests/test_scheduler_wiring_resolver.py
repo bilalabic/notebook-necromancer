@@ -18,6 +18,7 @@ from necromancer_worker.core.blobstore import MemoryBlobStore
 from necromancer_worker.core.clock import FakeClock
 from necromancer_worker.core.settings import WorkerSettings
 from necromancer_worker.core.stage import ErrorClass, JsonValue, StageContext, StageFn, StageResult
+from necromancer_worker.resolver.clients.downloader import HttpDownloader
 from necromancer_worker.resolver.config import ResolverSettings
 from necromancer_worker.resolver.deps import ResolverDeps
 from necromancer_worker.resolver.fakes import (
@@ -406,6 +407,7 @@ def test_sources_are_not_configured_without_mcp_sources(
     assert isinstance(sources.arxiv, NotConfiguredArxiv)
     assert isinstance(sources.zenodo, NotConfiguredZenodo)
     assert isinstance(sources.software_heritage, NotConfiguredSoftwareHeritage)
+    assert isinstance(sources.downloader, HttpDownloader)
     assert runtime.deps.target_reader is not None
     assert runtime.adapters is not None
 
@@ -462,6 +464,34 @@ def test_sources_come_from_mcp_sources_when_the_module_exists(
     assert sources.software_heritage is library.software_heritage
     assert type(sources.crossref).__name__ == "CrossrefClient"
     assert type(sources.ror).__name__ == "RorClient"
+    assert isinstance(sources.downloader, HttpDownloader)
+    assert runtime.adapters is not None
+    assert runtime.adapters.colab._downloader is sources.downloader
+
+
+def test_build_runtime_wires_downloader_contact_email_from_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Covers scheduler-events R3.7 and resolver R16.1: downloader carries the contact email."""
+    real_find = _real_find_spec
+
+    def find_spec(name: str, package: str | None = None) -> Any:
+        if name == "necromancer_worker.mcp_sources":
+            return None
+        return real_find(name, package)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    patch_postgres(monkeypatch)
+
+    env_mcp = {**runtime_env(tmp_path), "NECRO_MCP_CONTACT_EMAIL": "ops@example.org"}
+    rt_mcp = wiring.build_runtime(env_mcp)
+    assert isinstance(rt_mcp.deps.sources.downloader, HttpDownloader)
+    assert "mailto:ops@example.org" in rt_mcp.deps.sources.downloader.user_agent
+
+    env_override = {**env_mcp, "RESOLVER_CONTACT_EMAIL": "resolver@example.org"}
+    rt_override = wiring.build_runtime(env_override)
+    assert isinstance(rt_override.deps.sources.downloader, HttpDownloader)
+    assert "mailto:resolver@example.org" in rt_override.deps.sources.downloader.user_agent
 
 
 def runtime_env(tmp_path: Path) -> dict[str, str]:

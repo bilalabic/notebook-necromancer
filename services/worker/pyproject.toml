@@ -23,6 +23,7 @@ dependencies = [
     "pypdf==7.2.0",
     "pypdfium2==5.15.2",
     "pyyaml==6.0.4",
+    "reportlab==5.1.3",
     "uv==0.13.12",
 ]
 
@@ -41,7 +42,7 @@ python_version = "3.12"
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["nbformat", "nbformat.*", "kaggle", "kaggle.*", "jsonschema", "jsonschema.*"]
+module = ["nbformat", "nbformat.*", "kaggle", "kaggle.*", "jsonschema", "jsonschema.*", "reportlab", "reportlab.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -57,5 +58,6 @@ dev = [
     "hypothesis==6.170.27",
     "mypy==2.4.1",
     "pytest==9.2.0",
+    "types-jsonschema==4.26.0.20261006",
     "types-pyyaml==6.0.12.20261122",
 ]
