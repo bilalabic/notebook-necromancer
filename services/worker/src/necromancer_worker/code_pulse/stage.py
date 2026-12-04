@@ -121,6 +121,7 @@ from necromancer_worker.code_pulse.snapshot import (
     SnapshotContext,
     SnapshotNetworkError,
     SnapshotStatus,
+    code_candidates,
     fetch_snapshot,
 )
 from necromancer_worker.code_pulse.static_scan import ScanResult
@@ -782,7 +783,7 @@ def _building(ctx: StageContext, svc: StageServices) -> StageResult:
             "snapshot_id": snapshot_id,
             "data_files": _local_data_files(workspace, scan_result),
             "code_address": snap.address,
-            "code_artifact_id": _code_artifact_id(artifacts),
+            "code_artifact_id": snap.artifact_id or _code_artifact_id(artifacts),
         },
     )
     return _completed(
@@ -805,11 +806,8 @@ def _choose_python(workspace: Path, publication: date, images: Sequence[str]) ->
 
 
 def _code_artifact_id(artifacts: Sequence[Artifact]) -> str | None:
-    for kind in ("code", "notebook"):
-        for artifact in artifacts:
-            if artifact.kind == kind:
-                return artifact.artifact_id
-    return None
+    candidates = code_candidates(artifacts)
+    return candidates[0].artifact_id if candidates else None
 
 
 # -- running ---------------------------------------------------------------------------------

@@ -8,12 +8,14 @@ from pathlib import Path
 import pytest
 
 from necromancer_worker.code_pulse.snapshot import (
+    MAX_CODE_CANDIDATES,
     MISSING_CODE_LABEL,
     AddressKind,
     Ports,
     SnapshotContext,
     SnapshotNetworkError,
     SnapshotStatus,
+    code_candidates,
     decide_code_address,
     fetch_snapshot,
 )
@@ -268,3 +270,139 @@ def test_fetch_only_reads_the_source(tmp_path: Path) -> None:
     public = {n for n in dir(source) if not n.startswith("_") and callable(getattr(source, n))}
     assert public == {"fetch", "checkout"}
     assert len(source.fetch_calls) == 1
+
+
+def test_code_candidates_orders_deterministically_and_caps() -> None:
+    """Covers code-pulse R1.1, R1.8: candidate order does not depend on database UUID order."""
+    intake = Artifact("u9", "p1", "code", "necro-intake://sub/code", "other")
+    repo_b = Artifact("u1", "p1", "code", "https://github.com/org/repo-b", "github")
+    repo_a = Artifact("u8", "p1", "code", "https://github.com/org/repo-a", "github")
+    zenodo = Artifact("u0", "p1", "code", "https://zenodo.org/records/42", "zenodo")
+    nb = Artifact("u2", "p1", "notebook", "https://www.kaggle.com/code/u/nb", "kaggle")
+    data = Artifact("u3", "p1", "data", "https://data.example.org/d.csv", "other")
+
+    ordered_1 = code_candidates([data, zenodo, nb, repo_b, repo_a, intake])
+    ordered_2 = code_candidates([repo_a, nb, intake, data, repo_b, zenodo])
+    assert ordered_1 == ordered_2 == (intake, repo_a, repo_b, zenodo, nb)
+
+    many = [
+        Artifact(f"id-{i}", "p1", "code", f"https://github.com/org/r{i}", "github")
+        for i in range(MAX_CODE_CANDIDATES + 3)
+    ]
+    assert len(code_candidates(many)) == MAX_CODE_CANDIDATES
+
+
+def test_multi_repo_falls_back_when_first_repo_has_no_runnable_notebook(tmp_path: Path) -> None:
+    """Covers code-pulse R1.1, R2.3: skips repos with no Python notebook to find a runnable one."""
+    first_url = "https://github.com/lab/alpha-companion"
+    second_url = "https://github.com/lab/beta-analysis"
+    first = Artifact("a-first", "p1", "code", first_url, "github")
+    second = Artifact("a-second", "p1", "code", second_url, "github")
+    r_nb = '{"nbformat": 4, "metadata": {"kernelspec": {"language": "R"}}, "cells": []}'
+    py_nb = '{"nbformat": 4, "metadata": {"kernelspec": {"language": "python"}}, "cells": []}'
+    papers = FakePaperStore({"p1": _paper()}, {"p1": [second, first]})
+    source = FakeCodeSource(
+        {
+            first_url: FakeRepo(files={"README.md": "docs", "stats.ipynb": r_nb}),
+            second_url: FakeRepo(
+                files={"notebooks/main.ipynb": py_nb},
+                commits=(_commit("s2", 2019),),
+                default_head="s2",
+            ),
+        }
+    )
+    checker = FakeLinkChecker(
+        {
+            "a-first": _link("alive", address=first_url),
+            "a-second": _link("alive", address=second_url),
+        }
+    )
+    archived: list[tuple[str, Path]] = []
+    store = FakeCodePulseStore()
+    ports = Ports(papers, source, checker, store, lambda rid, root: archived.append((rid, root)))
+
+    out = fetch_snapshot(SnapshotContext("r1", "p1", tmp_path), ports)
+    assert out.status is SnapshotStatus.FETCHED
+    assert out.address == second_url
+    assert out.artifact_id == "a-second"
+    assert out.snapshot_id == "s2"
+    assert out.root is not None and (out.root / "notebooks" / "main.ipynb").is_file()
+    assert source.fetch_calls == [("a-first", first_url), ("a-second", second_url)]
+    assert len(archived) == 1 and archived[0][1] == out.root
+    assert store.code_run("r1").snapshot_id == "s2"
+
+
+def test_multi_repo_falls_back_when_first_repo_is_dead_and_lost(tmp_path: Path) -> None:
+    """Covers code-pulse R1.3: a dead secondary repo does not hide an alive runnable repo."""
+    dead_url = "https://github.com/lab/alpha-gone"
+    alive_url = "https://github.com/lab/beta-live"
+    dead_art = Artifact("a-dead", "p1", "code", dead_url, "github")
+    alive_art = Artifact("a-live", "p1", "code", alive_url, "github")
+    papers = FakePaperStore({"p1": _paper()}, {"p1": [dead_art, alive_art]})
+    source = FakeCodeSource(
+        {alive_url: FakeRepo(files={"run.ipynb": "{}"}, commits=(_commit("c1", 2019),))}
+    )
+    checker = FakeLinkChecker(
+        {
+            "a-dead": _link("dead", lost=True, overall_recovery="not_found", address=dead_url),
+            "a-live": _link("alive", address=alive_url),
+        }
+    )
+    store = FakeCodePulseStore()
+    out = fetch_snapshot(
+        SnapshotContext("r1", "p1", tmp_path), Ports(papers, source, checker, store)
+    )
+    assert out.status is SnapshotStatus.FETCHED
+    assert out.address == alive_url
+    assert out.artifact_id == "a-live"
+    assert source.fetch_calls == [("a-live", alive_url)]
+
+
+def test_multi_repo_returns_first_fetched_when_none_have_runnable_notebooks(tmp_path: Path) -> None:
+    """Covers code-pulse R1.1, R2.3: keeps the primary fetched tree when all lack notebooks."""
+    url1 = "https://github.com/lab/alpha-docs"
+    url2 = "https://github.com/lab/beta-docs"
+    art1 = Artifact("a1", "p1", "code", url1, "github")
+    art2 = Artifact("a2", "p1", "code", url2, "github")
+    papers = FakePaperStore({"p1": _paper()}, {"p1": [art2, art1]})
+    source = FakeCodeSource(
+        {
+            url1: FakeRepo(files={"README.md": "1"}, commits=(_commit("c1", 2019),)),
+            url2: FakeRepo(files={"README.md": "2"}, commits=(_commit("c2", 2019),)),
+        }
+    )
+    checker = FakeLinkChecker(
+        {"a1": _link("alive", address=url1), "a2": _link("alive", address=url2)}
+    )
+    store = FakeCodePulseStore()
+    out = fetch_snapshot(
+        SnapshotContext("r1", "p1", tmp_path), Ports(papers, source, checker, store)
+    )
+    assert out.status is SnapshotStatus.FETCHED
+    assert out.address == url1
+    assert out.artifact_id == "a1"
+    assert out.snapshot_id == "c1"
+
+
+def test_multi_repo_preserves_network_outage_over_empty_or_missing_candidate(
+    tmp_path: Path,
+) -> None:
+    """Covers code-pulse R1.4: could_not_check on an uninspected repo stays retryable."""
+    url1 = "https://github.com/lab/alpha-empty"
+    url2 = "https://github.com/lab/beta-outage"
+    art1 = Artifact("a1", "p1", "code", url1, "github")
+    art2 = Artifact("a2", "p1", "code", url2, "github")
+    papers = FakePaperStore({"p1": _paper()}, {"p1": [art1, art2]})
+    source = FakeCodeSource({url1: FakeRepo(files={"README.md": "empty"})})
+    checker = FakeLinkChecker(
+        {
+            "a1": _link("alive", address=url1),
+            "a2": _link("dead", overall_recovery="could_not_check", address=url2),
+        }
+    )
+    store = FakeCodePulseStore()
+    out = fetch_snapshot(
+        SnapshotContext("r1", "p1", tmp_path), Ports(papers, source, checker, store)
+    )
+    assert out.status is SnapshotStatus.FAILED
+    assert out.error_class == "network_external"

@@ -537,11 +537,55 @@ def test_running_completes_level_one_and_checks_the_current_version(tmp_path: Pa
     assert rig.store.code_run(RUN).lock_hash == lock_hash(
         LOCK, json.loads(rig.blobs.get(plan_key(RUN)))["python"], "linux/amd64"
     )
+    # No local workspace data files -> sample dir exists and full run data subpath is preserved.
+    assert (tmp_path / "data" / RUN / "sample").is_dir()
+    assert rig.runner.notebook_requests[0].mounts.data_subpath == RUN
     fetches = len(rig.source.fetch_calls)
     again = rig.run()
     assert again.outcome == "completed" and _details(again)["current_version"] is None
     assert len(rig.source.fetch_calls) == fetches
     assert not (tmp_path / "runs" / RUN / "current").exists()
+
+
+def test_building_falls_back_to_second_code_repo_with_runnable_notebook(tmp_path: Path) -> None:
+    """Covers code-pulse R1.1, R2.3, R21.1: second repo is used for build, plan and head check."""
+    empty_url = "https://github.com/lab/alpha-helper"
+    nb_url = "https://github.com/lab/beta-main"
+    papers = FakePaperStore(
+        {PAPER: PaperInfo(PAPER, PUBLISHED, "crossref", False)},
+        {
+            PAPER: [
+                Artifact("a-empty", PAPER, "code", empty_url, "github"),
+                Artifact("a-nb", PAPER, "code", nb_url, "github"),
+                Artifact("a-data", PAPER, "data", DATA_URL, "paper"),
+            ]
+        },
+    )
+    nb_files = {
+        "notebooks/main.ipynb": _notebook("import alpha\nx = 1", "y = x + 1"),
+        "requirements.txt": "alpha==1.0\n",
+    }
+    source = FakeCodeSource(
+        {
+            empty_url: FakeRepo({"README.md": "helper library"}, commits=(OLD,), default_head="c1"),
+            nb_url: FakeRepo(nb_files, commits=(NEW, OLD), default_head="c2"),
+        }
+    )
+    rig = _make_rig(tmp_path)
+    services = replace(rig.services, papers=papers, source=source)
+    configure(lambda ctx: services)
+
+    built = rig.build()
+    assert built.outcome == "completed", built
+    assert _details(built)["notebooks"] == ["notebooks/main.ipynb"]
+    plan = json.loads(rig.blobs.get(plan_key(RUN)))
+    assert plan["code_address"] == nb_url
+    assert plan["code_artifact_id"] == "a-nb"
+
+    ran = rig.run()
+    assert ran.outcome == "completed", ran
+    assert _details(ran)["current_version"]["status"] == "ran"
+    assert source.fetch_calls[-1] == ("a-nb", nb_url)
 
 
 def test_head_equal_to_the_primary_revision_runs_nothing_more(tmp_path: Path) -> None:
