@@ -8,12 +8,18 @@ import { levelText } from "@/lib/labels";
 import { createClient } from "@/lib/supabase/server";
 import type {
   CheckOutcome,
+  ClaimRow,
+  ClaimVerdict,
+  CurrentVersionInfo,
   DiffLine,
+  EnvironmentEntry,
   Evidence,
   EvidenceRow,
   Finding,
   FixInfo,
   FixStatus,
+  LinkGroups,
+  LinkItem,
   PulsePoint,
   VerificationLevel,
 } from "@/lib/types";
@@ -29,6 +35,27 @@ export type ReportFixStatus =
   | "rejected_target_constant";
 export type ReportFindingPriority = "high" | "medium" | "low";
 export type ReportFindingStage = "link_check" | "repairing" | "verifying" | "reported";
+
+export interface ReportEnvironmentData {
+  verified: boolean;
+  entries: EnvironmentEntry[];
+  /** Raw `name==version` lines (empty when unverified or no packages are recorded). */
+  packagesText: string;
+}
+
+export interface ReportLinksData {
+  groups: LinkGroups;
+  hasAny: boolean;
+  codeLinkNotFound: boolean;
+  codeLinkNote: string | null;
+}
+
+export interface CurrentVersionResult {
+  commit: string | null;
+  status: string | null;
+  note: string;
+  checkedAt: string | null;
+}
 
 export interface ReportPageData {
   id: string;
@@ -54,6 +81,16 @@ export interface ReportPageData {
   lastCheckFailedDate: string | null;
   pulsePoints: PulsePoint[];
   findings: Finding[];
+  claims: ClaimRow[];
+  claimsEmptyNote: string;
+  environment: ReportEnvironmentData;
+  links: ReportLinksData;
+  /** Separate "Current version" result block (web-panel R11.11); null when absent. */
+  currentVersionResult: CurrentVersionResult | null;
+  /** Publication date with source and revision note (web-panel R11.12); null when absent. */
+  versionUsed: CurrentVersionInfo | null;
+  /** Non-null when report JSON holds `resurrection_spec_id` (web-panel R11.9). */
+  resurrectionSpecId: string | null;
   pdfAvailable: boolean;
   /** Validated raw report JSON object preserved for section mappers. */
   rawReport: Record<string, unknown>;
@@ -86,6 +123,8 @@ type RawPaperRow = {
   title: string;
   doi: string | null;
   arxiv_id: string | null;
+  publication_date: string | null;
+  publication_date_source: string | null;
 };
 
 type RawPaperStatusRow = {
@@ -124,6 +163,26 @@ const DATA_MISSING_FORBIDDEN_LABELS = new Set<string>([
   "Reproducible",
   "Reproducible with a tested fix",
 ]);
+
+const DATA_MISSING_FORBIDDEN_WORDS_RE = /\b(replicated|partial)\b/i;
+
+const INSTALL_PATH_LABEL: Record<string, string> = {
+  pinned_to_publication_date: "Pinned to publication date",
+  unpinned: "Unpinned",
+  repaired: "Repaired",
+};
+
+const RECOVERY_SOURCE_LABEL: Record<string, string> = {
+  wayback: "Wayback Machine",
+  zenodo: "Zenodo",
+  figshare: "Figshare",
+  software_heritage: "Software Heritage",
+};
+
+const DEFAULT_CURRENT_VERSION_NOTE =
+  "Current version of the code, shown for reference. It does not change the status of this report.";
+
+const BUDGET_EXCEEDED_NOTE = "level 2 exceeded its time or download budget";
 
 const FIX_FOOTNOTE =
   "Not applied to the authors' repository. The decision stays with the authors.";
@@ -195,6 +254,42 @@ function asReportFixStatus(value: unknown): ReportFixStatus | null {
 
 function isoDate(iso: string): string {
   return iso.slice(0, 10);
+}
+
+function asIsoDate(value: unknown): string | null {
+  const text = asNonEmptyString(value);
+  if (!text) return null;
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  return match ? match[1] : null;
+}
+
+function asFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function formatClaimValue(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return asNonEmptyString(value);
+}
+
+function capitalize(value: string): string {
+  return value.length > 0 ? value[0].toUpperCase() + value.slice(1) : value;
+}
+
+/** Human-readable date source wording (web-panel R11.12). */
+export function formatPublicationDateSource(source: string | null): string | null {
+  if (!source) return null;
+  const normalized = source.trim().toLowerCase();
+  if (normalized === "journal") return "journal date";
+  if (normalized === "preprint") return "preprint date";
+  if (normalized === "notebook_commit") return "notebook commit date";
+  if (normalized === "notebook_version") return "notebook version date";
+  return source.trim();
 }
 
 function mapFixStatus(status: ReportFixStatus): { uiStatus: FixStatus; text: string } {
@@ -394,6 +489,529 @@ export function mapReportFindings(rawFindings: unknown): Finding[] {
   return indexed.map((entry) => entry.finding);
 }
 
+function mapClaimVerdict(
+  rawVerdict: string | null,
+  rawReason: string | null,
+  isDataMissing: boolean,
+): ClaimVerdict {
+  const normalizedReason = (rawReason ?? "").toLowerCase();
+  const normalizedVerdict = (rawVerdict ?? "").toLowerCase().replaceAll("_", " ").trim();
+
+  if (normalizedReason === "budget_exceeded" || normalizedVerdict === "budget exceeded") {
+    return "could not be checked";
+  }
+
+  let verdict: ClaimVerdict;
+  if (normalizedVerdict === "replicated") {
+    verdict = "replicated";
+  } else if (normalizedVerdict === "partial") {
+    verdict = "partial";
+  } else if (normalizedVerdict === "not replicated") {
+    verdict = "not replicated";
+  } else if (
+    normalizedVerdict === "not checked" ||
+    normalizedVerdict === "could not be checked" ||
+    normalizedVerdict === "data missing"
+  ) {
+    verdict = "could not be checked";
+  } else if (normalizedVerdict === "not compared yet") {
+    verdict = "not compared yet";
+  } else {
+    verdict = "could not be checked";
+  }
+
+  // Enforce R11.8: a data_missing report never displays replicated or partial verdicts.
+  if (
+    isDataMissing &&
+    (verdict === "replicated" || verdict === "partial" || verdict === "not replicated")
+  ) {
+    return "could not be checked";
+  }
+  return verdict;
+}
+
+/** Map stored report JSON `result_comparison` into ClaimTable rows and empty-state copy (R11.5, R11.8). */
+export function mapReportClaims(
+  rawResultComparison: unknown,
+  overallStatus: OverallStatus | null,
+  achievedLevel: VerificationLevel | null,
+): { claims: ClaimRow[]; emptyNote: string } {
+  const isDataMissing = overallStatus === "data_missing";
+  const section = isRecord(rawResultComparison) ? rawResultComparison : null;
+  const rawList = Array.isArray(rawResultComparison)
+    ? rawResultComparison
+    : Array.isArray(section?.claims)
+      ? section.claims
+      : Array.isArray(section?.results)
+        ? section.results
+        : [];
+
+  const claims: ClaimRow[] = [];
+  rawList.forEach((item, index) => {
+    if (!isRecord(item)) return;
+    const baseText = asNonEmptyString(item.claim) ?? asNonEmptyString(item.text);
+    if (!baseText) return;
+
+    const tableFigure = asNonEmptyString(item.table_figure);
+    const fullText = tableFigure ? `${baseText} (${tableFigure})` : baseText;
+
+    const rawVerdict = asNonEmptyString(item.verdict);
+    const rawReason = asNonEmptyString(item.reason);
+    const verdict = mapClaimVerdict(rawVerdict, rawReason, isDataMissing);
+
+    const rawKind = (asNonEmptyString(item.kind) ?? "").toLowerCase();
+    const confidenceLabel = asNonEmptyString(item.confidence_label);
+    const isQualitative =
+      rawKind === "qualitative" ||
+      (confidenceLabel?.toLowerCase().includes("llm assessment") ?? false);
+
+    const isBudgetExceeded =
+      (rawReason ?? "").toLowerCase() === "budget_exceeded" ||
+      (rawVerdict ?? "").toLowerCase() === "budget_exceeded";
+
+    const reasonParts: string[] = [];
+    const pushPart = (part: string | null) => {
+      if (!part) return;
+      if (isDataMissing && DATA_MISSING_FORBIDDEN_WORDS_RE.test(part)) return;
+      if (!reasonParts.some((existing) => existing.toLowerCase() === part.toLowerCase())) {
+        reasonParts.push(part);
+      }
+    };
+
+    if (!isQualitative) {
+      if (confidenceLabel) {
+        pushPart(confidenceLabel);
+      } else if (rawKind === "figure") {
+        pushPart("low confidence");
+      }
+    }
+
+    const paperValue = formatClaimValue(item.paper_value);
+    const isMeasuredVerdict =
+      verdict === "replicated" || verdict === "partial" || verdict === "not replicated";
+    const producedValue = isMeasuredVerdict ? formatClaimValue(item.produced_value) : null;
+    const tolerance = asFiniteNumber(item.tolerance);
+    const partialFactor = asFiniteNumber(item.partial_factor);
+
+    if (paperValue !== null && producedValue !== null) {
+      pushPart(`paper ${paperValue}, produced ${producedValue}`);
+    } else if (paperValue !== null) {
+      pushPart(`paper ${paperValue}`);
+    }
+    if (tolerance !== null) {
+      pushPart(`tolerance ${tolerance}`);
+    }
+    if (!isDataMissing && partialFactor !== null) {
+      pushPart(`partial factor ${partialFactor}x`);
+    }
+
+    const rawNote = asNonEmptyString(item.note);
+    if (isBudgetExceeded) {
+      const cleanedNote = rawNote?.replace(/^could not be checked:\s*/i, "").trim() ?? null;
+      if (cleanedNote && cleanedNote.toLowerCase().includes("budget")) {
+        pushPart(cleanedNote);
+      } else {
+        pushPart(BUDGET_EXCEEDED_NOTE);
+        if (cleanedNote) pushPart(cleanedNote);
+      }
+    } else {
+      const normalizedVerdict = (rawVerdict ?? "").toLowerCase().replaceAll("_", " ").trim();
+      if (normalizedVerdict === "data missing" && (!rawNote || !/data/i.test(rawNote))) {
+        pushPart("data missing");
+      }
+      if (rawReason && rawReason !== rawNote) {
+        pushPart(rawReason);
+      }
+      if (rawNote) {
+        const redundantQualitativeNote =
+          isQualitative && rawNote.toLowerCase() === "a human makes the final call.";
+        if (!redundantQualitativeNote) {
+          const cleanedNote =
+            verdict === "could not be checked"
+              ? rawNote.replace(/^could not be checked:\s*/i, "").trim()
+              : rawNote;
+          pushPart(cleanedNote);
+        }
+      }
+    }
+
+    claims.push({
+      id: asNonEmptyString(item.id) ?? `claim-${index + 1}`,
+      text: fullText,
+      kind: isQualitative ? "qualitative" : "quantitative",
+      verdict,
+      reason: reasonParts.length > 0 ? reasonParts.join("; ") : undefined,
+    });
+  });
+
+  const explicitEmptyNote =
+    asNonEmptyString(section?.empty_note) ?? asNonEmptyString(section?.note);
+
+  let emptyNote: string;
+  if (isDataMissing) {
+    emptyNote =
+      explicitEmptyNote && !DATA_MISSING_FORBIDDEN_WORDS_RE.test(explicitEmptyNote)
+        ? explicitEmptyNote
+        : "No claims were compared because the paper's code or data is unavailable.";
+  } else if (explicitEmptyNote) {
+    emptyNote = explicitEmptyNote;
+  } else if (achievedLevel !== null && achievedLevel < 2) {
+    emptyNote = `No claims were compared in this check. Claims are compared at level 2, and this check reached level ${achievedLevel}.`;
+  } else {
+    emptyNote = "No claims were compared in this check.";
+  }
+
+  return { claims, emptyNote };
+}
+
+function extractPackagesText(rawEnv: Record<string, unknown>): string {
+  const direct = asNonEmptyString(rawEnv.packages_text);
+  if (direct) {
+    return direct.replace(/\r\n/g, "\n");
+  }
+  if (!Array.isArray(rawEnv.packages)) return "";
+  const lines: string[] = [];
+  for (const item of rawEnv.packages) {
+    if (typeof item === "string") {
+      const cleaned = item.trim();
+      if (cleaned !== "") lines.push(cleaned);
+    } else if (isRecord(item)) {
+      const name = asNonEmptyString(item.name);
+      const version = asNonEmptyString(item.version);
+      if (name && version) {
+        lines.push(`${name}==${version}`);
+      } else if (name) {
+        lines.push(name);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Map stored report JSON `environment` into EnvironmentList entries and raw `name==version` lines (R11.6). */
+export function mapReportEnvironment(
+  rawEnv: unknown,
+  achievedLevel: VerificationLevel | null,
+): ReportEnvironmentData {
+  if (Array.isArray(rawEnv)) {
+    const entries: EnvironmentEntry[] = [];
+    const seenTerms = new Set<string>();
+    let packagesText = "";
+    for (const item of rawEnv) {
+      if (!isRecord(item)) continue;
+      const term = asNonEmptyString(item.term);
+      const detail = asNonEmptyString(item.detail);
+      if (!term || !detail || seenTerms.has(term)) continue;
+      seenTerms.add(term);
+      entries.push({ term, detail });
+      if (term.toLowerCase() === "packages") {
+        packagesText = detail.replace(/\r\n/g, "\n");
+      }
+    }
+    if (entries.length > 0) {
+      return { verified: true, entries, packagesText };
+    }
+  }
+
+  const env = isRecord(rawEnv) ? rawEnv : null;
+  const note = env ? asNonEmptyString(env.note) : null;
+  const explicitlyUnverified =
+    !env ||
+    env.verified === false ||
+    (note !== null && note.toLowerCase() === "no verified environment") ||
+    (achievedLevel !== null && achievedLevel < 1);
+
+  if (explicitlyUnverified) {
+    return {
+      verified: false,
+      entries: [{ term: "Status", detail: note ?? "no verified environment" }],
+      packagesText: "",
+    };
+  }
+
+  const pythonVersion = asNonEmptyString(env.python_version) ?? asNonEmptyString(env.python);
+  const installPath = asNonEmptyString(env.install_path);
+  const packagesText = extractPackagesText(env);
+
+  const entries: EnvironmentEntry[] = [];
+  if (pythonVersion) {
+    entries.push({ term: "Python", detail: pythonVersion });
+  }
+  if (installPath) {
+    entries.push({
+      term: "Install path",
+      detail: INSTALL_PATH_LABEL[installPath] ?? installPath,
+    });
+  }
+  if (packagesText) {
+    entries.push({ term: "Packages", detail: packagesText });
+  }
+  if (note) {
+    entries.push({ term: "Note", detail: note });
+  }
+
+  if (entries.length === 0) {
+    return {
+      verified: false,
+      entries: [{ term: "Status", detail: "no verified environment" }],
+      packagesText: "",
+    };
+  }
+
+  return { verified: true, entries, packagesText };
+}
+
+/** Map stored report JSON `links` into LinksSection groups, keeping dead and could_not_check apart (R11.7). */
+export function mapReportLinks(rawLinks: unknown, fallbackTimestamp: string): ReportLinksData {
+  const groups: LinkGroups = {
+    dead: [],
+    couldNotCheck: [],
+    recovered: [],
+    works: [],
+    outages: [],
+  };
+  let codeLinkNotFound = false;
+  let codeLinkNote: string | null = null;
+
+  const outageKeys = new Set<string>();
+  const addOutage = (service: string, at: string) => {
+    const key = `${service}\0${at}`;
+    if (!outageKeys.has(key)) {
+      outageKeys.add(key);
+      groups.outages.push({ service, at });
+    }
+  };
+
+  const pushEntry = (rawEntry: unknown, forcedState?: string) => {
+    if (!isRecord(rawEntry)) return;
+    const state = (forcedState ?? asNonEmptyString(rawEntry.state) ?? "").toLowerCase();
+    const url = asNonEmptyString(rawEntry.url) ?? asNonEmptyString(rawEntry.original_url) ?? undefined;
+    const kind = asNonEmptyString(rawEntry.kind);
+    const label =
+      asNonEmptyString(rawEntry.label) ??
+      (kind ? `${capitalize(kind)} link` : null) ??
+      url ??
+      "Artifact link";
+
+    const outageService = asNonEmptyString(rawEntry.outage_service);
+    const outageTime =
+      asNonEmptyString(rawEntry.outage_time) ??
+      asNonEmptyString(rawEntry.outage_at) ??
+      asNonEmptyString(rawEntry.checked_at);
+
+    const recoveredUrl =
+      asNonEmptyString(rawEntry.recovered_address) ??
+      asNonEmptyString(rawEntry.recovered_url) ??
+      asNonEmptyString(rawEntry.recoveredUrl) ??
+      asNonEmptyString(rawEntry.new_url) ??
+      undefined;
+    const rawRecoverySource =
+      asNonEmptyString(rawEntry.recovery_source) ??
+      asNonEmptyString(rawEntry.recoveredSource) ??
+      asNonEmptyString(rawEntry.source);
+    const recoveredSource = rawRecoverySource
+      ? (RECOVERY_SOURCE_LABEL[rawRecoverySource.toLowerCase()] ?? rawRecoverySource)
+      : undefined;
+
+    const explicitNote =
+      asNonEmptyString(rawEntry.note) ??
+      asNonEmptyString(rawEntry.detail) ??
+      asNonEmptyString(rawEntry.reason);
+
+    let defaultNote = "Checked during this run.";
+    if (state === "dead") {
+      defaultNote = kind
+        ? `${capitalize(kind)} link is no longer available.`
+        : "Link is no longer available.";
+    } else if (state === "could_not_check") {
+      defaultNote = outageService
+        ? `${outageService} was not reachable during this check.`
+        : kind
+          ? `${capitalize(kind)} link could not be checked.`
+          : "Could not be checked during this run.";
+    } else if (state === "recovered") {
+      defaultNote = kind
+        ? `${capitalize(kind)} link recovered from an archive.`
+        : "Recovered from an archive.";
+    } else if (state === "alive" || state === "works") {
+      defaultNote = kind
+        ? `${capitalize(kind)} link responded during this check.`
+        : "Link responded during this check.";
+    }
+
+    const item: LinkItem = {
+      label,
+      url,
+      note: explicitNote ?? defaultNote,
+      recoveredUrl,
+      recoveredSource,
+    };
+
+    if (state === "dead") {
+      groups.dead.push(item);
+    } else if (state === "could_not_check") {
+      groups.couldNotCheck.push(item);
+      if (outageService) {
+        addOutage(outageService, outageTime ?? fallbackTimestamp);
+      }
+    } else if (state === "recovered") {
+      groups.recovered.push(item);
+    } else if (state === "alive" || state === "works") {
+      groups.works.push(item);
+    }
+  };
+
+  if (Array.isArray(rawLinks)) {
+    for (const entry of rawLinks) {
+      pushEntry(entry);
+    }
+  } else if (isRecord(rawLinks)) {
+    codeLinkNotFound = Boolean(rawLinks.code_link_not_found);
+    codeLinkNote = asNonEmptyString(rawLinks.code_link_note);
+
+    if (Array.isArray(rawLinks.checked) && rawLinks.checked.length > 0) {
+      for (const entry of rawLinks.checked) {
+        pushEntry(entry);
+      }
+    } else if (isRecord(rawLinks.groups)) {
+      const g = rawLinks.groups;
+      if (Array.isArray(g.dead)) g.dead.forEach((entry) => pushEntry(entry, "dead"));
+      if (Array.isArray(g.could_not_check)) {
+        g.could_not_check.forEach((entry) => pushEntry(entry, "could_not_check"));
+      }
+      if (Array.isArray(g.recovered)) g.recovered.forEach((entry) => pushEntry(entry, "recovered"));
+      if (Array.isArray(g.alive)) g.alive.forEach((entry) => pushEntry(entry, "alive"));
+      if (Array.isArray(g.works)) g.works.forEach((entry) => pushEntry(entry, "works"));
+    } else {
+      if (Array.isArray(rawLinks.dead)) rawLinks.dead.forEach((entry) => pushEntry(entry, "dead"));
+      const unchecked = rawLinks.could_not_check ?? rawLinks.couldNotCheck;
+      if (Array.isArray(unchecked)) {
+        unchecked.forEach((entry) => pushEntry(entry, "could_not_check"));
+      }
+      if (Array.isArray(rawLinks.recovered)) {
+        rawLinks.recovered.forEach((entry) => pushEntry(entry, "recovered"));
+      }
+      const alive = rawLinks.alive ?? rawLinks.works;
+      if (Array.isArray(alive)) alive.forEach((entry) => pushEntry(entry, "alive"));
+      if (Array.isArray(rawLinks.items)) {
+        rawLinks.items.forEach((entry) => pushEntry(entry));
+      }
+    }
+
+    if (Array.isArray(rawLinks.outages)) {
+      for (const entry of rawLinks.outages) {
+        if (!isRecord(entry)) continue;
+        const service = asNonEmptyString(entry.service);
+        const at =
+          asNonEmptyString(entry.at) ??
+          asNonEmptyString(entry.outage_time) ??
+          asNonEmptyString(entry.checked_at);
+        if (service && at) {
+          addOutage(service, at);
+        }
+      }
+    }
+  }
+
+  const hasAny =
+    groups.dead.length > 0 ||
+    groups.couldNotCheck.length > 0 ||
+    groups.recovered.length > 0 ||
+    groups.works.length > 0 ||
+    groups.outages.length > 0;
+
+  return { groups, hasAny, codeLinkNotFound, codeLinkNote };
+}
+
+/** Map `summary.current_version` (or `run.current_version`) for the separate "Current version" block (R11.11). */
+export function mapCurrentVersionResult(
+  summary: Record<string, unknown>,
+  reportRun: Record<string, unknown> | null,
+  overallStatus: OverallStatus | null,
+): CurrentVersionResult | null {
+  const raw = summary.current_version ?? reportRun?.current_version;
+  if (raw === null || raw === undefined) return null;
+
+  if (typeof raw === "string") {
+    const commit = asNonEmptyString(raw);
+    if (!commit) return null;
+    return {
+      commit,
+      status: null,
+      note: DEFAULT_CURRENT_VERSION_NOTE,
+      checkedAt: null,
+    };
+  }
+
+  if (!isRecord(raw)) return null;
+  const commit =
+    asNonEmptyString(raw.commit) ??
+    asNonEmptyString(raw.ref) ??
+    asNonEmptyString(raw.revision) ??
+    asNonEmptyString(raw.branch);
+  let status =
+    asNonEmptyString(raw.status) ??
+    asNonEmptyString(raw.outcome) ??
+    asNonEmptyString(raw.label) ??
+    asNonEmptyString(raw.result);
+  if (overallStatus === "data_missing" && status && DATA_MISSING_FORBIDDEN_LABELS.has(status)) {
+    status = null;
+  }
+  const explicitNote = asNonEmptyString(raw.note) ?? asNonEmptyString(raw.summary);
+  const checkedAt = asNonEmptyString(raw.checked_at);
+
+  if (!commit && !status && !explicitNote) return null;
+
+  return {
+    commit,
+    status,
+    note: explicitNote ?? DEFAULT_CURRENT_VERSION_NOTE,
+    checkedAt,
+  };
+}
+
+/** Map publication date, date source ("journal date"/"preprint date") and revision note (R11.12). */
+export function mapVersionUsed(
+  summary: Record<string, unknown>,
+  reportPaper: Record<string, unknown> | null,
+  reportRun: Record<string, unknown> | null,
+  paper: RawPaperRow | null,
+): CurrentVersionInfo | null {
+  const publishedOn =
+    asIsoDate(summary.publication_date) ??
+    asIsoDate(reportPaper?.publication_date) ??
+    asIsoDate(paper?.publication_date);
+
+  const rawDateSource =
+    asNonEmptyString(summary.publication_date_source) ??
+    asNonEmptyString(reportPaper?.publication_date_source) ??
+    asNonEmptyString(paper?.publication_date_source);
+  const dateSource = formatPublicationDateSource(rawDateSource);
+
+  const revision = asNonEmptyString(summary.revision) ?? asNonEmptyString(reportRun?.revision);
+  const revisionReason =
+    asNonEmptyString(summary.revision_reason) ?? asNonEmptyString(summary.revision_note);
+
+  if (!publishedOn && !revision && !revisionReason) return null;
+
+  let revisionNote: string;
+  if (revision && revisionReason) {
+    revisionNote = `${revision} (${revisionReason})`;
+  } else if (revisionReason) {
+    revisionNote = revisionReason;
+  } else if (revision) {
+    revisionNote = revision;
+  } else {
+    revisionNote = "Not recorded";
+  }
+
+  return {
+    publishedOn: publishedOn ?? "Not recorded",
+    dateSource: dateSource ?? "recorded metadata",
+    revisionNote,
+  };
+}
+
 function outcomeFromReport(row: RawPulseReportRow): CheckOutcome {
   if (
     row.overall_status === "working" ||
@@ -506,6 +1124,17 @@ export function mapReportRowToPageData(
     ? isoDate(paperStatus.last_check_failed_at)
     : null;
 
+  const claimsResult = mapReportClaims(
+    rawReport.result_comparison ?? rawReport.claims,
+    overallStatus,
+    achievedLevel,
+  );
+  const environment = mapReportEnvironment(rawReport.environment, achievedLevel);
+  const links = mapReportLinks(rawReport.links, row.checked_at);
+  const currentVersionResult = mapCurrentVersionResult(summary, reportRun, overallStatus);
+  const versionUsed = mapVersionUsed(summary, reportPaper, reportRun, paper);
+  const resurrectionSpecId = asNonEmptyString(rawReport.resurrection_spec_id);
+
   return {
     id: row.id,
     runId: row.run_id,
@@ -528,6 +1157,13 @@ export function mapReportRowToPageData(
     lastCheckFailedDate,
     pulsePoints,
     findings: mapReportFindings(rawReport.findings),
+    claims: claimsResult.claims,
+    claimsEmptyNote: claimsResult.emptyNote,
+    environment,
+    links,
+    currentVersionResult,
+    versionUsed,
+    resurrectionSpecId,
     pdfAvailable: row.pdf_state === "done" && Boolean(asNonEmptyString(row.pdf_key)),
     rawReport,
   };
@@ -575,7 +1211,7 @@ export const getReportById = cache(async (reportId: string): Promise<ReportQuery
   const [paperResult, statusResult, historyResult, failedRunsResult] = await Promise.all([
     supabase
       .from("papers")
-      .select("id, title, doi, arxiv_id")
+      .select("id, title, doi, arxiv_id, publication_date, publication_date_source")
       .eq("id", reportRow.paper_id)
       .maybeSingle(),
     supabase
