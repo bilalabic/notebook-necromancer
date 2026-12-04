@@ -4,10 +4,10 @@
 // populates public.users when seedAuthUsers() runs; seedPanelRows() then sets operator/ORCID
 // fields and inserts the synthetic panel rows (channel_destinations, journal_spaces,
 // journal_space_editors, targets, subunit_approvals); seedEngineRows() inserts synthetic papers,
-// artifacts, authorships, target links/resolutions, jobs, runs, stages, reports, findings, badges
-// and resurrection specs linked to the seeded targets; seedPublicRows() adds public, demo,
-// unchecked, confidential-recent and removed-candidate papers with runs, notebooks, findings and
-// a fresh worker heartbeat. Later steps prepend any new tables (such as removal_requests) to
+// artifacts, authorships, target links/resolutions, jobs, runs, stages, reports, findings, badges,
+// resurrection specs and matching Storage objects linked to the seeded targets; seedPublicRows()
+// adds public, demo, unchecked, confidential-recent and removed-candidate papers with runs,
+// notebooks, findings and a fresh worker heartbeat. Later steps prepend any new tables to
 // SEEDED_TABLES, children first, so resetSeededRows() clears them cleanly. The e2e database is
 // disposable (`supabase db reset`), so a reset deletes every row of the listed tables.
 import { randomBytes } from "node:crypto";
@@ -23,6 +23,11 @@ export type SeedUser = Credentials & {
 };
 
 const SEED_EMAIL_DOMAIN = "seed.example.test";
+
+const SYNTHETIC_SEED_PDF = Buffer.from(
+  "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n",
+  "utf8",
+);
 
 function seedUser(role: SeedRole, index: number): Omit<SeedUser, "password"> {
   return {
@@ -212,7 +217,11 @@ export async function seedAuthUsers(): Promise<Record<SeedUserKey, SeedUser>> {
   return created;
 }
 
-/** Insert (or upsert, when onConflict names the unique columns) synthetic rows; returns them. */
+/**
+ * Insert (or upsert, when onConflict names the unique columns) synthetic rows; returns them.
+ * Passes `defaultToNull: false` so PostgREST applies column DEFAULTs rather than NULL when a
+ * multi-row batch omits a column on some rows.
+ */
 export async function seedRows(
   table: string,
   rows: readonly Record<string, unknown>[],
@@ -221,8 +230,8 @@ export async function seedRows(
   if (rows.length === 0) return [];
   const admin = adminClient();
   const query = options.onConflict
-    ? admin.from(table).upsert([...rows], { onConflict: options.onConflict })
-    : admin.from(table).insert([...rows]);
+    ? admin.from(table).upsert([...rows], { onConflict: options.onConflict, defaultToNull: false })
+    : admin.from(table).insert([...rows], { defaultToNull: false });
   const { data, error } = await query.select();
   if (error) throw new Error(`Seeding ${table} failed: ${error.message}`);
   return (data ?? []) as Record<string, unknown>[];
@@ -287,15 +296,24 @@ export async function seedPanelRows(): Promise<void> {
       owner_id: USER_DEFINITIONS.owner.id,
       type: "paper",
       identifier: SEED_PANEL.ownerPaperDoi,
+      subunit_selection: null,
       channel: "slack",
       destination_id: SEED_PANEL.ownerDestinationId,
       destination_last4: "1234",
+      journal_space_id: null,
+      submission_id: null,
     },
     {
       id: SEED_PANEL.otherPaperTargetId,
       owner_id: USER_DEFINITIONS.other.id,
       type: "paper",
       identifier: SEED_PANEL.otherPaperDoi,
+      subunit_selection: null,
+      channel: null,
+      destination_id: null,
+      destination_last4: null,
+      journal_space_id: null,
+      submission_id: null,
     },
     {
       id: SEED_PANEL.ownerSubunitTargetId,
@@ -303,12 +321,21 @@ export async function seedPanelRows(): Promise<void> {
       type: "sub_unit",
       identifier: SEED_PANEL.ownerSubunitName,
       subunit_selection: { name: SEED_PANEL.ownerSubunitName, authors: ["A0000000001"] },
+      channel: null,
+      destination_id: null,
+      destination_last4: null,
+      journal_space_id: null,
+      submission_id: null,
     },
     {
       id: SEED_PANEL.submissionTargetId,
       owner_id: USER_DEFINITIONS.editor.id,
       type: "paper",
       identifier: SEED_PANEL.submissionId,
+      subunit_selection: null,
+      channel: null,
+      destination_id: null,
+      destination_last4: null,
       journal_space_id: SEED_PANEL.journalSpaceId,
       submission_id: SEED_PANEL.submissionId,
     },
@@ -323,12 +350,98 @@ export async function seedPanelRows(): Promise<void> {
   ]);
 }
 
+async function seedStorageObjects(): Promise<void> {
+  const admin = adminClient();
+
+  for (const bucket of ["main", "reports"] as const) {
+    const check = await admin.storage.getBucket(bucket);
+    if (check.error) {
+      const created = await admin.storage.createBucket(bucket, { public: false });
+      if (created.error && !/already exists/i.test(created.error.message)) {
+        throw new Error(`Ensuring private bucket ${bucket} failed: ${created.error.message}`);
+      }
+    }
+  }
+
+  const uploads: readonly {
+    bucket: "main" | "reports";
+    key: string;
+    body: Buffer;
+    contentType: string;
+  }[] = [
+    {
+      bucket: "reports",
+      key: `reports/${SEED_ENGINE.ownerRunId}/report.pdf`,
+      body: SYNTHETIC_SEED_PDF,
+      contentType: "application/pdf",
+    },
+    {
+      bucket: "reports",
+      key: `reports/${SEED_ENGINE.submissionRunId}/report.pdf`,
+      body: SYNTHETIC_SEED_PDF,
+      contentType: "application/pdf",
+    },
+    {
+      bucket: "main",
+      key: `logs/${SEED_ENGINE.ownerRunId}/running.log`,
+      body: Buffer.from("synthetic-seed-log line 1\nsynthetic-seed-log line 2\n", "utf8"),
+      contentType: "text/plain",
+    },
+    {
+      bucket: "reports",
+      key: `resurrection/${SEED_ENGINE.ownerRunId}/requirements.md`,
+      body: Buffer.from("# Requirements\nSynthetic seeded owner requirements.\n", "utf8"),
+      contentType: "text/markdown",
+    },
+    {
+      bucket: "reports",
+      key: `resurrection/${SEED_ENGINE.ownerRunId}/design.md`,
+      body: Buffer.from("# Design\nSynthetic seeded owner design.\n", "utf8"),
+      contentType: "text/markdown",
+    },
+    {
+      bucket: "reports",
+      key: `resurrection/${SEED_ENGINE.ownerRunId}/tasks.md`,
+      body: Buffer.from("# Tasks\n1. Synthetic seeded owner task.\n", "utf8"),
+      contentType: "text/markdown",
+    },
+    {
+      bucket: "reports",
+      key: `resurrection/${SEED_ENGINE.submissionRunId}/requirements.md`,
+      body: Buffer.from("# Requirements\nSynthetic seeded confidential requirements.\n", "utf8"),
+      contentType: "text/markdown",
+    },
+    {
+      bucket: "reports",
+      key: `resurrection/${SEED_ENGINE.submissionRunId}/design.md`,
+      body: Buffer.from("# Design\nSynthetic seeded confidential design.\n", "utf8"),
+      contentType: "text/markdown",
+    },
+    {
+      bucket: "reports",
+      key: `resurrection/${SEED_ENGINE.submissionRunId}/tasks.md`,
+      body: Buffer.from("# Tasks\n1. Synthetic seeded confidential task.\n", "utf8"),
+      contentType: "text/markdown",
+    },
+  ];
+
+  for (const item of uploads) {
+    const up = await admin.storage
+      .from(item.bucket)
+      .upload(item.key, item.body, { contentType: item.contentType, upsert: true });
+    if (up.error) {
+      throw new Error(`Seeding storage ${item.bucket}/${item.key} failed: ${up.error.message}`);
+    }
+  }
+}
+
 /** Seed resolver, scheduler-events and reports rows linked to the seeded targets. */
 export async function seedEngineRows(): Promise<void> {
   await seedRows("papers", [
     {
       id: SEED_ENGINE.ownerPaperId,
       doi: SEED_PANEL.ownerPaperDoi,
+      submission_id: null,
       title: "Synthetic Owner Reproducible Notebook Study",
       publication_date: "2026-01-15",
       publication_date_precision: "day",
@@ -338,6 +451,7 @@ export async function seedEngineRows(): Promise<void> {
     {
       id: SEED_ENGINE.otherPaperId,
       doi: SEED_PANEL.otherPaperDoi,
+      submission_id: null,
       title: "Synthetic Other Member Paper",
       publication_date: "2026-02-10",
       publication_date_precision: "day",
@@ -346,8 +460,12 @@ export async function seedEngineRows(): Promise<void> {
     },
     {
       id: SEED_ENGINE.submissionPaperId,
+      doi: null,
       submission_id: SEED_PANEL.submissionId,
       title: "Synthetic Confidential Submission Manuscript",
+      publication_date: null,
+      publication_date_precision: null,
+      publication_date_source: null,
       confidential: true,
     },
   ]);
@@ -446,11 +564,13 @@ export async function seedEngineRows(): Promise<void> {
       target_id: SEED_PANEL.ownerPaperTargetId,
       paper_id: SEED_ENGINE.ownerPaperId,
       run_id: SEED_ENGINE.ownerRunId,
+      journal_space_id: null,
       request_source: "panel",
       requested_level: 1,
       confidential: false,
       requesting_account: USER_DEFINITIONS.owner.id,
       priority: 50,
+      payload: {},
       first_claimed_at: "2026-11-01T10:00:00Z",
       created_at: "2026-11-01T09:59:00Z",
       updated_at: "2026-11-01T10:05:00Z",
@@ -463,11 +583,13 @@ export async function seedEngineRows(): Promise<void> {
       target_id: SEED_PANEL.otherPaperTargetId,
       paper_id: SEED_ENGINE.otherPaperId,
       run_id: SEED_ENGINE.otherRunId,
+      journal_space_id: null,
       request_source: "panel",
       requested_level: 1,
       confidential: false,
       requesting_account: USER_DEFINITIONS.other.id,
       priority: 50,
+      payload: {},
       first_claimed_at: "2026-11-01T10:10:00Z",
       created_at: "2026-11-01T10:09:00Z",
       updated_at: "2026-11-01T10:15:00Z",
@@ -486,6 +608,7 @@ export async function seedEngineRows(): Promise<void> {
       confidential: true,
       requesting_account: USER_DEFINITIONS.editor.id,
       priority: 20,
+      payload: {},
       first_claimed_at: "2026-11-01T10:20:00Z",
       created_at: "2026-11-01T10:19:00Z",
       updated_at: "2026-11-01T10:25:00Z",
@@ -495,7 +618,12 @@ export async function seedEngineRows(): Promise<void> {
       kind: "institution_search",
       phase: "general",
       status: "done",
+      target_id: null,
+      paper_id: null,
+      run_id: null,
+      journal_space_id: null,
       request_source: "panel",
+      requested_level: null,
       confidential: false,
       requesting_account: USER_DEFINITIONS.owner.id,
       priority: 10,
@@ -522,6 +650,7 @@ export async function seedEngineRows(): Promise<void> {
       paper_id: SEED_ENGINE.ownerPaperId,
       job_id: SEED_ENGINE.ownerRunJobId,
       target_id: SEED_PANEL.ownerPaperTargetId,
+      journal_space_id: null,
       run_type: "code_pulse",
       requested_level: 1,
       achieved_level: 1,
@@ -539,6 +668,7 @@ export async function seedEngineRows(): Promise<void> {
       paper_id: SEED_ENGINE.otherPaperId,
       job_id: SEED_ENGINE.otherRunJobId,
       target_id: SEED_PANEL.otherPaperTargetId,
+      journal_space_id: null,
       run_type: "code_pulse",
       requested_level: 1,
       achieved_level: 1,
@@ -681,6 +811,9 @@ export async function seedEngineRows(): Promise<void> {
       stage: "link_check",
       what_broke: "Synthetic confidential broken link",
       why: "404 on synthetic fixture",
+      before_snippet: null,
+      after_snippet: null,
+      fix_status: null,
       class: "plumbing",
       priority: "low",
       finding_key: "seed-submission-finding-1",
@@ -713,6 +846,8 @@ export async function seedEngineRows(): Promise<void> {
       tasks_key: `resurrection/${SEED_ENGINE.submissionRunId}/tasks.md`,
     },
   ]);
+
+  await seedStorageObjects();
 }
 
 /**
@@ -729,6 +864,8 @@ export async function seedPublicRows(): Promise<void> {
     {
       id: SEED_PUBLIC.demoPaperId,
       doi: SEED_PUBLIC.demoPaperDoi,
+      arxiv_id: null,
+      submission_id: null,
       title: "Synthetic Demo Public Reproducibility Paper",
       publication_date: "2026-03-01",
       publication_date_precision: "day",
@@ -737,7 +874,9 @@ export async function seedPublicRows(): Promise<void> {
     },
     {
       id: SEED_PUBLIC.uncheckedPaperId,
+      doi: null,
       arxiv_id: SEED_PUBLIC.uncheckedArxivId,
+      submission_id: null,
       title: "Synthetic Never-Checked Public Preprint",
       publication_date: "2026-03-10",
       publication_date_precision: "day",
@@ -746,13 +885,20 @@ export async function seedPublicRows(): Promise<void> {
     },
     {
       id: SEED_PUBLIC.confidentialRecentPaperId,
+      doi: null,
+      arxiv_id: null,
       submission_id: "SUB-SEED-RECENT-CONF",
       title: "Synthetic Recent Confidential Paper",
+      publication_date: null,
+      publication_date_precision: null,
+      publication_date_source: null,
       confidential: true,
     },
     {
       id: SEED_PUBLIC.removedPaperId,
       doi: SEED_PUBLIC.removedPaperDoi,
+      arxiv_id: null,
+      submission_id: null,
       title: "Synthetic Removed Public Paper",
       publication_date: "2026-03-12",
       publication_date_precision: "day",
@@ -769,6 +915,7 @@ export async function seedPublicRows(): Promise<void> {
       source: "github",
       url: "https://github.com/example-org/seed-demo-repo",
       normalized_url: "https://github.com/example-org/seed-demo-repo",
+      repo_path: null,
       discovery_step: "github_repo",
     },
     {
@@ -828,6 +975,7 @@ export async function seedPublicRows(): Promise<void> {
       id: SEED_PUBLIC.demoRunId,
       paper_id: SEED_PUBLIC.demoPaperId,
       job_id: SEED_PUBLIC.demoRunJobId,
+      journal_space_id: null,
       run_type: "code_pulse",
       requested_level: 2,
       achieved_level: 2,
@@ -852,6 +1000,7 @@ export async function seedPublicRows(): Promise<void> {
       stage: "reported",
       confidential: true,
       outcome: "repaired",
+      reason_code: null,
       closed_reason: "reported",
       created_at: oneDayAgo,
       closed_at: oneDayAgo,
@@ -862,12 +1011,14 @@ export async function seedPublicRows(): Promise<void> {
       id: SEED_PUBLIC.removedRunId,
       paper_id: SEED_PUBLIC.removedPaperId,
       job_id: SEED_PUBLIC.removedRunJobId,
+      journal_space_id: null,
       run_type: "code_pulse",
       requested_level: 1,
       achieved_level: 1,
       stage: "reported",
       confidential: false,
       outcome: "repaired",
+      reason_code: null,
       closed_reason: "reported",
       created_at: oneDayAgo,
       closed_at: oneDayAgo,
@@ -920,6 +1071,7 @@ export async function seedPublicRows(): Promise<void> {
         findings: [],
       },
       overall_status: "repairable",
+      reason_code: null,
       public_label: null,
       achieved_level: 2,
       confidential: true,
@@ -940,6 +1092,7 @@ export async function seedPublicRows(): Promise<void> {
         findings: [],
       },
       overall_status: "repairable",
+      reason_code: null,
       public_label: "Reproducible with a tested fix",
       achieved_level: 1,
       confidential: false,
