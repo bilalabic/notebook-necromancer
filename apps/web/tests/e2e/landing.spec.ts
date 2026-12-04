@@ -18,6 +18,9 @@ test.describe("Covers web-panel R1, R1.8, R19.7: landing page, link box and live
       expect(new URL(page.url()).pathname).toBe("/");
 
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      // Wait for <LandingLiveSection> to finish streaming so <LinkBox> is not measured during
+      // the Suspense fallback-to-content swap (which briefly detaches the fallback controls).
+      await expect(page.getByRole("heading", { name: "Public pulse board" })).toBeVisible();
 
       const input = page.getByLabel("Paste a paper, notebook or ORCID");
       const submit = page.getByRole("button", { name: /Check paper/i });
@@ -67,6 +70,7 @@ test.describe("Covers web-panel R1, R1.8, R19.7: landing page, link box and live
       expect(inserted.error).toBeNull();
 
       await page.goto("/");
+      await expect(page.getByRole("heading", { name: "Public pulse board" })).toBeVisible();
 
       // Invalid input shows inline error naming accepted formats and stays on /.
       const input = page.getByLabel("Paste a paper, notebook or ORCID");
@@ -91,6 +95,7 @@ test.describe("Covers web-panel R1, R1.8, R19.7: landing page, link box and live
 
       // Unknown valid ORCID routes signed-out visitor to /sign-in with prefilled /targets/new next (R1.5).
       await page.goto("/");
+      await expect(page.getByRole("heading", { name: "Public pulse board" })).toBeVisible();
       await page.getByLabel("Paste a paper, notebook or ORCID").fill("0000-0002-1825-0097");
       await page.getByRole("button", { name: /Check paper/i }).click();
       await page.waitForURL((url) => {
@@ -106,14 +111,30 @@ test.describe("Covers web-panel R1, R1.8, R19.7: landing page, link box and live
   test("public-papers counter refreshes without a page reload even when Realtime is blocked (R1.6, R19.7)", async ({
     page,
   }) => {
-    const admin = adminClient();
-    const addedPaperId = randomUUID();
+    // PANEL_LANDING_COUNTER_REFRESH_S defaults to 30 s, so the default 30 s test timeout
+    // would expire before the first polling tick fires.
+    test.setTimeout(60_000);
 
-    // Block all Supabase Realtime traffic so lib/live.ts exercises its polling fallback.
+    const admin = adminClient();
+    const addedPaperIds: string[] = [];
+
+    // Block all Supabase Realtime HTTP and WebSocket traffic so lib/live.ts uses polling fallback.
     await page.route("**/realtime/v1/**", (route) => route.abort());
+    await page.routeWebSocket("**/realtime/v1/**", (ws) => ws.close());
+
+    let livePollCount = 0;
+    const onResponse = (res: { url(): string; status(): number }) => {
+      if (res.url().includes("/rest/v1/rpc/public_counters") && res.status() === 200) {
+        livePollCount += 1;
+      }
+    };
+    page.on("response", onResponse);
 
     try {
       await page.goto("/");
+      // Wait for <LandingLiveSection> to finish streaming so we read real counts (not fallback zeros).
+      await expect(page.getByRole("heading", { name: "Public pulse board" })).toBeVisible();
+
       const counterCard = page
         .locator('[data-slot="public-counters"] > div')
         .filter({ hasText: "Public papers" });
@@ -121,12 +142,22 @@ test.describe("Covers web-panel R1, R1.8, R19.7: landing page, link box and live
       const beforeText = (await counterCard.locator("dd").textContent())?.replace(/,/g, "") ?? "0";
       const beforeCount = Number(beforeText.trim());
 
-      const inserted = await admin.from("papers").insert({
-        id: addedPaperId,
-        doi: `10.0000/landing-live-${addedPaperId.slice(0, 8)}`,
-        title: "Synthetic Live Counter Paper",
-        confidential: false,
+      // Insert enough synthetic public papers that even if concurrent e2e workers delete their
+      // own temporary rows during the 30 s poll window, the net public-paper count strictly rises
+      // above beforeCount (four permanent seeded public papers stay throughout the run).
+      const insertCount = Math.min(8, Math.max(1, beforeCount - 3));
+      const rows = Array.from({ length: insertCount }, (_, index) => {
+        const id = randomUUID();
+        addedPaperIds.push(id);
+        return {
+          id,
+          doi: `10.0000/landing-live-${id.slice(0, 8)}-${index}`,
+          title: `Synthetic Live Counter Paper ${index + 1}`,
+          confidential: false,
+        };
       });
+
+      const inserted = await admin.from("papers").insert(rows);
       expect(inserted.error).toBeNull();
 
       await expect
@@ -135,12 +166,17 @@ test.describe("Covers web-panel R1, R1.8, R19.7: landing page, link box and live
             const raw = (await counterCard.locator("dd").textContent())?.replace(/,/g, "") ?? "0";
             return Number(raw.trim());
           },
-          { timeout: 35_000, intervals: [1_000] },
+          { timeout: 45_000, intervals: [500] },
         )
         .toBeGreaterThanOrEqual(beforeCount + 1);
+
+      expect(livePollCount).toBeGreaterThanOrEqual(1);
     } finally {
+      page.off("response", onResponse);
       await page.unrouteAll({ behavior: "ignoreErrors" });
-      await admin.from("papers").delete().eq("id", addedPaperId);
+      if (addedPaperIds.length > 0) {
+        await admin.from("papers").delete().in("id", addedPaperIds);
+      }
     }
   });
 });

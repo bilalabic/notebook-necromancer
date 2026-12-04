@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { LiveCounter } from "@/components/landing/LiveCounter";
 import { subscribeLive } from "@/lib/live";
@@ -28,23 +28,24 @@ export function PublicCountersBar({
   refreshIntervalS,
   className,
 }: PublicCountersBarProps) {
+  const channelSuffix = useId();
+  const { publicPapers, notebooksRerunWeek, testedFixes } = initial;
   const [liveCounters, setLiveCounters] = useState<PublicCounters | null>(null);
   const counters = liveCounters ?? initial;
 
   useEffect(() => {
     const intervalMs = Math.max(1, refreshIntervalS) * 1000;
+    const browserClient = createClient();
     const handle = subscribeLive<PublicCounters>({
-      channelName: "public-board-counters",
+      channelName: `public-board-counters-${channelSuffix}`,
       postgresChanges: { schema: "public", table: "run_stages", event: "*" },
+      client: browserClient,
       alwaysPoll: true,
       pollIntervalMs: intervalMs,
-      fetchLatest: async () => {
-        const supabase = createClient();
-        return fetchPublicCountersWithClient(supabase);
-      },
+      fetchLatest: () => fetchPublicCountersWithClient(browserClient),
       onData: (next) => {
         setLiveCounters((prev) => {
-          const current = prev ?? initial;
+          const current = prev ?? { publicPapers, notebooksRerunWeek, testedFixes };
           return current.publicPapers === next.publicPapers &&
             current.notebooksRerunWeek === next.notebooksRerunWeek &&
             current.testedFixes === next.testedFixes
@@ -54,7 +55,7 @@ export function PublicCountersBar({
       },
     });
     return () => handle.stop();
-  }, [initial, refreshIntervalS]);
+  }, [channelSuffix, notebooksRerunWeek, publicPapers, refreshIntervalS, testedFixes]);
 
   return (
     <dl

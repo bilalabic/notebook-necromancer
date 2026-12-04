@@ -136,6 +136,7 @@ async function NewTargetFormSection({ searchParams }: PageProps) {
       ) : null}
 
       <AddTargetTabs
+        key={`${initialType}:${rawQuery}:${linkFrequency}:${codeFrequency}`}
         action={addTarget}
         initialType={initialType}
         initialQuery={rawQuery}
