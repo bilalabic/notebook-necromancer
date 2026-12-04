@@ -44,7 +44,11 @@ export function BadgePreview({
         <span className="bg-surface px-2.5 py-1.5 text-ink">{right}</span>
       </p>
       {markdown ? (
-        <pre className="scroll-x mt-3 max-w-full min-w-0 rounded-md border border-rule bg-well px-3 py-2 text-xs text-ink [--scroll-cover:var(--well)]">
+        <pre
+          tabIndex={0}
+          aria-label="Badge Markdown snippet"
+          className="scroll-x mt-3 max-w-full min-w-0 rounded-md border border-rule bg-well px-3 py-2 text-xs text-ink [--scroll-cover:var(--well)]"
+        >
           <code>{markdown}</code>
         </pre>
       ) : null}

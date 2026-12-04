@@ -136,7 +136,11 @@ export default async function ResurrectionSpecPage({ params }: PageProps) {
             </div>
 
             {doc.content !== null ? (
-              <pre className="scroll-x mt-3 max-h-[36rem] overflow-auto rounded-md border border-rule bg-well p-4 font-mono text-sm leading-relaxed whitespace-pre-wrap text-ink">
+              <pre
+                tabIndex={0}
+                aria-label={`${doc.title} document`}
+                className="scroll-x mt-3 max-h-[36rem] overflow-auto rounded-md border border-rule bg-well p-4 font-mono text-sm leading-relaxed whitespace-pre-wrap text-ink"
+              >
                 {doc.content}
               </pre>
             ) : (

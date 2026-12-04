@@ -298,6 +298,7 @@
     clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%, 0 18px);
   }
   .tag-die h2,
+  .tag-die h3,
   .tag-die dd,
   .tag-die code {
     color: var(--gold-ink);

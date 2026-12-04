@@ -198,14 +198,21 @@ export default async function PaperPage({ params }: PageParams) {
 
   const report = paper.report;
   const fields = headerFields(paper);
+  const badgeLabel = report ? report.label : paper.label;
+  const badgeDate = report ? report.badgeDate : paper.badgeDate;
+  const hideEmptyClaimLegend =
+    report !== null && report.finalState === "data_missing" && report.claims.length === 0;
+  const hasReportAside =
+    report !== null &&
+    (report.environment.length > 0 || report.currentVersion !== null || report.stages.length > 0);
 
   return (
     <div className="wrap pt-8 pb-4 lg:pt-10">
       <section
         aria-labelledby="paper-title"
-        className="grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1fr)_var(--side)]"
+        className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_18rem] lg:grid-cols-[minmax(0,1fr)_var(--side)] lg:gap-x-12"
       >
-        <div className="min-w-0 lg:col-start-1">
+        <div className="min-w-0 md:col-start-1">
           <h1 id="paper-title" className="max-w-[25em] min-w-0 text-2xl font-semibold">
             {paper.title}
           </h1>
@@ -219,7 +226,7 @@ export default async function PaperPage({ params }: PageParams) {
           </div>
         </div>
 
-        <div className="grid min-w-0 gap-3 self-start lg:col-start-2 lg:row-span-3 lg:row-start-1">
+        <div className="grid min-w-0 gap-3 self-start md:col-start-2 md:row-span-3 md:row-start-1">
           <AccessionTag
             accession={paper.accession}
             accessionPending={paper.accessionPending}
@@ -231,10 +238,18 @@ export default async function PaperPage({ params }: PageParams) {
 
         {fields.length > 0 ? (
           <SpecimenFields
-            className="max-w-[46rem] min-w-0 lg:col-start-1"
+            className="max-w-[46rem] min-w-0 md:col-start-1"
             fields={fields}
           />
         ) : null}
+
+        <div className="min-w-0 border-t border-rule pt-4 md:col-start-1">
+          <h2 className="sr-only">Badge and removal</h2>
+          <div className="grid max-w-[46rem] grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,15rem)] lg:items-start">
+            <BadgePreview label={badgeLabel} date={badgeDate} paperId={paper.id} />
+            <RemovalRequest />
+          </div>
+        </div>
       </section>
 
       <PulseHistory
@@ -344,7 +359,11 @@ export default async function PaperPage({ params }: PageParams) {
                       {report.claimSummary.map((item) => `${item.count} ${item.verdict}`).join(", ")}.
                     </p>
                   ) : null}
-                  <ClaimTable claims={report.claims} emptyNote={report.claimsNote} />
+                  {hideEmptyClaimLegend ? (
+                    <p className="max-w-[var(--measure)] text-ink-soft">{report.claimsNote}</p>
+                  ) : (
+                    <ClaimTable claims={report.claims} emptyNote={report.claimsNote} />
+                  )}
                 </section>
 
                 <div className="mt-12">
@@ -365,18 +384,18 @@ export default async function PaperPage({ params }: PageParams) {
                 </div>
               </div>
 
-              <aside
-                aria-label="Record of this check"
-                className="min-w-0 rounded-md border border-rule bg-surface px-5 [&>*]:border-t [&>*]:border-rule [&>*]:py-5 [&>*:first-child]:border-t-0"
-              >
-                {report.environment.length > 0 ? (
-                  <EnvironmentList entries={report.environment} />
-                ) : null}
-                {report.currentVersion ? <CurrentVersion info={report.currentVersion} /> : null}
-                {report.stages.length > 0 ? <Timeline stages={report.stages} /> : null}
-                <BadgePreview label={report.label} date={report.badgeDate} paperId={paper.id} />
-                <RemovalRequest />
-              </aside>
+              {hasReportAside ? (
+                <aside
+                  aria-label="Record of this check"
+                  className="min-w-0 rounded-md border border-rule bg-surface px-5 [&>*]:border-t [&>*]:border-rule [&>*]:py-5 [&>*:first-child]:border-t-0"
+                >
+                  {report.environment.length > 0 ? (
+                    <EnvironmentList entries={report.environment} />
+                  ) : null}
+                  {report.currentVersion ? <CurrentVersion info={report.currentVersion} /> : null}
+                  {report.stages.length > 0 ? <Timeline stages={report.stages} /> : null}
+                </aside>
+              ) : null}
             </div>
           </>
         ) : (
@@ -387,10 +406,6 @@ export default async function PaperPage({ params }: PageParams) {
             <EmptyState title="No report to show for this paper" as="h3">
               <p>No check has finished yet. The first report appears after a check has finished.</p>
             </EmptyState>
-            <div className="mt-10 grid max-w-[48rem] grid-cols-[minmax(0,1fr)] gap-10 sm:grid-cols-2">
-              <BadgePreview label={paper.label} date={paper.badgeDate} paperId={paper.id} />
-              <RemovalRequest />
-            </div>
           </>
         )}
       </section>

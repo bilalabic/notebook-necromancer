@@ -445,6 +445,8 @@ export function RunTimelineLive({
                                 <p className="mt-2 text-sm text-ink-soft">Loading log tail...</p>
                               ) : tailEntry?.status === "ok" ? (
                                 <pre
+                                  tabIndex={0}
+                                  aria-label={`${stage.label} log tail`}
                                   className="scroll-x mt-2 max-h-[28rem] overflow-auto rounded-md border border-rule bg-well p-3 font-mono text-xs leading-relaxed text-ink"
                                   style={
                                     { "--scroll-cover": "var(--well)" } as React.CSSProperties
