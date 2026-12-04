@@ -44,7 +44,7 @@ flowchart LR
   recovery --> app[applicability] & match[matching]
   recovery --> wb[Wayback] & zn[Zenodo] & fs[figshare] & sh[Software Heritage]
   checker --> history
-  checker --> sink[registry.finding_sink -> findings]
+  checker --> sink["registry.get_finding_sink(DbRole.LINK_PULSE) -> findings"]
 ```
 
 ## Components and interfaces
@@ -247,14 +247,14 @@ def check_and_recover(artifact: LinkArtifact, run_id: str, deps: CheckerDeps, *,
 | `stage` | `link_check` |
 | `run_id` | the run |
 
-`alive` links get no card. `FindingSink` here is the Protocol `add_finding(run_id, card) -> None`, which reports' production sink implements (registered as `registry.finding_sink`). The test checks the key set against a copy of the listed keys and, when `necromancer_worker.reports.findings` is importable, against `validate_card` (R7).
+`alive` links get no card. `FindingSink` here is the Protocol `add_finding(run_id, card) -> None`, which reports' production sink implements (registered through `registry.finding_sink(factory)` and resolved per call with `registry.get_finding_sink(DbRole.LINK_PULSE)`, treating `RegistryError` as no sink). The test checks the key set against a copy of the listed keys and, when `necromancer_worker.reports.findings` is importable, against `validate_card` (R7).
 
 ### Adapters
 
 `adapters.py` holds the Postgres implementations of link-pulse's own ports, all as `necro_link_pulse` with parameterized SQL:
 - `PgLinkCheckStore` over `engine.link_checks`.
 - `PgArtifactReader` over `public.papers` and `public.artifacts` (resolver grants select) and `engine.downloads` (code-pulse grants select, X10): `checksum` is the single distinct non-null `sha256` of the artifact's downloads, else `None`.
-- `RegistryFindingSink(registry)`: returns `registry.finding_sink` at call time, or `None`.
+- `RegistryFindingSink(registry)`: calls `registry.get_finding_sink(DbRole.LINK_PULSE)` on every call and treats `RegistryError` as `None` (no sink).
 
 ### Cleanup
 
@@ -328,7 +328,7 @@ Table `engine.link_checks`; unique (`run_id`, `artifact_id`); index (`artifact_i
 ## Decisions
 
 1. **Own probe on httpx instead of `core.http` for link requests.** `core.http.HttpClient` reads whole bodies, follows no manual redirect chain and folds DNS, TLS and connection failures into one `connect_error`; R2 needs NXDOMAIN as `dead`, TLS and connection errors as `could_not_check`, per-hop statuses, a 64 KiB body cap and the per-hop address guard. `probe.py` uses httpx (pinned by worker-foundation) with the same timeout, per-host spacing and backoff rules; figshare and the GitHub API use `core.http`. Alternative: extend `core.http` (fixed spec).
-2. **Cards go through reports' sink.** reports owns `CARD_SCHEMA`, the `findings` table and the production `FindingSink` (X2). link-pulse builds cards in that shape and hands them to `registry.finding_sink`, resolved at call time. Alternative (previous design): store cards on the link row and let reports convert them, which kept two card formats. A missing sink fails the stage instead of dropping cards.
+2. **Cards go through reports' sink.** reports owns `CARD_SCHEMA`, the `findings` table and the production `FindingSink` (X2). link-pulse builds cards in that shape and hands them to `registry.get_finding_sink(DbRole.LINK_PULSE)`, resolved at call time (treating `RegistryError` as no sink). Alternative (previous design): store cards on the link row and let reports convert them, which kept two card formats. A missing sink fails the stage instead of dropping cards.
 3. **figshare search with POST.** figshare's search endpoint is POST-only; R12.3 limits link checks to HEAD/GET, and archive lookups are a different request class. No credentials are sent.
 4. **Resolve, check and pin per hop.** Paper-supplied URLs are untrusted input, and the worker runs on EC2 next to the compose services. Each hop is resolved once, every address must be global, and the request is sent to that IP with the original host as `Host` and TLS server name. Alternatives: an egress proxy with an address policy (another service to run), or checking the address without pinning (a second resolution can return a private address). Reason: closes the metadata, loopback and internal-network paths with stdlib `ipaddress` and httpx's `sni_hostname` extension, no new dependency.
 5. **Checksum first, dated name match second.** A record that carries the paper's DOI may hold a later, revised dataset. The checksum from code-pulse's earlier download proves identity; without one, a same-name file counts only from a record version dated on or before publication, and the evidence says `match: name_only` so the report can show the weaker basis (X12, necro-rules rule 1).

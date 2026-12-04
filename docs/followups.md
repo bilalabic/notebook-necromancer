@@ -221,3 +221,30 @@ Security and exposure:
   that is the intended behaviour.
 - A journal space without `intake_owner_id` makes the intake answer 500; decide whether it should
   be a defined 503.
+
+## link-pulse
+
+- `supabase/migrations/20261204200000_link-pulse_link_checks.sql:45`: consider adding `set search_path = ''` to `engine.link_checks_lost_immutable()` in a future hardening migration to match other trigger functions for Supabase Security Advisor (`SECURITY INVOKER` with no object lookups and execute already revoked).
+- `services/worker/src/necromancer_worker/link_pulse/wiring.py`: expose a public `wayback_raw_url` helper on `mcp_adapter.py` instead of importing private `_SNAPSHOT_PREFIX`.
+- `services/worker/src/necromancer_worker/link_pulse/wiring.py`: `close_deps` closes `probe`, `store`, and `reader`, but does not close `github_http`, `mcp_client`, or `FigshareClient`'s internal `HttpClient`, and `scheduler.Registry` lacks a shutdown hook for lazily-opened `_Once` resources.
+- Figshare publishes only MD5; records are `name_only` evidence for `matching.py` (SHA-256 only).
+- On Windows `socket.EAI_NODATA == socket.EAI_NONAME`, so `SocketDnsResolver` cannot distinguish them; Linux production is unaffected.
+- GitHub returns 404 for a private repo without a token, so such a link reads `dead` (R2.6); worth noting in report wording. A renamed/transferred repo returns 301 and reads `could_not_check`/`http_other` (token never follows redirects).
+- Archive matches listing the original URL with no matching file are rejected (`url_match_without_matching_file`); accepting the sole file would be a rule change.
+- If `sink.add_finding` raises after a `link_checks` row is stored, a retry skips the already-stored row and does not resend the card; deduplication and idempotency on `link_checks/<row id>` belong in the reports finding sink or a future re-emit pass.
+- `test_link_pulse_findings.py`'s `validate_card` test skips until `necromancer_worker.reports` lands on `main`.
+- `test_link_pulse_boundaries.py` allow-lists `link_pulse/cleanup.py` strictly for `CleanupResult` and `CleanupTarget` from `necromancer_worker.scheduler.registry`.
+
+## verifier (landing review)
+
+- `services/worker/src/necromancer_worker/verifier/wiring.py:127,146-156`: `close_deps` closes the verifier DB connection but does not close any underlying DB/HTTP resources held inside `FacadeModel`; consider adding a `close()` hook on `FacadeModel`/`ModelFacade`.
+- `services/worker/src/necromancer_worker/verifier/__main__.py:488`: CLI setup `except` tuple omits `ModelConfigError` (already caught in `wiring.py:324`).
+- `services/worker/src/necromancer_worker/verifier/wiring.py:244-250`: `cleanup_participant` returns `done` (0 deleted) when `target.paper_id` is empty/None; safe today since verifier writes require `paper_id`, though checking `critical_cells` or logging a warning would add extra defense-in-depth.
+
+## repair-loop (part 2)
+
+- `services/worker/src/necromancer_worker/repair/wiring.py:295-322,593-594`: `build_deps`/`build_learning_deps` open persistent DB connections and `PyPiPackageVersions`'s `HttpClient` via `_Once` without a shutdown hook, and `__main__.py`/`learning_main.py` do not close deps in a `finally` block.
+- `services/worker/src/necromancer_worker/repair/cleanup.py:138,170-189`: `deletion_state`/`deleted_at` are tracked in `MemoryDeletionStateStore` (durable cross-restart participant state lives in scheduler's `engine.cleanup_states`).
+- `services/worker/tests/test_repair_boundaries.py:131-176`: 4 pre-existing Part-1 modules (`repair/guard.py:7`, `repair/guard_env.py:3`, `repair/prompt.py:6,8`, `repair/protection.py:10`) mention `claims`/`claim_results` in module docstrings only (0 references in non-docstring AST code); `test_repair_boundaries.py` also allow-lists `scheduler/config.py` solely for `OPENAI_API_KEY_PRIVATE` and `repair/cleanup.py` solely for `CleanupResult`/`CleanupTarget` from `scheduler.registry`.
+- `services/worker/src/necromancer_worker/repair/adapters.py:167`: `_read_snapshot_notebook` joins `deps.work_root / run_id / "workspace" / rel` from `TrialPlan.notebooks`; consider validating `rel` with a relative-path guard like `wiring._safe_rel_posix` for defense-in-depth.
+- `model/ports.py`'s `ModelCallStore` omits `clear_text` (implemented on `PgModelCallStore` and `MemoryModelCallStore`); `cleanup.py` uses a structural `ModelCallCleaner` Protocol.

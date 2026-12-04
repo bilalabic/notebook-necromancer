@@ -130,12 +130,11 @@ def env_add_command(npx: str, var: EnvVar, project: str, scope: str | None) -> l
 
 
 def project_body(project: str) -> dict[str, Any]:
-    """Settings for a new project (POST /v11/projects)."""
+    """Settings for a new project (POST /v11/projects; nodeVersion is rejected on POST)."""
     return {
         "name": project,
         "framework": FRAMEWORK,
         "rootDirectory": ROOT_DIRECTORY,
-        "nodeVersion": NODE_VERSION,
         "gitRepository": {"type": "github", "repo": GITHUB_REPO},
     }
 
@@ -144,6 +143,7 @@ def project_patch(project: str) -> dict[str, Any]:
     """Settings for an existing project (PATCH /v9/projects/<name>)."""
     body = project_body(project)
     del body["name"], body["gitRepository"]
+    body["nodeVersion"] = NODE_VERSION
     return body
 
 
@@ -194,17 +194,15 @@ def ensure_project(project: str, scope: str | None, http: Http, token: str, *, a
     if not apply:
         print("project: dry run, nothing sent (use --apply)")
         return 0
-    status, found = http("GET", f"/v9/projects/{urllib.parse.quote(project)}{query}", None, token)
+    project_path = f"/v9/projects/{urllib.parse.quote(project)}{query}"
+    status, found = http("GET", project_path, None, token)
     if status == 404:
         status, found = http("POST", f"/v11/projects{query}", project_body(project), token)
+        if status in (200, 201):
+            status, found = http("PATCH", project_path, project_patch(project), token)
         action = "created"
     elif status == 200:
-        status, found = http(
-            "PATCH",
-            f"/v9/projects/{urllib.parse.quote(project)}{query}",
-            project_patch(project),
-            token,
-        )
+        status, found = http("PATCH", project_path, project_patch(project), token)
         action = "updated"
     else:
         action = "read"
