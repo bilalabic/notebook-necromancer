@@ -26,7 +26,7 @@ git_as fetch --quiet --tags --prune origin
 git_as checkout --quiet --detach "$REF"
 echo "update: now at $(git_as rev-parse HEAD)"
 
-sudo -u "$APP_USER" "$APP_DIR/scripts/deploy/ec2/compose.sh" config --quiet
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$APP_DIR/scripts/deploy/ec2/compose.sh" config --quiet)
 # The unit file may have changed in the new commit.
 install -m 644 "$APP_DIR/scripts/deploy/ec2/necromancer.service" /etc/systemd/system/necromancer.service
 systemctl daemon-reload
