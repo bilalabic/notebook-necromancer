@@ -36,6 +36,12 @@ jobs:
       matrix:
         # Same list as code_pulse.stage.DEFAULT_PYTHON_IMAGES (a test keeps them equal).
         python: ["3.7", "3.8", "3.9", "3.10", "3.11", "3.12"]
+        # Astral python-build-standalone dropped EOL Python 3.7 before arm64 Linux builds
+        # existed, so `uv python install "3.7"` fails with "No download found" on both amd64
+        # and arm64. Exclude 3.7 here until an upstream standalone build exists; at runtime
+        # code-pulse R7.2 / R20.3 falls forward automatically from 3.7 to 3.8.
+        exclude:
+          - python: "3.7"
     env:
       PUSH: ${{ github.event_name == 'push' || inputs.push == true }}
       IMAGE: ghcr.io/${{ github.repository }}/sandbox:py${{ matrix.python }}
