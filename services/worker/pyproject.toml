@@ -11,9 +11,12 @@ dependencies = [
     "boto3==1.44.18",
     "cryptography==51.0.0",
     "httpx==0.29.0",
+    "jsonschema==4.26.0",
     "kaggle==2.2.5",
+    "libcst==1.9.0",
     "nbformat==5.11.1",
     "necromancer-mcp==0.1.0",
+    "openai==3.63.0",
     "packaging==26.4",
     "psycopg[binary]==3.3.9",
     "pypdf==7.2.0",
@@ -36,7 +39,7 @@ python_version = "3.12"
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["nbformat", "nbformat.*", "kaggle", "kaggle.*"]
+module = ["nbformat", "nbformat.*", "kaggle", "kaggle.*", "jsonschema", "jsonschema.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
