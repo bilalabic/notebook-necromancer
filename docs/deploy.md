@@ -31,11 +31,11 @@ python scripts/deploy/migrate.py --apply    # applies the pending files in order
 
 The script checks every file name, then runs `npx supabase@3.5.0 db push --remote=<ref>` with `--dry-run` or `--yes`. The CLI records each file in `supabase_migrations.schema_migrations`, so a later `supabase db push` agrees with this script. Credentials reach the CLI through the environment only.
 
-Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows the ten files, and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
+Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows all applied migration files (18 on `main`), and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
 
 Roll back: migrations are forward-only. A mistake is fixed by a new migration file, never by editing an applied one.
 
-Unverified: whether the CLI needs a `supabase/config.toml` for `--workdir` (web-panel's first attended step creates it with `supabase init`); the flags come from the CLI's own `--help`.
+`supabase/config.toml` is present on `main` and `migrate.py --apply` has been verified live against the hosted project (`docs/deploy-status.md`).
 
 ### 1a. Role passwords and the worker's connection strings
 
@@ -249,7 +249,7 @@ Undo: the demo papers are removable with `delete from public.papers where doi in
 | 7 | AWS | launch the instance (default VPC, IPv4), security group, key pair; optional IAM role for SSM; the 150 USD budget alert (4) |
 | 8 | Your shell | export the variables named in each step; nothing is stored in the repository |
 
-None of these steps blocks tonight's work: the plans are built and tested against local databases, and the E2E job runs in GitHub Actions. They are needed only for the deploy itself.
+Live progress against these human setup items (Supabase migrations, Storage/Auth, Vercel, EC2, and M5 seed/run verification) is recorded in [docs/deploy-status.md](deploy-status.md).
 
 ## 7. Secrets and where each lives
 
