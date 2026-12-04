@@ -246,6 +246,7 @@ def _step_from(results: Sequence[ExecutionResult], level: int) -> _Step:
 
 def _make_sample(ctx: LevelsContext, deps: LevelsDeps) -> dict[str, bool]:
     """Write row-limited copies of the data files; fall back to the full file (R15.3)."""
+    ctx.sample_dir.mkdir(parents=True, exist_ok=True)
     applied: dict[str, bool] = {}
     n = ctx.config.sample_records
     for data in ctx.data_files:
@@ -273,10 +274,17 @@ def _make_sample(ctx: LevelsContext, deps: LevelsDeps) -> dict[str, bool]:
     return applied
 
 
+def _level1_mounts(ctx: LevelsContext) -> RunMounts:
+    """Mount the sample subpath when files were sampled; else keep the run's full data mount."""
+    if ctx.data_files or ctx.mounts.data_subpath is None:
+        return dataclasses.replace(ctx.mounts, data_subpath=ctx.sample_data_subpath)
+    return ctx.mounts
+
+
 def _level1(ctx: LevelsContext, deps: LevelsDeps) -> _Step:
     applied = _make_sample(ctx, deps)
     deps.store.update_code_run(ctx.run_id, sample_applied=applied)
-    mounts = dataclasses.replace(ctx.mounts, data_subpath=ctx.sample_data_subpath)
+    mounts = _level1_mounts(ctx)
     results: list[ExecutionResult] = []
     for notebook in ctx.notebooks:
         result = deps.runner.run_notebook(_request(ctx, deps, 1, mounts, notebook))

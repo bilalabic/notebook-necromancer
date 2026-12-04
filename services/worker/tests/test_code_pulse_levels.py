@@ -150,6 +150,47 @@ def test_level_one_runs_on_sample_and_raises_achieved(tmp_path: Path) -> None:
     assert len(rig.store.executions[RUN]) == 1
 
 
+def test_level_one_with_empty_data_files_creates_sample_dir_and_keeps_data_mount(
+    tmp_path: Path,
+) -> None:
+    """Covers code-pulse R15.1, R15.3: empty data_files still ensures mountable subpaths."""
+    sample_dir = tmp_path / "sample"
+    existed_on_run: list[bool] = []
+
+    class _DirCheckingRunner(FakeSandboxRunner):
+        def run_notebook(self, req: object) -> ExecutionResult:
+            existed_on_run.append(sample_dir.is_dir())
+            return super().run_notebook(req)  # type: ignore[arg-type]
+
+    rig = Rig(_DirCheckingRunner())
+    out = run_levels(_ctx(tmp_path, 1, data_files=()), rig.deps)
+    assert out.status == "completed" and out.achieved_level == 1
+    assert out.sample_applied == {}
+    assert existed_on_run == [True]
+    assert sample_dir.is_dir()
+    assert rig.runner.notebook_requests[0].mounts.data_subpath == "r/data"
+
+    # Without an existing full data_subpath, level 1 mounts sample_data_subpath after mkdir.
+    sample_dir2 = tmp_path / "no-full" / "sample"
+    existed_on_run2: list[bool] = []
+
+    class _DirCheckingRunner2(FakeSandboxRunner):
+        def run_notebook(self, req: object) -> ExecutionResult:
+            existed_on_run2.append(sample_dir2.is_dir())
+            return super().run_notebook(req)  # type: ignore[arg-type]
+
+    rig2 = Rig(_DirCheckingRunner2())
+    no_data_mount = RunMounts(workspace_subpath="r/ws", env_subpath="e/h", out_subpath="r/out")
+    out2 = run_levels(
+        _ctx(tmp_path / "no-full", 1, mounts=no_data_mount, data_files=()),
+        rig2.deps,
+    )
+    assert out2.status == "completed" and out2.achieved_level == 1
+    assert existed_on_run2 == [True]
+    assert sample_dir2.is_dir()
+    assert rig2.runner.notebook_requests[0].mounts.data_subpath == "r/sample-data"
+
+
 def test_unsampleable_file_is_copied_in_full_and_flagged(tmp_path: Path) -> None:
     """Covers code-pulse R15.3."""
     src = tmp_path / "blob.bin"
