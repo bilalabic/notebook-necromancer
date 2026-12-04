@@ -95,15 +95,17 @@ def test_set_env_failure_is_reported() -> None:
 def test_project_settings_match_ci_and_design() -> None:
     """Root directory, framework, Node 24 (CI) and the GitHub link are what the brief asks."""
     body = vs.project_body("proj")
+    patch = vs.project_patch("proj")
     assert body["rootDirectory"] == "apps/web"
     assert body["framework"] == "nextjs"
-    assert body["nodeVersion"] == "24.x"
+    assert "nodeVersion" not in body
     assert body["gitRepository"]["repo"] == "bilalabic/notebook-necromancer"
-    assert "gitRepository" not in vs.project_patch("proj")
+    assert patch["nodeVersion"] == "24.x"
+    assert "gitRepository" not in patch
 
 
 def test_ensure_project_creates_then_patches() -> None:
-    """A 404 on GET leads to a create; a 200 leads to a patch. Dry run sends nothing."""
+    """A 404 on GET leads to POST then PATCH (for nodeVersion); 200 leads to PATCH only."""
     sent: list[tuple[str, str]] = []
 
     def http_missing(
@@ -121,7 +123,7 @@ def test_ensure_project_creates_then_patches() -> None:
     assert vs.ensure_project("proj", None, http_missing, "t", apply=False) == 0
     assert sent == []
     assert vs.ensure_project("proj", None, http_missing, "t", apply=True) == 0
-    assert [m for m, _ in sent] == ["GET", "POST"]
+    assert [m for m, _ in sent] == ["GET", "POST", "PATCH"]
     sent.clear()
     assert vs.ensure_project("proj", "team", http_found, "t", apply=True) == 0
     assert [m for m, _ in sent] == ["GET", "PATCH"]
