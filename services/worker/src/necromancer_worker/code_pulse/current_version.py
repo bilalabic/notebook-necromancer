@@ -28,6 +28,7 @@ from necromancer_worker.code_pulse.environment import (
 from necromancer_worker.code_pulse.levels import (
     LevelsContext,
     LevelsDeps,
+    _level1_mounts,
     _make_sample,
     _request,
 )
@@ -174,9 +175,9 @@ def check_current_version(
     env = outcome.env
     level_ctx = dataclasses.replace(deps.levels_for(root, env), requested_level=1)
     _make_sample(level_ctx, deps.levels)
+    mounts = _level1_mounts(level_ctx)
     results: list[ExecutionResult] = []
     for notebook in level_ctx.notebooks:
-        mounts = dataclasses.replace(level_ctx.mounts, data_subpath=level_ctx.sample_data_subpath)
         request = dataclasses.replace(
             _request(level_ctx, deps.levels, 1, mounts, notebook),
             role=RevisionRole.CURRENT_VERSION,

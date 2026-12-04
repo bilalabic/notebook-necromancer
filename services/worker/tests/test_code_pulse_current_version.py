@@ -192,6 +192,7 @@ def test_differing_head_runs_once_at_level_one_with_role(tmp_path: Path) -> None
     request = rig.runner.notebook_requests[0]
     assert request.level == 1 and request.role is RevisionRole.CURRENT_VERSION
     assert request.mounts.data_subpath == "r/cv-sample-data"
+    assert (tmp_path / "cv-sample").is_dir()
     stored = rig.store.executions[RUN]
     assert len(stored) == 1 and stored[0].role is RevisionRole.CURRENT_VERSION
     assert rig.store.extras[RUN]["current_version_execution_id"] == result.execution_id
