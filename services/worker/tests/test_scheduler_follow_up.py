@@ -26,11 +26,13 @@ from necromancer_worker.core.stage import (
 )
 from necromancer_worker.scheduler.claimability import VERIFIER_ONLY_KINDS
 from necromancer_worker.scheduler.config import SchedulerSettings
+from necromancer_worker.scheduler.costs import ModelRunCost
 from necromancer_worker.scheduler.executor import ExecutorDeps, execute
 from necromancer_worker.scheduler.registry import Registry
 from necromancer_worker.scheduler.router import (
     InMemoryCellsProbe,
     PgCellsProbe,
+    RouterError,
     begin_stage,
     route,
 )
@@ -812,3 +814,102 @@ def test_a_run_that_fails_after_its_outcome_was_stored_closes_check_failed_witho
     assert closed.closed_reason is ClosedReason.CHECK_FAILED
     assert (closed.outcome, closed.reason_code) == (None, None)
     assert rig.store.job(job_id).status is JobStatus.CHECK_FAILED
+
+
+def test_check_failed_recipe_learning_done_outcome_finishes_cleanly() -> None:
+    """Covers scheduler-events R8.6, R20.1, R20.5: recipe_learning returning 'done' finishes."""
+    rig = Rig()
+    rig.failing_papers.add(PAPER)
+    rig.derived[JobKind.RECIPE_LEARNING] = [StageResult("done", details={"skipped": True})]
+    job_id = rig.enqueue()
+    rig.settle()
+
+    run = rig.run_of(job_id)
+    (recipe,) = rig.of_kind(JobKind.RECIPE_LEARNING)
+    assert run.closed_reason is ClosedReason.CHECK_FAILED
+    assert not any(row.stage == "reported" for row in rig.store.stage_rows(run.id))
+    assert recipe.status is JobStatus.DONE
+    assert rig.store.result(recipe.id) == {"run_id": run.id, "outcome": "done"}
+
+
+def test_check_failed_recipe_learning_retries_then_recovers() -> None:
+    """Covers scheduler-events R20.5: failed recipe_learning on check_failed retries cleanly."""
+    rig = Rig()
+    rig.failing_papers.add(PAPER)
+    rig.derived[JobKind.RECIPE_LEARNING] = [
+        StageResult(FAILED, ErrorClass.INFRASTRUCTURE),
+        StageResult("done"),
+    ]
+    rig.enqueue()
+    rig.settle()
+
+    (recipe,) = rig.of_kind(JobKind.RECIPE_LEARNING)
+    assert (recipe.status, recipe.attempt_count) == (JobStatus.DONE, 1)
+    assert rig.derived_calls.count(JobKind.RECIPE_LEARNING) == 2
+
+
+def test_claim_mapping_updates_building_environment_row_in_place_preserving_order() -> None:
+    """Covers scheduler-events R19.3: mapping_available merges in place without extra rows."""
+    rig = Rig()
+    rig.notebooks_after.add("building_environment")
+    rig.script["building_environment"] = [
+        StageResult("completed", details={"level0_label": "Ready to run", "notebooks": ["a.ipynb"]})
+    ]
+    job_id = rig.enqueue(level=2)
+    rig.settle()
+
+    run = rig.run_of(job_id)
+    rows = rig.store.stage_rows(run.id)
+    building = [row for row in rows if row.stage == "building_environment"]
+    assert len(building) == 1
+    assert building[0].details == {
+        "level0_label": "Ready to run",
+        "notebooks": ["a.ipynb"],
+        "mapping_available": True,
+    }
+    assert rows[-1].stage == "reported"
+
+
+def test_close_run_rolls_up_model_costs_for_reported_and_check_failed() -> None:
+    """Covers scheduler-events R15.2: model_calls totals roll up on both close paths."""
+    rig = Rig()
+    job_id = rig.enqueue()
+    run = _advance_to_reported_stage(rig, job_id)
+    rig.store.set_model_costs(
+        run.id, ModelRunCost(tokens={"model-a": 420, "model-b": 80}, cost_usd=0.0125)
+    )
+    rig.settle()
+
+    closure = rig.store.closure(run.id)
+    assert closure is not None
+    assert closure[1].tokens == {"model-a": 420, "model-b": 80}
+    assert closure[1].cost_usd == 0.0125
+
+    failing = Rig()
+    failing.failing_papers.add(PAPER)
+    fail_job = failing.enqueue()
+    # Open the run first so its ID is known before retries exhaust.
+    for _ in range(3):
+        claimed = failing.store.claim(WORKER, Pool.ALL, failing.clock.now())
+        assert claimed is not None
+        failing.handle(claimed)
+    fail_run = failing.run_of(fail_job)
+    failing.store.set_model_costs(fail_run.id, ModelRunCost(tokens={"model-a": 310}, cost_usd=None))
+    failing.settle()
+
+    fail_closure = failing.store.closure(fail_run.id)
+    assert fail_closure is not None
+    assert fail_closure[1].tokens == {"model-a": 310}
+    assert fail_closure[1].cost_usd == 0.0
+
+
+def test_derived_job_without_stored_result_fails_closed_even_when_run_reported() -> None:
+    """Covers scheduler-events R20.5: missing jobs.result never falls back to the run's row."""
+    rig = Rig()
+    rig.enqueue()
+    rig.settle()
+    (recipe,) = rig.of_kind(JobKind.RECIPE_LEARNING)
+    rig.store._results.pop(recipe.id, None)
+    corrupt = replace(recipe, status=JobStatus.CLAIMED, phase="route")
+    with pytest.raises(RouterError, match="no stored phase result"):
+        route(corrupt, rig.store, rig.registry, rig.settings, rig.clock.now())

@@ -29,6 +29,7 @@ from necromancer_worker.scheduler.claimability import (
     pick,
 )
 from necromancer_worker.scheduler.config import ClaimConfig
+from necromancer_worker.scheduler.costs import ModelRunCost, stage_result_payload
 from necromancer_worker.scheduler.levels import (
     Caller,
     ValidationError,
@@ -208,6 +209,7 @@ class InMemorySchedulerStore:
         self._reasons: dict[str, str | None] = {}
         self._results: dict[str, Mapping[str, JsonValue]] = {}
         self._closures: dict[str, tuple[Failure | None, RunTotals]] = {}
+        self._model_costs: dict[str, ModelRunCost] = {}
         self._beats: dict[str, Heartbeat] = {}
         self._paper_confidential: dict[str, bool] = {}
         self._target_space: dict[str, str | None] = {}
@@ -243,8 +245,16 @@ class InMemorySchedulerStore:
         return self._reasons.get(job_id)
 
     def result(self, job_id: str) -> Mapping[str, JsonValue] | None:
-        """Return the result stored by ``finish``."""
+        """Return the result stored by ``finish`` or ``complete_phase`` for a non-run job."""
         return self._results.get(job_id)
+
+    def set_model_costs(self, run_id: str, cost: ModelRunCost) -> None:
+        """Record synthetic ``engine.model_calls`` totals for ``run_id`` in tests."""
+        self._model_costs[run_id] = cost
+
+    def model_costs(self, run_id: str) -> ModelRunCost | None:
+        """Return recorded model call totals for ``run_id``, or ``None`` when absent."""
+        return self._model_costs.get(run_id)
 
     def job_stage_rows(self, job_id: str) -> Sequence[StageRow]:
         """Return the stage rows stored for a job that has no run."""
@@ -495,10 +505,11 @@ class InMemorySchedulerStore:
         job = self._require(job_id)
         if job.status is not JobStatus.CLAIMED or job.lease_owner != worker_id:
             raise LeaseError(f"worker {worker_id!r} does not hold the lease of job {job_id!r}")
-        if row.run_id is None:
-            self._job_rows.setdefault(job_id, []).append(row)
-        else:
+        if job.kind in RUN_KINDS and row.run_id is not None:
             self._store_row(row)
+        else:
+            self._job_rows.setdefault(job_id, []).append(row)
+            self._results[job_id] = stage_result_payload(row)
         queued = replace(
             self._unleased(job, JobStatus.QUEUED),
             phase=Phase.ROUTE.value,
@@ -643,6 +654,20 @@ class InMemorySchedulerStore:
             raise StoreError("a stage row of a run needs its run ID")
         self.run(row.run_id)
         self._store_row(row)
+
+    def set_stage_detail(self, run_id: str, stage: StageName, key: str, value: JsonValue) -> bool:
+        """Merge one key into ``details`` of the run's newest ended ``stage`` row."""
+        self.run(run_id)
+        rows = self._rows.get(run_id, [])
+        for index in range(len(rows) - 1, -1, -1):
+            row = rows[index]
+            if row.stage == stage and row.ended_at is not None and row.outcome != "data_missing":
+                if row.details.get(key) is value:
+                    return True
+                details: dict[str, JsonValue] = {**row.details, key: value}
+                rows[index] = replace(row, details=details)
+                return True
+        return False
 
     def move_run(self, run_id: str, to: StageName) -> None:
         """Move the run to stage ``to`` when the state machine allows it (R4.5).

@@ -7,12 +7,22 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
+from necromancer_worker.core.clock import ensure_aware
 from necromancer_worker.core.stage import JsonValue, StageResult
 from necromancer_worker.scheduler.types import RunTotals, StageRow
 
 COST_KEY = "cost"
+
+
+@dataclass(frozen=True)
+class ModelRunCost:
+    """Aggregated model token and USD totals for one run from ``engine.model_calls``."""
+
+    tokens: Mapping[str, int] = field(default_factory=dict)
+    cost_usd: float | None = None
 
 
 def _non_negative_float(value: object) -> float | None:
@@ -102,3 +112,46 @@ def run_totals(rows: Sequence[StageRow], closed_at: datetime | None = None) -> R
         cpu_s=math.fsum(cpu),
         tokens=tokens,
     )
+
+
+def merge_model_costs(totals: RunTotals, model: ModelRunCost | None) -> RunTotals:
+    """Merge ``engine.model_calls`` totals into stage-row ``RunTotals`` without double-counting.
+
+    Some stages report tokens in ``run_stages.tokens`` while other LLM-calling stages record
+    tokens and USD only in ``engine.model_calls``. Taking the per-model maximum (and the
+    maximum USD total when priced) preserves both sources without counting the same call twice.
+    """
+    if model is None:
+        return totals
+    merged_tokens: dict[str, int] = dict(totals.tokens)
+    for model_id, count in _tokens(model.tokens).items():
+        if count > 0:
+            merged_tokens[model_id] = max(merged_tokens.get(model_id, 0), count)
+    model_usd = _non_negative_float(model.cost_usd)
+    merged_usd = totals.cost_usd if model_usd is None else max(totals.cost_usd, model_usd)
+    return replace(totals, tokens=merged_tokens, cost_usd=merged_usd)
+
+
+def stage_result_payload(row: StageRow) -> dict[str, JsonValue]:
+    """Serialize a ``StageRow`` to the ``p_result`` / ``jobs.result`` dict shape."""
+    cost = normalize_cost(row.cost)
+    duration = (
+        max(0.0, (row.ended_at - row.started_at).total_seconds())
+        if row.ended_at is not None
+        else None
+    )
+    return {
+        "stage": row.stage,
+        "started_at": ensure_aware(row.started_at).isoformat(),
+        "ended_at": ensure_aware(row.ended_at).isoformat() if row.ended_at is not None else None,
+        "duration_s": duration,
+        "outcome": row.outcome,
+        "error_class": row.error_class.value if row.error_class is not None else None,
+        "reason_code": row.reason_code,
+        "details": dict(row.details),
+        "log_store": row.log_store,
+        "log_key": row.log_key,
+        "tokens": cost.get("tokens"),
+        "cost_usd": cost.get("usd"),
+        "cpu_s": cost.get("cpu_s"),
+    }

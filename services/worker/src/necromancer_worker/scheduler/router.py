@@ -38,7 +38,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Final, Protocol, get_args
+from typing import Any, Final, Protocol, get_args, runtime_checkable
 
 import psycopg
 
@@ -47,7 +47,7 @@ from necromancer_worker.core.stage import ErrorClass, JsonValue, StageName, Stag
 from necromancer_worker.scheduler import retry, statemachine
 from necromancer_worker.scheduler.claimability import RUN_KINDS
 from necromancer_worker.scheduler.config import SchedulerSettings
-from necromancer_worker.scheduler.costs import run_totals
+from necromancer_worker.scheduler.costs import ModelRunCost, merge_model_costs, run_totals
 from necromancer_worker.scheduler.interpret import CodeRunFacts, interpret
 from necromancer_worker.scheduler.outcome import (
     OutcomeError,
@@ -67,6 +67,7 @@ from necromancer_worker.scheduler.types import (
     JobStatus,
     Phase,
     Run,
+    RunTotals,
     RunType,
     StageRow,
 )
@@ -74,6 +75,7 @@ from necromancer_worker.scheduler.types import (
 __all__ = [
     "CellsProbe",
     "InMemoryCellsProbe",
+    "ModelCostSource",
     "NotRoutedError",
     "PgCellsProbe",
     "RouterError",
@@ -118,6 +120,30 @@ _REASON_RECIPE_FAILED: Final = "recipe_learning_failed"
 _REASON_MAPPING_FAILED: Final = "claim_mapping_failed"
 
 CodeRunSource = Callable[[str], CodeRunFacts | None]
+ModelCostSource = Callable[[str], ModelRunCost | None]
+
+
+@runtime_checkable
+class _ResultReader(Protocol):
+    """A store that can read the result ``complete_phase`` stored on a non-run job."""
+
+    def result(self, job_id: str) -> Mapping[str, JsonValue] | None: ...
+
+
+@runtime_checkable
+class _StageDetailWriter(Protocol):
+    """A store that can merge a detail key onto an existing stage row in place."""
+
+    def set_stage_detail(
+        self, run_id: str, stage: StageName, key: str, value: JsonValue
+    ) -> bool: ...
+
+
+@runtime_checkable
+class _ModelCostReader(Protocol):
+    """A store that can read summed model-call costs for one run."""
+
+    def model_costs(self, run_id: str) -> ModelRunCost | None: ...
 
 
 class CellsProbe(Protocol):
@@ -197,6 +223,7 @@ class _Ports:
     code_run_facts: CodeRunSource | None = None
     cells_probe: CellsProbe | None = None
     schedules: ScheduleSink | None = None
+    model_costs: ModelCostSource | None = None
 
     def follow_up(
         self,
@@ -249,6 +276,23 @@ def _failure_service(rows: Sequence[StageRow], stage: StageName) -> str:
     return _STAGE_SERVICE.get(stage, "scheduler-events")
 
 
+def _run_totals(
+    run_id: str,
+    rows: Sequence[StageRow],
+    now: datetime,
+    store: SchedulerStore,
+    ports: _Ports,
+) -> RunTotals:
+    """Compute run duration and cost totals from stage rows and ``engine.model_calls``."""
+    totals = run_totals(rows, now)
+    model_cost: ModelRunCost | None = None
+    if ports.model_costs is not None:
+        model_cost = ports.model_costs(run_id)
+    elif isinstance(store, _ModelCostReader):
+        model_cost = store.model_costs(run_id)
+    return merge_model_costs(totals, model_cost)
+
+
 def _check_failed(
     job: Job,
     run: Run,
@@ -269,7 +313,9 @@ def _check_failed(
     current = store.run(run.id)
     if current.closed_reason is None:
         failure = Failure(failed_at=now, stage=stage, service=_failure_service(rows, stage))
-        store.close_run(run.id, ClosedReason.CHECK_FAILED, failure, run_totals(rows, now))
+        store.close_run(
+            run.id, ClosedReason.CHECK_FAILED, failure, _run_totals(run.id, rows, now, store, ports)
+        )
     # Idempotent: a repeat after a crash adds nothing (R8.6, R20.1, R23.4).
     ports.follow_up(store, JobKind.CHECK_FAILED_NOTICE, run.id, {})
     _enqueue_recipe_learning(current, rows, store, ports, final_attempt=True)
@@ -323,6 +369,7 @@ def route(
     code_run_facts: CodeRunSource | None = None,
     cells_probe: CellsProbe | None = None,
     schedules: ScheduleSink | None = None,
+    model_costs: ModelCostSource | None = None,
 ) -> None:
     """Route one claimed job: open its run, or move it on after the stage that just ended.
 
@@ -330,16 +377,17 @@ def route(
     (``missing:`` notebook and "no level completed" end the run, R4.7). ``cells_probe`` tells
     whether a run has notebooks, which starts ``claim_mapping`` for level 2 and 3 (R19.1);
     without one no mapping job is enqueued. ``schedules`` updates the target's schedule when
-    every run of the parent ``target_check`` reported (R9.6). A ``recipe_learning`` or
-    ``claim_mapping`` job in phase ``route`` gets its result applied. A ``confidential_cleanup``
-    job is left untouched (its handler moves it); any other non-run job raises
-    ``NotRoutedError``.
+    every run of the parent ``target_check`` reported (R9.6). ``model_costs`` supplies per-run
+    ``engine.model_calls`` totals when not read directly from the store (R15.2). A
+    ``recipe_learning`` or ``claim_mapping`` job in phase ``route`` gets its result applied. A
+    ``confidential_cleanup`` job is left untouched (its handler moves it); any other non-run job
+    raises ``NotRoutedError``.
     """
     now = ensure_aware(now)
     if job.kind not in RUN_KINDS:
         _route_derived(job, store, settings, now)
         return
-    ports = _Ports(registry, code_run_facts, cells_probe, schedules)
+    ports = _Ports(registry, code_run_facts, cells_probe, schedules, model_costs)
     if job.phase == "queued":
         _open_run(job, store, now)
     elif job.phase == Phase.ROUTE.value:
@@ -368,15 +416,31 @@ def _route_derived(
         _route_claim_mapping(job, store, settings, now)
 
 
-def _derived_row(job: Job, store: SchedulerStore, stage: StageName) -> tuple[Run, StageRow]:
-    """Return the run and the newest ended ``stage`` row of a run-derived job (executor t18)."""
+def _derived_result(
+    job: Job, store: SchedulerStore, stage: StageName
+) -> tuple[Run, str, str | None]:
+    """Return the run, outcome and reason code stored for a run-derived job.
+
+    Non-run jobs (``recipe_learning``, ``claim_mapping``) record their phase result on
+    ``jobs.result`` through ``complete_phase`` rather than in ``run_stages``. Falls back to
+    ``stage_rows`` only for custom stores that do not expose ``result(job_id)``.
+    """
     if job.run_id is None:
         raise RouterError(f"job {job.id} has no run to route")
     run = store.run(job.run_id)
+    if isinstance(store, _ResultReader):
+        stored = store.result(job.id)
+        if stored is not None:
+            raw_outcome = stored.get("outcome")
+            if isinstance(raw_outcome, str) and raw_outcome:
+                raw_reason = stored.get("reason_code")
+                reason = raw_reason if isinstance(raw_reason, str) else None
+                return run, raw_outcome, reason
+        raise RouterError(f"job {job.id} of run {run.id} has no stored phase result")
     for row in reversed(store.stage_rows(run.id)):
         if row.stage == stage and row.ended_at is not None:
-            return run, row
-    raise RouterError(f"run {run.id} has no ended {stage} row for job {job.id}")
+            return run, row.outcome, row.reason_code
+    raise RouterError(f"job {job.id} of run {run.id} has no stored {stage} result")
 
 
 def _route_recipe_learning(
@@ -387,9 +451,9 @@ def _route_recipe_learning(
     A ``failed`` job counts as terminal for the cleanup, so a job that never succeeds still lets
     the confidential run's deletion go ahead.
     """
-    run, row = _derived_row(job, store, "reported")
-    if row.outcome not in _UNFINISHED:
-        store.finish(job.id, JobStatus.DONE, {"run_id": run.id, "outcome": row.outcome})
+    run, outcome, _reason = _derived_result(job, store, "reported")
+    if outcome not in _UNFINISHED:
+        store.finish(job.id, JobStatus.DONE, {"run_id": run.id, "outcome": outcome})
         return
     decision = retry.recipe_learning_after_failure(
         job.attempt_count,
@@ -411,6 +475,19 @@ def _route_recipe_learning(
     )
 
 
+def _record_mapping_available(run_id: str, available: bool, store: SchedulerStore) -> None:
+    """Record ``mapping_available`` on the run's ``building_environment`` row in place (R19.3)."""
+    if isinstance(store, _StageDetailWriter):
+        store.set_stage_detail(run_id, "building_environment", _MAPPING_KEY, available)
+        return
+    for row in reversed(store.stage_rows(run_id)):
+        if row.stage == "building_environment" and row.ended_at is not None:
+            if row.details.get(_MAPPING_KEY) is not available:
+                details: dict[str, JsonValue] = {**row.details, _MAPPING_KEY: available}
+                store.end_stage(replace(row, details=details))
+            return
+
+
 def _route_claim_mapping(
     job: Job, store: SchedulerStore, settings: SchedulerSettings, now: datetime
 ) -> None:
@@ -421,8 +498,8 @@ def _route_claim_mapping(
     A failed job is retried within the check retry budget and then ends ``failed``; the run job
     is not touched either way (code-pulse's own timeout decides, R19.4).
     """
-    run, row = _derived_row(job, store, "building_environment")
-    if row.outcome in _UNFINISHED:
+    run, outcome, reason_code = _derived_result(job, store, "building_environment")
+    if outcome in _UNFINISHED:
         decision = retry.after_failure(
             retry.RetryBudget(job.attempt_count, settings.check_retry_limit),
             now,
@@ -441,10 +518,8 @@ def _route_claim_mapping(
             count_retry=True,
         )
         return
-    available = row.reason_code in _MAPPING_REASONS
-    if row.details.get(_MAPPING_KEY) is not available:
-        details: dict[str, JsonValue] = {**row.details, _MAPPING_KEY: available}
-        store.end_stage(replace(row, details=details))
+    available = reason_code in _MAPPING_REASONS
+    _record_mapping_available(run.id, available, store)
     store.finish(job.id, JobStatus.DONE, {"run_id": run.id, _MAPPING_KEY: available})
 
 
@@ -748,7 +823,9 @@ def _close_reported(
         current = store.run(run.id)
     rows = store.stage_rows(run.id)
     if current.closed_reason is None:
-        store.close_run(run.id, ClosedReason.REPORTED, None, run_totals(rows, now))
+        store.close_run(
+            run.id, ClosedReason.REPORTED, None, _run_totals(run.id, rows, now, store, ports)
+        )
     _enqueue_recipe_learning(current, rows, store, ports, final_attempt=False)
     status = ports.registry.get_report_status() if ports.registry is not None else None
     if status is not None and not status.pdf_terminal(run.id):

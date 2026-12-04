@@ -16,6 +16,7 @@ caller already holds one) and uses the store's clock for the times it writes its
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ from necromancer_worker.scheduler.cleanup import (
     CleanupState,
 )
 from necromancer_worker.scheduler.config import ClaimConfig, config_row
+from necromancer_worker.scheduler.costs import ModelRunCost
 from necromancer_worker.scheduler.outcome import validate as validate_outcome
 from necromancer_worker.scheduler.queue import JOB_COLUMNS, QueueClient, job_from_row
 from necromancer_worker.scheduler.statemachine import RUN_STAGES
@@ -534,6 +536,34 @@ class PgSchedulerStore:
         )
         return failure, totals
 
+    def model_costs(self, run_id: str) -> ModelRunCost | None:
+        """Return summed token and USD totals for ``run_id`` from ``engine.model_calls``.
+
+        Uses only the metadata columns granted to ``necro_scheduler`` (never prompt or response
+        text). Returns ``None`` when the run recorded no model calls.
+        """
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT model_id, coalesce(sum(input_tokens::bigint + output_tokens::bigint), 0), "
+                "sum(cost) FROM engine.model_calls WHERE run_id = %s::uuid GROUP BY model_id",
+                (run_id,),
+            ).fetchall()
+        if not rows:
+            return None
+        tokens: dict[str, int] = {}
+        usd_parts: list[float] = []
+        for model_id, total_tokens, total_cost in rows:
+            if isinstance(model_id, str) and model_id:
+                count = int(total_tokens)
+                if count > 0:
+                    tokens[model_id] = count
+            if total_cost is not None:
+                usd_parts.append(float(total_cost))
+        cost_usd = math.fsum(usd_parts) if usd_parts else None
+        if not tokens and cost_usd is None:
+            return None
+        return ModelRunCost(tokens=tokens, cost_usd=cost_usd)
+
     # -- stage rows -----------------------------------------------------------------------
 
     def stage_rows(self, run_id: str) -> Sequence[StageRow]:
@@ -570,6 +600,22 @@ class PgSchedulerStore:
             )
             if cur.rowcount == 0:
                 self._insert_stage(conn, row)
+
+    def set_stage_detail(self, run_id: str, stage: StageName, key: str, value: JsonValue) -> bool:
+        """Merge one key into ``details`` of the run's newest ended ``stage`` row."""
+        self.run(run_id)
+        with self._tx() as conn:
+            cur = conn.execute(
+                "UPDATE public.run_stages "
+                "SET details = coalesce(details, '{}'::jsonb) || %s "
+                "WHERE id = (SELECT id FROM public.run_stages "
+                "WHERE run_id = %s::uuid AND stage = %s AND ended_at IS NOT NULL "
+                "AND outcome IS DISTINCT FROM 'data_missing' "
+                "ORDER BY started_at DESC NULLS LAST, ended_at DESC NULLS LAST, id DESC "
+                "LIMIT 1)",
+                (Jsonb({key: value}), run_id, stage),
+            )
+            return cur.rowcount == 1
 
     @staticmethod
     def _insert_stage(conn: psycopg.Connection[Any], row: StageRow) -> None:

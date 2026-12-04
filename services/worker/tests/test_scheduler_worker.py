@@ -85,6 +85,7 @@ _GUARDED = (
     "stage_rows",
     "start_stage",
     "end_stage",
+    "set_stage_detail",
     "move_run",
     "set_outcome",
     "close_run",
@@ -93,6 +94,8 @@ _GUARDED = (
     "heartbeat",
     "job",
     "jobs",
+    "result",
+    "model_costs",
     "heartbeats",
     "private_key_ready",
 )
