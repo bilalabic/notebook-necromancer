@@ -36,7 +36,7 @@ All **72** files under `/.kiro` are tracked in git and enforced by CI (`python s
 
 ![Live panel walkthrough: the home page counters, the public pulse board, a paper page with its gold specimen tag and pulse history, and the inline report.](docs/assets/demo.gif)
 
-![Live public pulse board backed by Supabase RPCs, showing counters, filters, and one row per paper with its condition label and pulse trace.](docs/assets/board.png)
+![Live landing page and public pulse board backed by Supabase RPCs, showing paper intake input, live counters, and monitored papers with their condition labels and pulse traces.](docs/assets/board.png)
 
 | Specimen tag and pulse history | Inline run report and claim table |
 | --- | --- |
