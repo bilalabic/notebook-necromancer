@@ -30,7 +30,7 @@ Pools other than `general` never write run state. They run their stage and call 
 | Module | Responsibility | Requirements |
 | --- | --- | --- |
 | `types.py` | `JobKind`, `JobStatus`, `RequestSource`, `RunType`, `Pool`, `Phase`, `Outcome`, `ReasonCode`, `ClosedReason`; dataclasses `Job`, `Run`, `StageRow`, `EnqueueRequest`, `EnqueueResult`, `CleanupTarget`, `CleanupResult`; Protocols `CardSink`, `FollowUpEnqueuer` | all |
-| `config.py` | `SchedulerSettings.from_env` (defaults below); `config_row()` mirrored into `engine.scheduler_config` | R2, R8, R9, R14, R17, R20.8, R23.3 |
+| `config.py` | `SchedulerSettings.from_env` (defaults below); `config_row()` mirrored into `engine.scheduler_config` (`necro_scheduler` only reads that table and rewrites it through the definer function `engine.set_scheduler_config`) | R2, R8, R9, R14, R17, R20.8, R23.3 |
 | `statemachine.py` | Pure stage order per run type, `next_step(run, event) -> Step` | R4, R12.2, R12.3, R12.5 |
 | `outcome.py` | Pure outcome and reason-code rule over a run's stage results | R7 |
 | `retry.py` | Pure backoff and shared retry budget | R8.1, R8.7, R12.1, R12.4, R20.5 |
@@ -48,7 +48,7 @@ Pools other than `general` never write run state. They run their stage and call 
 | `registry.py` | `Registry`: stage, job and cleanup factories per pool, providers (`finding_sink`, `link_checker`, `critical_cells`, `report_status`), follow-up enqueuer; readiness | R14.1, X1 |
 | `wiring/__init__.py`, `wiring/resolver.py`, `wiring/code_pulse.py` | Discovery of `<subpackage>.wiring`; resolver and code-pulse wiring | W2 |
 | `adapters/target_reader.py` | `PgTargetReader` (resolver's `TargetReader`) | R9.3, W2 |
-| `adapters/paper_store.py`, `adapters/code_source.py`, `adapters/run_level_writer.py`, `adapters/critical_cells.py` | code-pulse ports | R4.6, R16.3, R19, W2 |
+| `adapters/paper_store.py`, `adapters/code_source.py`, `adapters/run_level_writer.py` | code-pulse ports (the `CriticalCellSource` is the verifier's, registered through `registry.critical_cells`; the scheduler ships none, X1) | R4.6, R16.3, W2 |
 | `worker.py` | Worker loop, lease renewal thread, stop signal, heartbeat | R1.3, R14 |
 | `schedules.py` | `target_schedules` due computation, tick, first due after `resolve_target`, catch-up, `notify_digest` tick | R3.8, R9, R10, R22.4, R23.3 |
 | `target_check.py` | `target_check` handler | R3.6, R22.4 |
@@ -116,7 +116,7 @@ class CleanupResult:
     detail: str | None               # error type only, never data
 
 class CardSink(Protocol):            # reports' production FindingSink satisfies it (X2)
-    def write(self, card: Mapping[str, JsonValue]) -> None: ...   # one CARD_SCHEMA-shaped card
+    def add_finding(self, run_id: str, card: Mapping[str, JsonValue]) -> None: ...   # one CARD_SCHEMA-shaped card (reports' FindingSink signature)
 
 class FollowUpEnqueuer(Protocol):    # offered to verifier-pool handlers (R23.5)
     def notify(self, run_id: str | None) -> None: ...
@@ -352,7 +352,7 @@ Code-pulse wiring (`wiring/code_pulse.py`): builds code-pulse's ports and regist
 | `PaperStore` | `adapters/paper_store.PgPaperStore` over `public.papers` and `public.artifacts` as `necro_code_pulse` (resolver grants select and insert) |
 | `CodeSource` | `adapters/code_source.ResolverCodeSource` over resolver's `GitAdapter`, `SwhAdapter`, `KaggleAdapter`, `ColabAdapter`; commit history from a blobless clone through resolver's `GitRunner` (`git log --format=%H %cI`), newest first; an artifact URL `necro-intake://<intake_id>/code/` copies the objects under `intake/<intake_id>/code/` from store `main` into `dest` (current version, no commits, R16.3) |
 | `LinkChecker` | `registry.get_link_checker()` |
-| `CriticalCellSource` | `registry.get_critical_cells()` |
+| `CriticalCellSource` | `registry.get_critical_cells()`: the verifier's `PgCriticalCellSource` registered through `registry.critical_cells(factory)`; `NoCriticalCells` (defined in `registry.py`) when the verifier is not wired |
 | `PackageIndex` | `clients/pypi.PyPiClient.upload_time` |
 | `RunLevelWriter` | `adapters/run_level_writer.PgRunLevelWriter`: `UPDATE public.runs SET achieved_level = %s WHERE id = %s` as `necro_code_pulse`, the only grant on that column |
 | `FindingSink` (code-pulse's) | adapted from `registry.get_finding_sink(DbRole.CODE_PULSE)` |
@@ -391,7 +391,7 @@ def make_wsgi_app(deps: IntakeDeps) -> WSGIApplication: ...
 - JSON body: `submission_id`, `version`, `journal_space_id`, `editor_id`, `title`, `submitted_on`, optional `level`, `code_links`, `data_links`, `code_files` (name + base64), `manuscript` (name + base64); missing fields -> 422 naming the field (R16.3). An `editor_id` without a `journal_space_editors` row for that space -> 422 naming `editor_id` (R16.7).
 - Private key: `store.private_key_ready(now)` (`engine.private_key_ready`) false -> 503 `private_key_missing`, nothing stored (R16.9).
 - Replay of (submission ID, version) -> 200 with the existing job ID (R16.5).
-- Otherwise: the manuscript goes to the `paper_texts` store at `intake/<intake_id>/manuscript/<name>` (it may carry target numbers); code files go to `main` at `intake/<intake_id>/code/<name>`; `engine.submission_intakes` stores metadata and these keys only (R16.4, R16.6); a `public.targets` row (`type = 'paper'`, `identifier = 'submission:<submission_id>'`, `owner_id` = the editor, `journal_space_id` set, `active = true`) is inserted or reused through its unique key (R16.7); the job is enqueued through `public.enqueue_job` with `p_confidential = true`, source `submission`, `p_requesting_account` = the editor, and payload references (`intake_id`, `code_files_ref = "necro-intake://<intake_id>/code/"`, `manuscript_ref`) for resolver's `run_resolving`; 202 with the job ID. If `enqueue_job` still refuses (the key became unready), the stored objects and the intake row are deleted and the response is 503.
+- Otherwise: the manuscript goes to the `paper_texts` store at `intake/<intake_id>/manuscript/<name>` (it may carry target numbers); code files go to `main` at `intake/<intake_id>/code/<name>`; `engine.submission_intakes` stores metadata and these keys only (R16.4, R16.6); a `public.targets` row (`type = 'paper'`, `identifier = submission_id`, `submission_id` set, `journal_space_id` set, `owner_id` = `journal_spaces.intake_owner_id`, `active = true`; web-panel's check `(submission_id is null) = (journal_space_id is null)` holds) is inserted or reused through web-panel's unique key `(journal_space_id, submission_id)` by `SubmissionTargets.ensure_target(space_id, submission_id)` (R16.7); the editor is still checked against `journal_space_editors`, and `p_requesting_account` stays the editor; the job is enqueued through `public.enqueue_job` with `p_confidential = true`, source `submission`, `p_requesting_account` = the editor, and payload references (`intake_id`, `code_files_ref = "necro-intake://<intake_id>/code/"`, `manuscript_ref`) for resolver's `run_resolving`; 202 with the job ID. If `enqueue_job` still refuses (the key became unready), the stored objects and the intake row are deleted and the response is 503.
 
 ### Confidential cleanup
 
@@ -436,7 +436,7 @@ Migrations (owner scheduler-events, later than code-pulse's `20261204010000`):
 | `engine.scheduler_config` | single row (`id int pk check = 1`), seeded with the defaults: `night_start time`, `night_end time`, `night_tz text`, `daily_limit int`, `daily_limit_tz text`, `exempt_accounts uuid[]`, `lease_s int`, `worker_stale_after_s int`, `updated_at` |
 | `engine.role_pools`, `engine.pool_phases`, `engine.allowed_transitions` | seeded reference data: role -> pool (`necro_scheduler` general, `necro_verifier` verifier, `necro_repairer` repairer); pool -> (kind, phase), with the report and notification kinds in `verifier`; (run type, from, to) |
 
-Indexes and triggers: unique (`kind`, `dedupe_key`) where `status in (queued, claimed, deferred)` and `dedupe_key is not null` (R3.3); unique (`kind`, `run_id`) where `kind in (claim_mapping, recipe_learning, render_pdf, check_failed_notice)` (exactly one per run); unique (`kind`) where `kind = 'notify' and status = 'queued'` (R23.5); index (`status`, `available_at`, `priority`); partial unique index on `runs.paper_id` where `closed_reason is null and paper_id is not null` (R6.1); check (`outcome is null or closed_reason = 'reported'`); trigger `runs_outcome_once` rejecting any change of a non-null `outcome` or `reason_code` (R7.3); triggers `jobs_confidential_fixed` and `runs_confidential_fixed` rejecting any change of `confidential` (R22.5).
+Indexes and triggers: unique (`kind`, `dedupe_key`) where `status in (queued, claimed, deferred)` and `dedupe_key is not null` (R3.3); unique (`kind`, `run_id`) where `kind in (claim_mapping, recipe_learning, render_pdf, check_failed_notice)` (exactly one per run); unique (`kind`) where `kind = 'notify' and status = 'queued'` (R23.5); index (`status`, `available_at`, `priority`); partial unique index on `runs.paper_id` where `closed_reason is null and paper_id is not null` (R6.1); check (`outcome is null or closed_reason is distinct from 'check_failed'`), so an open run may hold its outcome; trigger `runs_outcome_once` rejecting any change of a non-null `outcome` or `reason_code` (R7.3), except the close that makes an open run `check_failed`, which may drop them; triggers `jobs_confidential_fixed` and `runs_confidential_fixed` rejecting any change of `confidential` (R22.5).
 
 View `public.worker_status` with `security_invoker = true` (heartbeats plus `stale`). RLS is enabled on the four `public` tables with no policies (web-panel adds read policies). No other spec's table is altered; `target_id`, `paper_id`, `journal_space_id` carry no foreign keys because web-panel's tables come later.
 
@@ -527,7 +527,7 @@ Interface assumptions on other specs (their designs must match or say so):
 | R16 | `intake/*`, `engine.private_key_ready`, `adapters/code_source.py` | `test_scheduler_intake_signature.py` (Hypothesis), `test_scheduler_intake.py`, `test_scheduler_intake_http.py`, `test_scheduler_code_source.py` |
 | R17 | `claimability.py`, `engine.claim_job`, `public.enqueue_job` | `test_scheduler_claimability.py`, `test_scheduler_migration_enqueue.py` |
 | R18 | `levels.py`, `public.enqueue_job` | `test_scheduler_levels.py` |
-| R19 | `router.py`, `adapters/critical_cells.py` | `test_scheduler_follow_up.py`, `test_scheduler_end_to_end.py` |
+| R19 | `router.py`, `registry.py` (`NoCriticalCells` default) | `test_scheduler_follow_up.py`, `test_scheduler_end_to_end.py` |
 | R20 | `router.py`, `cleanup.py` | `test_scheduler_follow_up.py`, `test_scheduler_cleanup.py` |
 | R21 | `cleanup.py`, `logs.py` | `test_scheduler_cleanup.py`, `test_scheduler_logs.py` |
 | R22 | `levels.derive_confidential`, `public.enqueue_job`, `engine.enqueue_follow_up`, `schedules.py`, `target_check.py`, `ecosystem.py`, confidential triggers | `test_scheduler_levels.py` (Hypothesis), `test_scheduler_follow_up.py`, `test_scheduler_schedules.py`, `test_scheduler_migration_queue.py` |

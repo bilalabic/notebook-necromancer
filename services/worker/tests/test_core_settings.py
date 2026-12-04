@@ -221,3 +221,39 @@ def test_from_env_registers_secrets_with_logging() -> None:
     WorkerSettings.from_env(env)
     masked = nlog.mask("id=key-id-12345 secret=secret-key-id-12345")
     assert "key-id-12345" not in masked
+
+
+def test_addressing_style_defaults_to_path() -> None:
+    """Covers worker-foundation R9."""
+    env = {"NECRO_BLOB_STORES": "main", **_s3("NECRO_BLOB_MAIN_", bucket="b", key_id="k")}
+    assert WorkerSettings.from_env(env).blob_stores["main"].s3_addressing_style == "path"
+
+
+@pytest.mark.parametrize("value", ["path", "virtual", "PATH", " Virtual "])
+def test_addressing_style_values(value: str) -> None:
+    """Covers worker-foundation R9."""
+    env = {"NECRO_BLOB_STORES": "main", **_s3("NECRO_BLOB_MAIN_", bucket="b", key_id="k")}
+    env["NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE"] = value
+    style = WorkerSettings.from_env(env).blob_stores["main"].s3_addressing_style
+    assert style == value.strip().lower()
+
+
+def test_addressing_style_rejects_other_values_and_names_variable() -> None:
+    """Covers worker-foundation R9."""
+    env = {"NECRO_BLOB_STORES": "main", **_s3("NECRO_BLOB_MAIN_", bucket="b", key_id="k")}
+    env["NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE"] = "auto"
+    with pytest.raises(SettingsError, match="NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE"):
+        WorkerSettings.from_env(env)
+
+
+def test_addressing_style_is_per_store() -> None:
+    """Covers worker-foundation R9."""
+    env = {
+        "NECRO_BLOB_STORES": "main,paper_texts",
+        **_s3("NECRO_BLOB_MAIN_", bucket="b1", key_id="k1"),
+        **_s3("NECRO_BLOB_PAPER_TEXTS_", bucket="b2", key_id="k2"),
+        "NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE": "virtual",
+    }
+    stores = WorkerSettings.from_env(env).blob_stores
+    assert stores["main"].s3_addressing_style == "path"
+    assert stores["paper_texts"].s3_addressing_style == "virtual"
