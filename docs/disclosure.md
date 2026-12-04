@@ -13,4 +13,5 @@
 - The README banners, social preview cards, diagrams and README copy of both repositories were drafted with Kiro (Claude Sonnet 5.5) using the vendored beautify-github-readme, good-readme, diagram-design, frontend-design and hallmark skills; diagram HTML sources are in docs/assets/diagrams/. The demo GIF and screenshots were captured from apps/web with Playwright by Kiro (Claude Haiku 5.5).
 - From 2026-12-03 23:50 (Istanbul time, UTC+03:00), development continued with Claude Code (Anthropic) after the Kiro Crew credits ran out. Claude Code follows the steering files, specs and task plans that Kiro created earlier (`CLAUDE.md` points to them), and keeps the same orchestration: one integration branch per plan, one review per plan at landing, one squash commit per plan on `main`. Plans finished this way:
   - repair-loop, part 1 (36 steps: the repair loop, model adapter and recipes), landed in PR 13.
+  - scheduler-events (45 steps: the job queue, worker, router, intake and confidential cleanup), landed in PR 17.
   - Standalone fix: the database and blob store settings work with the Supavisor pooler and Supabase Storage (`core/db.py`, `core/blobstore.py`).
