@@ -1,6 +1,6 @@
 # Notebook Necromancer: Handoff
 
-## 0. Current state (checkpoint 2026-12-04 01:09 +0300, Claude Code orchestrator)
+## 0. Current state (checkpoint 2026-12-04 12:03 +0300, Claude Code orchestrator)
 
 Development continued with Claude Code after the Kiro Crew credits ran out (see `CLAUDE.md`, `docs/disclosure.md`).
 The live DAG is `C:/Users/bilal/workspace/necro-wt/_orch/dag.json` (snapshot: `docs/handoff/orch/dag.json`); `orch.py status` prints it.
@@ -10,15 +10,16 @@ Sections 1 to 8 below are the Crew-era handoff, kept as history; where they disa
 | Plan | State | Steps | Integration branch | Running now |
 |---|---|---|---|---|
 | code-pulse | landed | 41/41 | `kirocrew/task/plan_1796301290726206800` @ `e1be2d5` | - |
-| link-pulse | building | 15/28 | `build/link-pulse` @ `5b0c4aa` | t06-special, t11-recovery-data |
+| deployment | claimed: antigravity | 0/0 | `deploy/*` @ `` | - |
+| link-pulse | building | 22/28 | `build/link-pulse` @ `9f58db0` | t23-adapters |
 | necromancer-mcp-1 | landed | 22/22 | `kirocrew/task/plan_1796311212369322900` @ `47cd200` | - |
 | necromancer-mcp-2 | landed | 2/2 | `build/necromancer-mcp-2` @ `c44f348` | - |
-| repair-loop-1 | building | 35/38 | `build/repair-loop-part1` @ `48ac26e` | t31-loop, t35-export |
-| repair-loop-2 | waiting | 0/5 | `build/repair-loop-2` @ `` | - |
-| reports | building | 18/25 | `build/reports` @ `427a59e` | - |
-| scheduler-events | building | 40/45 | `build/scheduler-events` @ `7ee6666` | t37-cli-compose |
-| verifier | building | 17/23 | `build/verifier` @ `87cd664` | - |
-| web-panel | building | 5/31 | `build/web-panel` @ `8d81701` | t05-e2e-harness-ci |
+| repair-loop-1 | landed | 39/39 | `build/repair-loop-part1` @ `bd01040` | - |
+| repair-loop-2 | building | 0/5 | `build/repair-loop-2` @ `b4ae96f` | t36-cleanup, t37-adapters-code-pulse |
+| reports | building | 18/25 | `build/reports` @ `bd1c598` | t23-finding-sink |
+| scheduler-events | landed | 47/47 | `build/scheduler-events` @ `6c9cbc9` | - |
+| verifier | building | 17/23 | `build/verifier` @ `630da6c` | t17-migration |
+| web-panel | building | 6/31 | `build/web-panel` @ `3307871` | t06-migration-tables |
 
 Facts established at takeover (2026-12-03/04):
 - The sandbox arch fix (PR #9) and the `.env.example` lines of `env-example-pending.md` were already on main; CI and E2E green.
@@ -26,7 +27,7 @@ Facts established at takeover (2026-12-03/04):
 - Landing needs: `python scripts/verify.py` green on the integration branch (including web), one review, `archive/<plan>` pushed, squash PR, CI green.
 - Open must-fixes before landing are in sections 5d to 5g below (scheduler-events 5 items, repair-loop 5e, verifier 5f, secret masking 5g).
 
-## Crew-era handoff (history)
+﻿# Notebook Necromancer — Handoff
 
 **Handed off:** 2026-12-03 23:30 +03
 **Reason:** credit budget exhausted; next session picks up here.
@@ -214,6 +215,7 @@ Body lists steps and requirement IDs covered. Push `archive/<plan>` first, then 
 - Orchestration: `C:\Users\bilal\workspace\necro-wt\_orch\` (not in this repo)
 - `.env.example` blocked by permissions rule — only the user can edit it.
 - Each plan's agents write only to their own plan's files.
+- Deployment is claimed by another agent (Google Antigravity) from 2026-12-04: `scripts/deploy/`, `docs/deploy.md`, infra config (Vercel project, Supabase migrations applied to the hosted project, EC2 setup) and smoke tests against the live URLs, in its own worktree on `deploy/*` branches. Claude Code does not edit those paths; requests go under "For deploy" below. DAG plan `deployment`: `claimed: antigravity`.
 
 ---
 
@@ -226,3 +228,13 @@ Windows Task Scheduler job `NecroStatusTelegram` runs `_orch/scripts/status_tele
 ## 8. GitHub Actions
 
 `.github/workflows/ci.yml` runs `python scripts/verify.py`. The `docker` CI job needs `NECRO_DOCKER_TESTS=1`. E2E (`.github/workflows/e2e.yml`) runs Playwright against the sandbox. Both green on main as of `361ffeb`.
+
+---
+
+## For deploy
+
+Changes Claude Code needs in the deploy-owned paths are listed here for the deploy agent.
+
+- Database (landed with `fix(worker): make the database and blob store settings work with Supavisor and Supabase Storage`): `NECRO_DB_URL_<ROLE>` may use the pooler user `necro_<x>.<project_ref>`. Use the Supavisor session-mode pooler (port 5432) or the direct connection, not transaction mode (6543): the worker sets `TimeZone` and `statement_timeout` with session `SET` after connecting, and server-side prepared statements are off.
+- Blob stores (`main`, `paper_texts`, `reports`): each takes `NECRO_BLOB_<N>_BACKEND=s3`, `_S3_ENDPOINT` (`https://<ref>.storage.supabase.co/storage/v1/s3`), `_S3_REGION`, `_S3_BUCKET`, `_S3_ACCESS_KEY_ID`, `_S3_SECRET_ACCESS_KEY`. `paper_texts` needs its own private bucket and its own access key. `_S3_ADDRESSING_STYLE` defaults to `path`; set `virtual` only for real AWS S3.
+- `docs/deploy.md` still describes AWS S3 for `paper_texts`: update it.
