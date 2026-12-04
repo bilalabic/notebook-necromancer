@@ -296,3 +296,24 @@ def test_artifact_unknown_to_the_reader_is_checked_from_the_callers_fields() -> 
     assert row.normalized_url == DATA_URL
     mapping: Mapping[str, str] = {"artifact": row.artifact_id, "run": row.run_id}
     assert mapping == {"artifact": "a9", "run": RUN}
+
+
+def test_intake_artifact_returns_alive_at_its_own_address_without_network_row_or_finding() -> None:
+    """Covers link-pulse R10.1. Code-pulse port returns alive at necro-intake:// without probing."""
+    intake_url = "necro-intake://intake-001/code/"
+    stack = Stack([_link_artifact("a-intake", kind="code", url=intake_url)])
+    stack.probe.state = "dead"
+    result = stack.port.check_and_recover(
+        _port_artifact("a-intake", kind="code", url=intake_url), RUN
+    )
+    assert result == LinkResult(
+        state="alive",
+        overall_recovery=None,
+        lost=False,
+        address=intake_url,
+        recovery_source=None,
+        recovery_ref=None,
+    )
+    assert stack.probe.calls == []
+    assert stack.store.row(RUN, "a-intake") is None
+    assert stack.sink.cards == []

@@ -456,3 +456,39 @@ def test_a_missing_sink_is_an_infrastructure_failure_with_finding_sink_missing()
     assert stack.probe.calls == []
     assert stack.store.counts(RUN) == {}
     assert result.to_json()
+
+
+def test_intake_code_artifacts_are_skipped_without_probe_row_or_finding() -> None:
+    """Covers link-pulse R1. Uploaded necro-intake:// code artifacts are skipped by link_check."""
+    intake_url = "necro-intake://intake-001/code/"
+    intake = LinkArtifact(
+        artifact_id="a-intake",
+        paper_id=PAPER,
+        kind="code",
+        source="other",
+        url=intake_url,
+        normalized_url=intake_url,
+        repo_path=None,
+        paper_doi=None,
+        paper_arxiv_id=None,
+        publication_date=None,
+        file_name=None,
+        checksum=None,
+    )
+    public = _artifact(1)
+    stack = Stack([intake, public])
+    result = stack.run()
+    assert result.outcome == "completed"
+    assert _counts(result) == {"alive": 1, "dead": 0, "recovered": 0, "could_not_check": 0}
+    assert stack.probe.calls == [public.url]
+    assert stack.store.row(RUN, "a-intake") is None
+    assert stack.store.row(RUN, "a1") is not None
+    assert stack.sink.cards == []
+
+    intake_only = Stack([intake])
+    only_result = intake_only.run()
+    assert only_result.outcome == "completed"
+    assert _counts(only_result) == {"alive": 0, "dead": 0, "recovered": 0, "could_not_check": 0}
+    assert intake_only.probe.calls == []
+    assert intake_only.store.counts(RUN) == {}
+    assert intake_only.sink.cards == []

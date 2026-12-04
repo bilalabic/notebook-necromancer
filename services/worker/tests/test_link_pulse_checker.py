@@ -488,6 +488,25 @@ def test_stored_row_is_returned_even_when_no_sink_is_registered() -> None:
     assert check_and_recover(_artifact(), RUN, deps) == first
 
 
+@pytest.mark.parametrize("force_fresh", [False, True])
+def test_intake_artifact_returns_alive_without_network_row_or_finding(force_fresh: bool) -> None:
+    """Covers link-pulse R10.1. A necro-intake:// artifact is alive with no probe, row or card."""
+    intake_url = "necro-intake://intake-001/code/"
+    artifact = _artifact("a-intake", url=intake_url, kind="code", source="other")
+    stack = Stack(_dead(intake_url), with_sink=False)
+    result = stack.check(artifact, force_fresh=force_fresh)
+    assert result.state is LinkState.ALIVE
+    assert result.final_url == intake_url
+    assert result.lost is False
+    assert result.hops == ()
+    assert stack.probe.calls == []
+    assert stack.github.calls == []
+    assert stack.archive_calls() == 0
+    assert stack.store.row(RUN, "a-intake") is None
+    assert stack.store.counts(RUN) == {}
+    assert stack.sink.cards == []
+
+
 # -- property: a lost row never changes --------------------------------------------------------
 
 _PROBES = {

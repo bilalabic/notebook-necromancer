@@ -31,6 +31,7 @@ from necromancer_worker.link_pulse.checker import (
     CheckerDeps,
     FindingSinkMissing,
     check_and_recover,
+    is_intake_url,
 )
 from necromancer_worker.link_pulse.types import LinkState
 
@@ -74,6 +75,8 @@ def make_run_link_check(deps: StageDeps) -> StageFn:
             artifacts = deps.reader.artifacts_for_paper(ctx.paper_id)
             for artifact in artifacts:
                 if artifact.artifact_id in seen:
+                    continue
+                if is_intake_url(artifact.url):
                     continue
                 seen.add(artifact.artifact_id)
                 existing = deps.checker.store.row(ctx.run_id, artifact.artifact_id)

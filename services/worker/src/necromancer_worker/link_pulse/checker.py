@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Final, Protocol
 from urllib.parse import urlsplit
 
@@ -53,6 +54,7 @@ from necromancer_worker.link_pulse.types import (
     OverallRecovery,
     ProbeResult,
     RecoveryResult,
+    Transition,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,36 @@ logger = logging.getLogger(__name__)
 KNOWN_KINDS: Final[frozenset[str]] = frozenset({"code", "data", "supplementary", "notebook"})
 INVALID_URL: Final = "invalid_url"
 UNKNOWN_KIND_NOTE: Final = "artifact_kind_not_searched"
+INTAKE_URL_PREFIX: Final = "necro-intake://"
+INTAKE_UPLOAD: Final = "intake_upload"
+
+
+def is_intake_url(url: str) -> bool:
+    """True for uploaded journal-intake code artifacts (not a public network link)."""
+    return url.strip().lower().startswith(INTAKE_URL_PREFIX)
+
+
+def _intake_alive(artifact: LinkArtifact, checked_at: datetime) -> CheckResult:
+    """Synthetic alive result for an uploaded ``necro-intake://`` artifact (no probe/row/card)."""
+    return CheckResult(
+        state=LinkState.ALIVE,
+        reason=INTAKE_UPLOAD,
+        hops=(),
+        final_url=artifact.url.strip(),
+        per_source={},
+        overall=None,
+        unavailable_sources=(),
+        lost=False,
+        new_address=None,
+        recovery_source=None,
+        recovery_ref=None,
+        evidence={},
+        rejected_candidates=(),
+        reference_state=None,
+        transition=Transition.FIRST_CHECK,
+        checked_at=checked_at,
+        duration_ms=0,
+    )
 
 
 class FindingSinkMissing(Exception):
@@ -180,8 +212,13 @@ def check_and_recover(
 ) -> CheckResult:
     """Check one artifact, recover it when dead, store the row and send its card (R10.1).
 
+    Uploaded submission artifacts (``necro-intake://``) are not public links; they return
+    ``alive`` at their own address without any network call, stored row or finding card.
     Raises ``FindingSinkMissing`` when a check has to be done and no sink is registered.
     """
+    if is_intake_url(artifact.url):
+        return _intake_alive(artifact, deps.clock.now())
+
     existing = deps.store.row(run_id, artifact.artifact_id)
     if existing is not None and (existing.result.lost or not force_fresh):
         return existing.result
