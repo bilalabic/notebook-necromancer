@@ -4,14 +4,22 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { addTarget } from "@/app/targets/new/actions";
+import { InstitutionSearchPanel } from "@/app/targets/new/InstitutionSearchPanel";
 import { AddTargetTabs } from "@/components/targets/AddTargetTabs";
-import { detectFormat, isTargetType, tabFor } from "@/components/targets/detect-format";
+import {
+  detectFormat,
+  isFrequency,
+  isTargetType,
+  tabFor,
+} from "@/components/targets/detect-format";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { classify } from "@/lib/inputs";
+import { getInstitutionSearchState } from "@/lib/queries/institutions";
 import { getUnmonitoredLinkedOrcid } from "@/lib/queries/targets";
 import { createClient } from "@/lib/supabase/server";
-import type { TargetType } from "@/lib/types";
+import type { Frequency, TargetType } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Add a target",
@@ -38,7 +46,10 @@ function buildReturnPath(typeParam: string, queryParam: string): string {
 
 function NewTargetSkeleton() {
   return (
-    <div className="mt-8 grid gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,40rem)_minmax(0,21rem)]" aria-busy="true">
+    <div
+      className="mt-8 grid gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,40rem)_minmax(0,21rem)]"
+      aria-busy="true"
+    >
       <p role="status" className="sr-only">
         Loading add-target form
       </p>
@@ -57,6 +68,17 @@ async function NewTargetFormSection({ searchParams }: PageProps) {
   const resolvedParams = await searchParams;
   const rawQuery = firstParam(resolvedParams.q) || firstParam(resolvedParams.query);
   const rawType = firstParam(resolvedParams.type);
+  const searchJobId = firstParam(resolvedParams.searchJob);
+  const childrenJobId = firstParam(resolvedParams.childrenJob);
+  const rawParentRor = firstParam(resolvedParams.parentRor);
+  const parentName = firstParam(resolvedParams.parentName) || null;
+  const searchDailyLimit = firstParam(resolvedParams.dailyLimit) || null;
+  const childrenDailyLimit = firstParam(resolvedParams.childrenDailyLimit) || null;
+
+  const rawLinkFrequency = firstParam(resolvedParams.linkFrequency);
+  const rawCodeFrequency = firstParam(resolvedParams.codeFrequency);
+  const linkFrequency: Frequency = isFrequency(rawLinkFrequency) ? rawLinkFrequency : "weekly";
+  const codeFrequency: Frequency = isFrequency(rawCodeFrequency) ? rawCodeFrequency : "monthly";
 
   const supabase = await createClient();
   const {
@@ -76,11 +98,22 @@ async function NewTargetFormSection({ searchParams }: PageProps) {
     initialType = tabFor(detected.kind) ?? "paper";
   }
 
-  const unmonitoredOrcid = await getUnmonitoredLinkedOrcid(supabase, user.id);
+  const [unmonitoredOrcid, searchState, childrenState] = await Promise.all([
+    getUnmonitoredLinkedOrcid(supabase, user.id),
+    searchJobId ? getInstitutionSearchState(supabase, searchJobId) : Promise.resolve(null),
+    childrenJobId ? getInstitutionSearchState(supabase, childrenJobId) : Promise.resolve(null),
+  ]);
+
   const alreadyPrefillingOrcid =
     unmonitoredOrcid !== null &&
     initialType === "person" &&
     rawQuery.toUpperCase() === unmonitoredOrcid.toUpperCase();
+
+  const parentClassified = rawParentRor ? classify(rawParentRor) : null;
+  const parentRor = parentClassified?.kind === "ror" ? parentClassified.value : null;
+
+  const candidateMode: "institution" | "sub_unit" =
+    initialType === "sub_unit" || childrenState !== null ? "sub_unit" : "institution";
 
   return (
     <>
@@ -106,8 +139,25 @@ async function NewTargetFormSection({ searchParams }: PageProps) {
         action={addTarget}
         initialType={initialType}
         initialQuery={rawQuery}
+        initialLinkFrequency={linkFrequency}
+        initialCodeFrequency={codeFrequency}
         className="mt-8"
       />
+
+      {searchState || childrenState ? (
+        <InstitutionSearchPanel
+          mode={candidateMode}
+          originalQuery={rawQuery}
+          linkFrequency={linkFrequency}
+          codeFrequency={codeFrequency}
+          searchState={searchState}
+          searchDailyLimit={searchDailyLimit}
+          childrenState={childrenState}
+          childrenDailyLimit={childrenDailyLimit}
+          parentRor={parentRor}
+          parentName={parentName}
+        />
+      ) : null}
     </>
   );
 }
