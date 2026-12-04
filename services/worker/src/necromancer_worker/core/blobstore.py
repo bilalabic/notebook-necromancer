@@ -202,7 +202,11 @@ def _is_missing(error: ClientError) -> bool:
 
 
 class S3BlobStore:
-    """Store blobs in one bucket of an S3-compatible service."""
+    """Store blobs in one bucket of an S3-compatible service (AWS S3, Supabase Storage, MinIO).
+
+    Plain object calls only: no ACLs, no server-side-encryption headers, no presigned URLs and
+    no bucket creation; the bucket is created and secured by the operator.
+    """
 
     def __init__(self, bucket: str, client: S3Client) -> None:
         self._bucket = bucket
@@ -292,7 +296,16 @@ def make_blobstore(store: BlobStoreSettings) -> BlobStore:
         region_name=store.s3_region,
         aws_access_key_id=store.s3_access_key_id.reveal(),
         aws_secret_access_key=store.s3_secret_access_key.reveal(),
-        config=Config(connect_timeout=10, read_timeout=30, retries={"max_attempts": 3}),
+        config=Config(
+            connect_timeout=10,
+            read_timeout=30,
+            retries={"max_attempts": 3},
+            s3={"addressing_style": store.s3_addressing_style},
+            # S3-compatible services (Supabase Storage) do not support the default
+            # always-on CRC checksums of recent botocore releases.
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        ),
     )
     return S3BlobStore(store.s3_bucket, client)
 

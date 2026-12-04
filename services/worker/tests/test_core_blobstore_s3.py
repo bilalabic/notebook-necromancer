@@ -7,9 +7,12 @@ import io
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Literal
 
 import boto3
 import pytest
+from botocore.awsrequest import AWSPreparedRequest, AWSResponse
+from botocore.compat import HTTPHeaders
 from botocore.config import Config
 from botocore.response import StreamingBody
 from botocore.stub import Stubber
@@ -193,11 +196,13 @@ def _s3_settings(
     missing: str | None = None,
     bucket: str = "b1",
     key: str = "id-1",
+    endpoint: str = "http://127.0.0.1:9000",
+    style: Literal["path", "virtual"] = "path",
 ) -> BlobStoreSettings:
     from necromancer_worker.core.settings import Secret
 
     base: dict[str, str | None] = {
-        "endpoint": "http://127.0.0.1:9000",
+        "endpoint": endpoint,
         "bucket": bucket,
         "region": "us-east-1",
         "key": key,
@@ -214,6 +219,7 @@ def _s3_settings(
         s3_region=base["region"],
         s3_access_key_id=Secret(base["key"]) if base["key"] else None,
         s3_secret_access_key=Secret(base["secret"]) if base["secret"] else None,
+        s3_addressing_style=style,
     )
 
 
@@ -293,3 +299,65 @@ def test_paper_texts_blob_not_readable_through_main(tmp_path: Path) -> None:
     for bad in ("../paper_texts/" + secret_key, "..", "a/../../paper_texts/x"):
         with pytest.raises(InvalidBlobKey):
             main.get(bad)
+
+
+def _record_requests(client: S3Client) -> list[AWSPreparedRequest]:
+    """Answer every request with an empty 200 and keep the prepared requests."""
+    from urllib3.response import HTTPResponse
+
+    sent: list[AWSPreparedRequest] = []
+
+    def handler(request: AWSPreparedRequest, **_kwargs: Any) -> Any:
+        sent.append(request)
+        raw = HTTPResponse(body=io.BytesIO(b""), status=200, preload_content=False)
+        return AWSResponse(request.url, 200, HTTPHeaders(), raw)
+
+    client.meta.events.register("before-send.s3.*", handler)
+    return sent
+
+
+def test_make_blobstore_s3_defaults_to_path_style() -> None:
+    """Covers worker-foundation R9: the S3 client is built for S3-compatible services."""
+    store = make_blobstore(_s3_settings(endpoint="https://storage.example.test/storage/v1/s3"))
+    assert isinstance(store, S3BlobStore)
+    config: Any = store._client.meta.config
+    assert config.s3 == {"addressing_style": "path"}
+    assert config.request_checksum_calculation == "when_required"
+    assert config.response_checksum_validation == "when_required"
+
+
+def test_path_style_request_url_is_endpoint_bucket_key() -> None:
+    """Covers worker-foundation R9: with path style the URL is ``<endpoint>/<bucket>/<key>``."""
+    endpoint = "https://storage.example.test/storage/v1/s3"
+    store = make_blobstore(_s3_settings(bucket="papers", endpoint=endpoint))
+    assert isinstance(store, S3BlobStore)
+    sent = _record_requests(store._client)
+    store.put("a/b.txt", b"data")
+    store.get("a/b.txt")
+    assert [r.url for r in sent] == [f"{endpoint}/papers/a/b.txt"] * 2
+
+
+def test_virtual_style_request_url_puts_bucket_in_host() -> None:
+    """Covers worker-foundation R9: ``virtual`` addressing keeps the bucket in the host name."""
+    store = make_blobstore(
+        _s3_settings(bucket="papers", endpoint="https://storage.example.test", style="virtual")
+    )
+    assert isinstance(store, S3BlobStore)
+    virtual_config: Any = store._client.meta.config
+    assert virtual_config.s3 == {"addressing_style": "virtual"}
+    sent = _record_requests(store._client)
+    store.put("a/b.txt", b"data")
+    assert [r.url for r in sent] == ["https://papers.storage.example.test/a/b.txt"]
+
+
+def test_put_sends_no_checksum_trailer_acl_or_encryption_headers() -> None:
+    """Covers worker-foundation R9: nothing AWS-only is sent with an object."""
+    store = make_blobstore(_s3_settings())
+    assert isinstance(store, S3BlobStore)
+    sent = _record_requests(store._client)
+    store.put("a.txt", b"data", content_type="text/plain")
+    headers = {name.lower() for name in sent[0].headers}
+    assert not {h for h in headers if h.startswith(("x-amz-checksum", "x-amz-server-side"))}
+    assert "x-amz-acl" not in headers
+    assert "x-amz-sdk-checksum-algorithm" not in headers
+    assert "aws-chunked" not in str(sent[0].headers.get("Content-Encoding", ""))

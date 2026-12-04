@@ -204,4 +204,8 @@ Windows Task Scheduler job `NecroStatusTelegram` runs `_orch/scripts/status_tele
 
 ## For deploy
 
-Changes Claude Code needs in the deploy-owned paths are listed here for the deploy agent. None yet.
+Changes Claude Code needs in the deploy-owned paths are listed here for the deploy agent.
+
+- Database (landed with `fix(worker): make the database and blob store settings work with Supavisor and Supabase Storage`): `NECRO_DB_URL_<ROLE>` may use the pooler user `necro_<x>.<project_ref>`. Use the Supavisor session-mode pooler (port 5432) or the direct connection, not transaction mode (6543): the worker sets `TimeZone` and `statement_timeout` with session `SET` after connecting, and server-side prepared statements are off.
+- Blob stores (`main`, `paper_texts`, `reports`): each takes `NECRO_BLOB_<N>_BACKEND=s3`, `_S3_ENDPOINT` (`https://<ref>.storage.supabase.co/storage/v1/s3`), `_S3_REGION`, `_S3_BUCKET`, `_S3_ACCESS_KEY_ID`, `_S3_SECRET_ACCESS_KEY`. `paper_texts` needs its own private bucket and its own access key. `_S3_ADDRESSING_STYLE` defaults to `path`; set `virtual` only for real AWS S3.
+- `docs/deploy.md` still describes AWS S3 for `paper_texts`: update it.
