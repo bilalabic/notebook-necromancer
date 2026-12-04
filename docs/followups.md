@@ -157,3 +157,67 @@ critical-cell honesty rule, or failing tests or CI; everything else is listed he
 - `design.md`'s `repair_runs` table does not list `error_class`, `not_before`, `fix_attempt_ids`.
 - Part 2 wiring: build `LearningDeps(PayloadJobVerdicts(), ...)`, `run_cli("repairing", ...)` and
   fill `RepairDeps.files`, `data_files` and `retry_after_could_not_check` from the production ports.
+
+## scheduler-events
+
+Design drift to settle:
+
+- `design.md` (around line 356) says `PyPiClient` is the `PackageIndex`, but
+  `scheduler/clients/pypi.PyPIClient` has no `upload_time`; the wiring uses code-pulse's
+  `PyPIIndex`. Update the design or add `upload_time`.
+- `design.md` (around line 358) says to adapt a code-pulse finding sink from
+  `registry.get_finding_sink(DbRole.CODE_PULSE)`; code-pulse has no such port (findings travel in
+  `StageResult` details). The text is stale.
+- The fx10 review fix added two constraints the design does not list: `jobs.parent_job_id` FK
+  (`ON DELETE SET NULL`) and the `jobs_not_own_parent` check.
+
+Functional gaps:
+
+- No Postgres `ScheduleSink` (`sibling_runs`, `mark_completed`): the real general worker passes
+  `schedules=None`, so the router skips the parent `target_check` completion bookkeeping. Add it
+  in the step that owns `schedules.py`/`router.py` and wire it in `_pg_worker_deps`.
+- `PgStore.sync_config(ClaimConfig)` (writes `engine.set_scheduler_config`) is not called from
+  `__main__.py`, so the general worker does not mirror its settings at start.
+- No worker of any pool starts until `recipe_learning` is registered (repair-loop part 2
+  wiring). The refusal is intended (`Registry.missing_handlers`), but deploys between the two
+  landings will not start workers.
+- Colab downloads use the resolver's `NotConfigured` downloader, so Drive-hosted Colab notebooks
+  report as unavailable.
+- Worker loop-thread ports share one DB connection that is not rebuilt on connection loss; only
+  the queue store reconnects.
+- A handler thread of an abandoned job (`worker._abandon`) keeps running after the lease is
+  released, so another worker can start the same stage. Give handlers a cancel flag or wait for
+  the thread before releasing.
+- Jobs of kinds `render_pdf`, `notify`, `notify_digest`, `check_failed_notice` that a verifier
+  worker completes and then crashes before settling sit in phase `route`, which no pool can claim;
+  a stuck queued `notify` blocks every later one (`jobs_one_queued_notify`). Let `claim_job` give
+  the verifier pool `route` for those kinds.
+- `PgPoolStore.move_run` and `set_run_paper` raise; they are reached only in a paper-held resume,
+  which is general-pool only.
+- A confidential `claim_mapping` or `recipe_learning` job no longer leaves a log, so there is less
+  to debug with for confidential runs.
+- `wiring/code_pulse.py` imports the private `_mcp_sources` from `wiring/resolver.py`; give it a
+  public name.
+- The executor stores `recipe_learning` and `render_pdf` rows under stage `reported` in the run
+  stage rows; check the reports spec expects that.
+
+Security and exposure:
+
+- The intake server is single-threaded `wsgiref` with a 60 s socket timeout: one slow client
+  blocks the endpoint. Use a threaded server or a proxy with request timeouts before exposing it.
+- `enqueue_job` returns the open job of a deduplicated key even when it belongs to another account
+  (a paper shared by two targets): it leaks a job id and absorbs B's request into A's job. Scope
+  the dedupe key by account for JWT callers.
+- `adapters/target_reader.py` (`PgTargetReader`) reads `public.targets` directly as
+  `necro_resolver`, which has no policy there; give it a definer function like
+  `engine.catalog_targets()` or a web-panel policy.
+- `PgSubmissionTargets` and a Postgres `CodeRunSource` live inside `__main__.py`; their SQL on
+  `public.targets` and `journal_space_editors` is untested against the web-panel schema and the
+  `necro_scheduler` grants are unchecked (the tables are not in this repo's migrations yet). The
+  web-panel migration must grant `select` on `public.journal_space_editors` to `necro_scheduler`
+  (or provide `engine.is_space_editor` and `engine.ensure_submission_target` definer functions).
+- A new version of a submission whose earlier job is still open returns 409
+  `submission_in_progress` and its files are dropped; the design does not list it. Decide whether
+  that is the intended behaviour.
+- A journal space without `intake_owner_id` makes the intake answer 500; decide whether it should
+  be a defined 503.
