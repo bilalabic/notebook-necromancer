@@ -360,6 +360,7 @@ test.describe("Covers web-panel R19: all seven screens WCAG AA, viewport bounds,
         source: "github",
         url: "https://github.com/example-org/synthetic-design-repo",
         normalized_url: "https://github.com/example-org/synthetic-design-repo",
+        repo_path: null,
         discovery_step: "design_suite",
       },
       {
@@ -395,6 +396,7 @@ test.describe("Covers web-panel R19: all seven screens WCAG AA, viewport bounds,
       requesting_account: owner.id,
       priority: 50,
       attempt_count: 1,
+      payload: {},
       first_claimed_at: "2026-11-10T10:00:00Z",
       created_at: "2026-11-10T09:59:00Z",
       updated_at: "2026-11-10T10:04:00Z",
@@ -457,32 +459,37 @@ test.describe("Covers web-panel R19: all seven screens WCAG AA, viewport bounds,
       schema_version: 1,
       report: {
         schema_version: 1,
-        overall_status: "working",
-        public_label: "Reproducible",
-        reason_code: "ran_as_published",
-        achieved_level: 2,
-        achieved_level_label: "Replicated on critical cells",
-        publication_date: "2024-05-14",
-        publication_date_source: "journal",
-        revision_note: "Pinned to publication-date commit.",
+        summary: {
+          overall_status: "working",
+          public_label: "Reproducible",
+          reason_code: "ran_as_published",
+          achieved_level: 2,
+          level_label: "Replicated on critical cells",
+          publication_date: "2024-05-14",
+          publication_date_source: "journal",
+          revision_note: "Pinned to publication-date commit.",
+        },
         findings: [],
-        claims: [
-          {
-            id: "c1",
-            text: "Synthetic baseline accuracy matches published range.",
-            kind: "quantitative",
-            verdict: "replicated",
-          },
-        ],
+        result_comparison: {
+          claims: [
+            {
+              id: "c1",
+              claim: "Synthetic baseline accuracy matches published range.",
+              kind: "quantitative",
+              verdict: "replicated",
+            },
+          ],
+        },
         environment: {
-          python: "3.11.9",
+          verified: true,
+          python_version: "3.11.9",
           packages: ["numpy==1.26.4", "pandas==2.2.1"],
         },
         links: {
           dead: [],
           could_not_check: [],
           recovered: [],
-          works: [
+          alive: [
             {
               label: "Repository",
               url: "https://github.com/example-org/synthetic-design-repo",
@@ -873,12 +880,34 @@ test.describe("Covers web-panel R19: all seven screens WCAG AA, viewport bounds,
       );
       expect(runningDesignAnimations).toEqual([]);
 
-      // Also verify the landing screen under reduced motion.
+      // Also verify the landing screen under reduced motion: wait for Suspense to finish streaming
+      // and compare stable sections/information (immune to parallel e2e workers mutating live counts).
       await normalPage.goto("/", { waitUntil: "networkidle" });
       await reducedPage.goto("/", { waitUntil: "networkidle" });
-      expect(await reducedPage.locator("main").innerText()).toBe(
-        await normalPage.locator("main").innerText(),
-      );
+
+      for (const p of [normalPage, reducedPage]) {
+        await expect(p.getByRole("heading", { level: 1, name: "Keep published code running" })).toBeVisible();
+        await expect(p.getByRole("heading", { name: "Public pulse board" })).toBeVisible();
+        await expect(p.locator('[data-slot="public-counters"]')).toBeVisible();
+      }
+
+      const extractStableLandingInfo = async (p: Page) => ({
+        h1: await p.locator("h1").innerText(),
+        howItWorksHeading: await p.getByRole("heading", { name: "How it works" }).innerText(),
+        stepHeadings: await p.locator("section[aria-labelledby='how-it-works-title'] h3").allInnerTexts(),
+        boardHeading: await p.getByRole("heading", { name: "Public pulse board" }).innerText(),
+        counterLabels: await p.locator('[data-slot="public-counters"] dt').allInnerTexts(),
+        counterValuesNumeric: (
+          await p.locator('[data-slot="public-counters"] dd').allInnerTexts()
+        ).every((value) => /^\d[\d,]*$/.test(value.trim())),
+        submitText: await p.getByRole("button", { name: /check paper/i }).innerText(),
+      });
+
+      const normalHomeInfo = await extractStableLandingInfo(normalPage);
+      const reducedHomeInfo = await extractStableLandingInfo(reducedPage);
+      expect(reducedHomeInfo).toEqual(normalHomeInfo);
+      expect(reducedHomeInfo.counterValuesNumeric).toBe(true);
+
       const runningHomeAnimations = await reducedPage.evaluate(() =>
         document
           .getAnimations()

@@ -73,13 +73,15 @@ test.describe("Covers web-panel R1, R1.8, R19.7: landing page, link box and live
       const submit = page.getByRole("button", { name: /Check paper/i });
       await input.fill("not-a-valid-identifier");
       await submit.click();
-      await expect(page.getByRole("alert")).toContainText(/DOI.*arXiv.*ORCID.*notebook/i);
+      await expect(page.locator("main").getByRole("alert")).toContainText(
+        /DOI.*arXiv.*ORCID.*notebook/i,
+      );
       expect(new URL(page.url()).pathname).toBe("/");
 
       // Bad ORCID checksum is also rejected inline.
       await input.fill("0000-0002-1825-0098");
       await submit.click();
-      await expect(page.getByRole("alert")).toContainText(/check digit/i);
+      await expect(page.locator("main").getByRole("alert")).toContainText(/check digit/i);
       expect(new URL(page.url()).pathname).toBe("/");
 
       // Known public paper DOI routes directly to /p/<paperId> (R1.4).

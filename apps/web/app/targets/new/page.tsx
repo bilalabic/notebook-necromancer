@@ -47,7 +47,7 @@ function buildReturnPath(typeParam: string, queryParam: string): string {
 function NewTargetSkeleton() {
   return (
     <div
-      className="mt-8 grid gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,40rem)_minmax(0,21rem)]"
+      className="mt-4 grid gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,40rem)_minmax(0,21rem)]"
       aria-busy="true"
     >
       <p role="status" className="sr-only">
@@ -141,7 +141,7 @@ async function NewTargetFormSection({ searchParams }: PageProps) {
         initialQuery={rawQuery}
         initialLinkFrequency={linkFrequency}
         initialCodeFrequency={codeFrequency}
-        className="mt-8"
+        className="mt-4"
       />
 
       {searchState || childrenState ? (
@@ -169,14 +169,14 @@ async function NewTargetFormSection({ searchParams }: PageProps) {
  */
 export default function NewTargetPage({ searchParams }: PageProps) {
   return (
-    <div className="wrap pt-8 pb-12 lg:pt-10">
+    <div className="wrap pt-5 pb-12 lg:pt-6">
       <div className="flex flex-wrap items-baseline justify-between gap-4">
         <h1 className="text-2xl">Add a target</h1>
         <Link href="/targets" className="link text-sm">
           View your targets
         </Link>
       </div>
-      <p className="mt-3 max-w-[var(--measure)] text-ink-soft">
+      <p className="mt-2 max-w-[var(--measure)] text-sm text-ink-soft">
         A target is a paper, a person, an institution, or a unit within one. After you add it, the
         engine checks the links and re-runs the notebooks underneath, and reports what it found.
       </p>
