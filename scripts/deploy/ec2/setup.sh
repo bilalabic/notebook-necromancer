@@ -155,7 +155,7 @@ else
 fi
 
 # 7. The compose files must resolve before the service is enabled.
-sudo -u "$APP_USER" "$APP_DIR/scripts/deploy/ec2/compose.sh" config --quiet
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$APP_DIR/scripts/deploy/ec2/compose.sh" config --quiet)
 log "compose configuration is valid"
 
 # 8. systemd unit.

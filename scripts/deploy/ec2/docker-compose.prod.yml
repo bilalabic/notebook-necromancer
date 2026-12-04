@@ -2,18 +2,65 @@
 # Layered on the root docker-compose.yml by scripts/deploy/ec2/compose.sh:
 #   docker compose -f docker-compose.yml -f scripts/deploy/ec2/docker-compose.prod.yml ...
 #
-# Production concerns only: log rotation, memory and CPU caps, a longer stop grace. It does not
-# touch networks, volumes, the sandbox policy or the Docker socket: the worker never mounts the
-# socket (code-pulse design, Decision 1); only the gate service does, in the root file.
+# Production concerns only: log rotation, memory and CPU caps, graceful stop timeouts, and
+# pool-scoped S3 addressing style forwarding. It does not widen pool secret allow-lists, touch
+# networks/volumes/sandbox policy, or mount the Docker socket into any worker (only `gate`
+# mounts it in the root file).
 #
-# Memory plan for 8 GB: about 1 GB for Ubuntu and dockerd, 1.5 GB worker, 4 GB left for the
-# short-lived notebook containers (their own limit is CODE_PULSE_MEMORY_MB, set it to 3072 or
-# less in .env), the rest is headroom plus the 4 GB swap file made by setup.sh.
+# Memory plan for 8 GB RAM + 4 GB swap (created by setup.sh):
+# - Ubuntu + dockerd: ~1024m
+# - gate + egress (docker-compose.prod.gate.yml): 256m + 256m = 512m
+# - worker (1024m) + worker-verifier (1024m) + worker-repairer (768m) + intake (384m) = 3200m
+# Worst-case sum across OS + all 6 permanent containers is ~4736m (~4.6 GB), leaving ~3.4 GB
+# physical RAM plus 4 GB swap for short-lived sandbox containers (set CODE_PULSE_MEMORY_MB to
+# 3072 or less in .env).
 services:
   worker:
-    mem_limit: 1536m
+    environment:
+      NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE: ${NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE:-}
+      NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE: ${NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE:-}
+    mem_limit: 1024m
     cpus: 1.0
     stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  worker-verifier:
+    environment:
+      NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE: ${NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE:-}
+      NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE: ${NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE:-}
+      NECRO_BLOB_REPORTS_S3_ADDRESSING_STYLE: ${NECRO_BLOB_REPORTS_S3_ADDRESSING_STYLE:-}
+    mem_limit: 1024m
+    cpus: 1.0
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  worker-repairer:
+    environment:
+      NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE: ${NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE:-}
+    mem_limit: 768m
+    cpus: 1.0
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  intake:
+    environment:
+      NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE: ${NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE:-}
+      NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE: ${NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE:-}
+    mem_limit: 384m
+    cpus: 0.5
+    stop_grace_period: 15s
     logging:
       driver: json-file
       options:

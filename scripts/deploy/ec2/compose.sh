@@ -21,4 +21,5 @@ if [ -z "${DOCKER_GID:-}" ] && [ -S /var/run/docker.sock ]; then
   fi
 fi
 
+cd "$root"
 exec docker compose --project-directory "$root" "${files[@]}" "$@"
