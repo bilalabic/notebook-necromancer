@@ -18,17 +18,18 @@ from necromancer_worker.code_pulse.secrets_mask import (
 )
 
 _ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+_URLSAFE = _ALNUM + "_-"
 
 
-def _body(n: int) -> st.SearchStrategy[str]:
-    return st.text(alphabet=_ALNUM, min_size=n, max_size=n)
+def _body(n: int, alphabet: str = _ALNUM) -> st.SearchStrategy[str]:
+    return st.text(alphabet=alphabet, min_size=n, max_size=n)
 
 
 _secrets = st.one_of(
-    _body(30).map(lambda b: "sk-" + b),
+    _body(30, _URLSAFE).map(lambda b: "sk-" + b),
     _body(16).map(lambda b: "AKIA" + b.upper()),
     _body(36).map(lambda b: "ghp_" + b),
-    _body(35).map(lambda b: "AIza" + b),
+    _body(35, _URLSAFE).map(lambda b: "AIza" + b),
     st.text(alphabet="0123456789abcdef", min_size=32, max_size=32).map(lambda b: "KGAT_" + b),
     _body(34).map(lambda b: "hf_" + b),
     _body(12).map(lambda b: f'api_token = "{b}"'),
@@ -85,3 +86,61 @@ def test_log_record_masked_through_hook() -> None:
                 root.removeHandler(handler)
     assert secret not in stream.getvalue()
     assert core_logging.MASK in stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("", ""),
+        ("key=", " ok"),
+        ("key=", "\nnext"),
+        ('"', '"'),
+        ("'", "'"),
+        ("https://example.invalid/?key=", "&v=1"),
+        ("(", ",)"),
+    ],
+)
+@pytest.mark.parametrize("tail", ["-", "--", "_-"])
+def test_google_api_key_ending_in_hyphen_is_masked(before: str, after: str, tail: str) -> None:
+    """Covers code-pulse R13.2: Google API keys ending in a hyphen are masked in all contexts."""
+    key = "AIza" + "a" * (35 - len(tail)) + tail
+    text = f"{before}{key}{after}"
+    out = mask(text)
+    assert key not in out
+    assert out == f"{before}{MASK_TEXT}{after}"
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "AIza" + "a" * 35 + "x",
+        "AIza" + "a" * 34 + "-x",
+        "AIza" + "a" * 34 + "--",
+        "AIza" + "a" * 35 + "_",
+        "prefixAIza" + "a" * 34 + "-",
+    ],
+)
+def test_google_api_key_longer_token_is_not_falsely_masked(token: str) -> None:
+    """Covers code-pulse R13.2: longer identifiers or glued tokens are not partially masked."""
+    assert mask(token) == token
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("", ""), ("Bearer ", " ok"), ("", "\n"), ('"', '"'), ("'", "'")],
+)
+def test_openai_key_ending_in_hyphen_is_masked(before: str, after: str) -> None:
+    """Covers code-pulse R13.2: OpenAI keys ending in a hyphen are masked completely."""
+    key = "sk-proj-" + "a" * 24 + "-"
+    out = mask(f"{before}{key}{after}")
+    assert key not in out
+    assert out == f"{before}{MASK_TEXT}{after}"
+
+
+def test_assignment_with_hyphens_is_masked() -> None:
+    """Covers code-pulse R13.2: hyphenated key/token names still mask the assigned secret."""
+    secret = "synthetic-secret-value"
+    for text in (f'--api-key="{secret}"', f'my-token- = "{secret}"'):
+        out = mask(text)
+        assert secret not in out
+        assert MASK_TEXT in out
