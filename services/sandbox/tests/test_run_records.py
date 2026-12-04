@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -168,3 +170,127 @@ def test_main_copies_the_workspace_mount_and_uses_the_named_kernel(
     assert seen["kernel"] == "necro-env"
     assert seen["present"] == ["data.csv", "nb.ipynb"]
     assert (tmp_path / "jupyter" / "kernels" / "necro-env" / "kernel.json").is_file()
+
+
+def test_copy_workspace_copies_tree_without_copystat_on_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: copying into a root-owned tmpfs /work must not call copystat/chmod on dst."""
+    src = tmp_path / "workspace"
+    dst = tmp_path / "work"
+    src.mkdir()
+    dst.mkdir()
+
+    (src / "nb.ipynb").write_text('{"cells": []}', encoding="utf-8")
+    nested = src / "sub" / "nested"
+    nested.mkdir(parents=True)
+    (nested / "data.csv").write_text("x,y\n1,2\n", encoding="utf-8")
+    (src / "empty_dir").mkdir()
+
+    readonly_file = src / "readonly.txt"
+    readonly_file.write_text("immutable in /workspace", encoding="utf-8")
+    readonly_file.chmod(0o444)
+
+    ro_dir: Path | None = None
+    script_file: Path | None = None
+    if os.name != "nt":
+        ro_dir = src / "ro_dir"
+        ro_dir.mkdir()
+        (ro_dir / "inside.txt").write_text("inside ro dir", encoding="utf-8")
+        ro_dir.chmod(0o555)
+        script_file = src / "run.sh"
+        script_file.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+        script_file.chmod(0o755)
+
+    def forbid_copystat(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(1, "Operation not permitted", str(dst))
+
+    real_chmod = os.chmod
+
+    def forbid_dst_chmod(path: Any, mode: int, *args: Any, **kwargs: Any) -> None:
+        if isinstance(path, (str, os.PathLike)) and Path(path) == dst:
+            raise PermissionError(1, "Operation not permitted", str(path))
+        real_chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copystat", forbid_copystat)
+    monkeypatch.setattr(os, "chmod", forbid_dst_chmod)
+
+    try:
+        run._copy_workspace(src, dst)
+        assert (dst / "nb.ipynb").read_text(encoding="utf-8") == '{"cells": []}'
+        assert (dst / "sub" / "nested" / "data.csv").read_text(encoding="utf-8") == "x,y\n1,2\n"
+        assert (dst / "empty_dir").is_dir()
+
+        copied_ro = dst / "readonly.txt"
+        assert copied_ro.read_text(encoding="utf-8") == "immutable in /workspace"
+        copied_ro.write_text("writable in /work", encoding="utf-8")
+        assert copied_ro.read_text(encoding="utf-8") == "writable in /work"
+
+        if ro_dir is not None and script_file is not None:
+            copied_ro_dir = dst / "ro_dir"
+            assert (copied_ro_dir / "inside.txt").read_text(encoding="utf-8") == "inside ro dir"
+            (copied_ro_dir / ".necro-input.ipynb").write_text("{}", encoding="utf-8")
+            copied_script = dst / "run.sh"
+            assert bool(copied_script.stat().st_mode & stat.S_IXUSR)
+    finally:
+        real_chmod(readonly_file, 0o644)
+        if ro_dir is not None:
+            real_chmod(ro_dir, 0o755)
+
+
+def test_copy_workspace_preserves_symlinks(tmp_path: Path) -> None:
+    """Symlinks (files, directories, and dangling links) are preserved, not dereferenced."""
+    src = tmp_path / "workspace"
+    dst = tmp_path / "work"
+    src.mkdir()
+    dst.mkdir()
+    (src / "real.txt").write_text("hello", encoding="utf-8")
+    (src / "sub").mkdir()
+    (src / "sub" / "item.txt").write_text("nested", encoding="utf-8")
+    try:
+        os.symlink("real.txt", src / "link.txt")
+        os.symlink("sub", src / "sub_link")
+        os.symlink("missing.txt", src / "dangling.txt")
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable in this environment: {exc}")
+
+    run._copy_workspace(src, dst)
+    assert (dst / "link.txt").is_symlink()
+    assert os.readlink(dst / "link.txt") == "real.txt"
+    assert (dst / "link.txt").read_text(encoding="utf-8") == "hello"
+    assert (dst / "sub_link").is_symlink()
+    assert os.readlink(dst / "sub_link") == "sub"
+    assert (dst / "sub_link" / "item.txt").read_text(encoding="utf-8") == "nested"
+    assert (dst / "dangling.txt").is_symlink()
+    assert os.readlink(dst / "dangling.txt") == "missing.txt"
+
+
+def test_main_succeeds_when_work_dir_rejects_copystat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: main() succeeds when /work already exists and rejects shutil.copystat."""
+    workspace, work, out = tmp_path / "workspace", tmp_path / "work", tmp_path / "out"
+    workspace.mkdir()
+    work.mkdir()
+    (workspace / "notebooks").mkdir()
+    (workspace / "notebooks" / "demo.ipynb").write_text("{}", encoding="utf-8")
+    seen: dict[str, Any] = {}
+
+    def forbid_copystat(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(1, "Operation not permitted", str(work))
+
+    def fake_run(notebook: Path, out_dir: Path, kernel: str, *rest: Any) -> int:
+        seen["notebook"] = notebook
+        return run.EXIT_OK
+
+    monkeypatch.setattr(shutil, "copystat", forbid_copystat)
+    monkeypatch.setattr(run, "WORKSPACE_DIR", workspace)
+    monkeypatch.setattr(run, "WORK_DIR", work)
+    monkeypatch.setattr(run, "OUT_DIR", out)
+    monkeypatch.setattr(run, "KERNELSPEC_ROOT", tmp_path / "jupyter")
+    monkeypatch.setattr(run, "run_notebook", fake_run)
+    monkeypatch.setenv("NECRO_KERNEL_NAME", "necro-env")
+    monkeypatch.delenv("JUPYTER_PATH", raising=False)
+
+    assert run.main([]) == run.EXIT_OK
+    assert seen["notebook"] == work / "notebooks" / "demo.ipynb"
