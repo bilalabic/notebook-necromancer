@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -334,6 +335,29 @@ def run_notebook(
     return EXIT_CELL_FAILED
 
 
+def _copy_workspace(src: Path, dst: Path) -> None:
+    """Copy workspace entries into `dst` without touching `dst`'s own metadata.
+
+    In Linux containers `/work` is a root-owned `tmpfs` mount (`1777`), so calling
+    `shutil.copytree(..., dst, dirs_exist_ok=True)` fails with `EPERM` when it runs
+    `shutil.copystat(src, dst)` as uid 10001. Copying entries individually creates every
+    child owned by the runner user and keeps copied directories and files writable.
+    """
+    dst.mkdir(parents=True, exist_ok=True)
+    for entry in src.iterdir():
+        target = dst / entry.name
+        if entry.is_symlink():
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            os.symlink(os.readlink(entry), target)
+        elif entry.is_dir():
+            _copy_workspace(entry, target)
+        elif entry.is_file():
+            shutil.copyfile(entry, target)
+            mode = (stat.S_IMODE(entry.stat().st_mode) & 0o777) | stat.S_IRUSR | stat.S_IWUSR
+            os.chmod(target, mode)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point: copy /workspace to /work, bind a kernel to /env, run, write /out."""
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
@@ -342,7 +366,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         kernel = os.environ.get("NECRO_KERNEL_NAME", DEFAULT_KERNEL_NAME)
         activate_kernelspec(kernel, KERNELSPEC_ROOT)
-        shutil.copytree(WORKSPACE_DIR, WORK_DIR, dirs_exist_ok=True)
+        _copy_workspace(WORKSPACE_DIR, WORK_DIR)
         notebook = _find_notebook(WORK_DIR, args[0] if args else None)
         code = run_notebook(
             notebook,
