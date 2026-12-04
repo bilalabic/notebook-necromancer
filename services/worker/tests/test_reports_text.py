@@ -14,8 +14,12 @@ from hypothesis import strategies as st
 from necromancer_worker.core.clock import FakeClock
 from necromancer_worker.core.settings import WorkerSettings
 from necromancer_worker.core.stage import JsonValue, StageContext
+from necromancer_worker.model.facade import ModelRefused as FacadeModelRefused
+from necromancer_worker.model.facade import TextReply as FacadeTextReply
+from necromancer_worker.model.types import Purpose
 from necromancer_worker.reports.config import ReportsSettings
 from necromancer_worker.reports.labels import LEVEL_LABELS, PUBLIC_LABELS
+from necromancer_worker.reports.ports import TextPrompt, TextPurpose, TextReply
 from necromancer_worker.reports.testing import FakeTextModel, FakeTextRefusal
 from necromancer_worker.reports.text import guarded_text
 
@@ -61,7 +65,12 @@ def _run(
     facts: dict[str, JsonValue] | None = None,
     template: str = TEMPLATE,
 ) -> str:
-    model = FakeTextModel([reply])  # type: ignore[list-item]
+    wrapped = (
+        FacadeTextReply(text=reply, input_tokens=10, output_tokens=5)
+        if isinstance(reply, str)
+        else reply
+    )
+    model = FakeTextModel([wrapped])  # type: ignore[list-item]
     return guarded_text(
         "summary", FACTS if facts is None else facts, template, model, _ctx(), banned=BANNED
     )
@@ -72,26 +81,30 @@ def test_clean_text_from_the_facts_is_used() -> None:
     assert _run(CLEAN) == CLEAN
 
 
-def test_one_call_with_purpose_extract_and_the_stage_context() -> None:
-    """Covers reports R11.1."""
-    model = FakeTextModel([CLEAN])
+def test_one_call_with_purpose_report_text_prompt_and_stage_context() -> None:
+    """Covers reports R11.4. Calls the text facade with Purpose.REPORT_TEXT, Prompt and ctx."""
+    model = FakeTextModel([TextReply(text=CLEAN)])
     ctx = _ctx(confidential=True)
     guarded_text("summary", FACTS, TEMPLATE, model, ctx, banned=BANNED)
     assert len(model.calls) == 1
     call = model.calls[0]
-    assert call.purpose == "extract"
+    assert call.purpose is TextPurpose.REPORT_TEXT
+    assert call.purpose.value == Purpose.REPORT_TEXT.value
+    assert isinstance(call.prompt, TextPrompt)
+    assert call.prompt.system
     assert call.ctx is ctx
     assert call.ctx.confidential is True
     assert call.ctx.job_id == "job-1"
-    assert "numpy==1.26.4" in call.prompt
+    assert "numpy==1.26.4" in call.prompt.user
 
 
 def test_prompt_is_masked() -> None:
     """Covers reports R12.1."""
     secret = "sk-" + "a1" * 16
-    model = FakeTextModel([CLEAN])
+    model = FakeTextModel([TextReply(text=CLEAN)])
     guarded_text("summary", {"note": secret}, TEMPLATE, model, _ctx(), banned=BANNED)
-    assert secret not in model.calls[0].prompt
+    assert secret not in model.calls[0].prompt.user
+    assert secret not in model.calls[0].prompt.system
 
 
 def test_reply_is_masked_and_stripped() -> None:
@@ -104,15 +117,18 @@ def test_reply_is_masked_and_stripped() -> None:
 
 
 @pytest.mark.parametrize("reason", ["quota_deferred", "key_unavailable", "provider_error"])
-def test_refusal_gives_the_template(reason: str) -> None:
-    """Covers reports R11.4."""
-    assert _run(FakeTextRefusal(reason)) == TEMPLATE
+def test_refusal_gives_the_template(reason: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Covers reports R11.4. ModelRefused falls back to template and logs its reason."""
+    caplog.set_level(logging.INFO, logger="test")
+    assert _run(FacadeModelRefused(reason)) == TEMPLATE  # type: ignore[arg-type]
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert f"refused_{reason}" in joined
 
 
 def test_model_error_gives_the_template() -> None:
     """Covers reports R11.4."""
 
-    def broken(ctx: StageContext, purpose: str, prompt: str) -> str:
+    def broken(ctx: StageContext, purpose: TextPurpose, prompt: TextPrompt) -> TextReply:
         raise RuntimeError("provider down")
 
     out = guarded_text("summary", FACTS, TEMPLATE, broken, _ctx(), banned=BANNED)
@@ -120,7 +136,7 @@ def test_model_error_gives_the_template() -> None:
 
 
 @pytest.mark.parametrize("reply", [None, 7, b"bytes", ["a"], {"a": 1}])
-def test_non_str_reply_gives_the_template(reply: object) -> None:
+def test_non_reply_object_gives_the_template(reply: object) -> None:
     """Covers reports R11.4."""
     assert _run(reply) == TEMPLATE
 

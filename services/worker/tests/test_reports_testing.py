@@ -25,7 +25,9 @@ from necromancer_worker.reports.ports import (
     Destination,
     DestinationRef,
     FixFacts,
+    FollowUpEnqueuer,
     LinkFacts,
+    ModelRefused,
     NewReport,
     OutboxRow,
     OutboxStore,
@@ -34,13 +36,18 @@ from necromancer_worker.reports.ports import (
     ReportStore,
     RunFacts,
     TextModelPort,
+    TextPrompt,
+    TextPurpose,
     TextRefusal,
+    TextReply,
+    TextReplyLike,
 )
 from necromancer_worker.reports.testing import (
     FakeChannelDestinations,
     FakeClaimResults,
     FakeCodeFacts,
     FakeFixFacts,
+    FakeFollowUpEnqueuer,
     FakeLinkFacts,
     FakePaperFacts,
     FakeRunFacts,
@@ -108,8 +115,11 @@ def test_fakes_satisfy_the_protocols() -> None:
     assert isinstance(FakeClaimResults(), ClaimResultsSource)
     assert isinstance(FakeChannelDestinations(), ChannelDestinations)
     assert isinstance(FakeTextModel(), TextModelPort)
+    assert isinstance(FakeFollowUpEnqueuer(), FollowUpEnqueuer)
     assert isinstance(InMemoryReportStore(), ReportStore)
     assert isinstance(InMemoryOutboxStore(), OutboxStore)
+    assert isinstance(TextReply("ok"), TextReplyLike)
+    assert isinstance(ModelRefused("provider_error"), TextRefusal)
     assert isinstance(FakeTextRefusal("provider_error"), TextRefusal)
 
 
@@ -207,27 +217,32 @@ def test_unsent_changes_follow_the_last_change_row() -> None:
 
 
 def test_fake_text_model_returns_scripted_text_and_refusals() -> None:
-    """Covers reports R16 (scripted replies and refusals with a reason)."""
-    model = FakeTextModel(["first", FakeTextRefusal("quota_deferred")])
+    """Covers reports R11.4. Scripted TextReply and ModelRefused replies with a reason."""
+    model = FakeTextModel([TextReply("first"), ModelRefused("quota_deferred")])
     ctx = _ctx()
-    assert model(ctx, "extract", "prompt one") == "first"
-    refusal = model(ctx, "extract", "prompt two")
-    assert not isinstance(refusal, str)
+    p1 = TextPrompt(system="sys", user="prompt one")
+    p2 = TextPrompt(system="sys", user="prompt two")
+    first = model(ctx, TextPurpose.REPORT_TEXT, p1)
+    assert isinstance(first, TextReplyLike)
+    assert first.text == "first"
+    refusal = model(ctx, TextPurpose.REPORT_TEXT, p2)
+    assert isinstance(refusal, TextRefusal)
     assert refusal.reason == "quota_deferred"
     assert [(call.purpose, call.prompt) for call in model.calls] == [
-        ("extract", "prompt one"),
-        ("extract", "prompt two"),
+        (TextPurpose.REPORT_TEXT, p1),
+        (TextPurpose.REPORT_TEXT, p2),
     ]
     assert model.calls[0].ctx is ctx
 
 
 def test_fake_text_model_exhaustion_raises_unless_default_is_given() -> None:
-    """Covers reports R16."""
+    """Covers reports R11.4."""
+    prompt = TextPrompt(system="sys", user="p")
     with pytest.raises(ScriptExhausted):
-        FakeTextModel()(_ctx(), "extract", "p")
-    model = FakeTextModel(default=FakeTextRefusal("key_unavailable"))
-    reply = model(_ctx(), "extract", "p")
-    assert not isinstance(reply, str)
+        FakeTextModel()(_ctx(), TextPurpose.REPORT_TEXT, prompt)
+    model = FakeTextModel(default=ModelRefused("key_unavailable"))
+    reply = model(_ctx(), TextPurpose.REPORT_TEXT, prompt)
+    assert isinstance(reply, TextRefusal)
     assert reply.reason == "key_unavailable"
 
 

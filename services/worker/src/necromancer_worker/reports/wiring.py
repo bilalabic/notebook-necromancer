@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Literal, NoReturn
+from typing import Any, Final, NoReturn
 
 import psycopg
 
@@ -39,7 +39,10 @@ from necromancer_worker.reports.ports import (
     LogLocation,
     ReportsDeps,
     TextModelPort,
+    TextPrompt,
+    TextPurpose,
     TextRefusal,
+    TextReplyLike,
 )
 from necromancer_worker.reports.types import (
     CardStage,
@@ -73,10 +76,6 @@ REPORTS_BLOB_STORE: Final = "reports"
 _POOL_ENV: Final = "NECRO_WORKER_POOL"
 _SCHEDULER_DSN_ENV: Final = "NECRO_DB_URL_SCHEDULER"
 _DISALLOWED_VERIFIER_POOLS: Final = frozenset({Pool.GENERAL.value, Pool.REPAIRER.value})
-_REPORT_TEXT_SYSTEM: Final = (
-    "You write concise, neutral, plain-English summaries for Notebook Necromancer reports. "
-    "Use only facts provided in the prompt and never blame papers or authors."
-)
 
 _ROLE_STAGE: Final[Mapping[DbRole, CardStage]] = {
     role: stage for stage, role in STAGE_ROLES.items()
@@ -152,8 +151,8 @@ class _UnusedInCleanup:
         return self._forbid("ClaimResultsSource.results")
 
     def __call__(
-        self, ctx: StageContext, purpose: Literal["extract"], prompt: str
-    ) -> str | TextRefusal:
+        self, ctx: StageContext, purpose: TextPurpose, prompt: TextPrompt
+    ) -> TextReplyLike | TextRefusal:
         return self._forbid("TextModelPort")
 
     def of_target(self, target_id: str) -> DestinationRef | None:
@@ -211,11 +210,21 @@ class _UnusedInCleanup:
         return self._forbid("BlobStore.list_prefix")
 
 
+class _RegistryFollowUps:
+    """``FollowUpEnqueuer`` that looks up ``registry.follow_ups()`` at call time."""
+
+    def __init__(self, registry: Registry) -> None:
+        self._registry = registry
+
+    def notify(self, run_id: str | None) -> None:
+        self._registry.follow_ups().notify(run_id)
+
+
 class _TextModelBridge:
     """``TextModelPort`` over ``necromancer_worker.model.facade.ModelFacade.complete_text``.
 
-    Imports ``necromancer_worker.model`` only when constructed or called inside the verifier pool,
-    opens the facade lazily on first call, and closes the facade's DB connection on ``close()``.
+    Imports ``necromancer_worker.model`` only when called inside the verifier pool, opens the
+    facade lazily on first call, and closes the facade's DB connection on ``close()``.
     """
 
     def __init__(self, env: Env) -> None:
@@ -224,8 +233,8 @@ class _TextModelBridge:
         self._unavailable: TextRefusal | None = None
 
     def __call__(
-        self, ctx: StageContext, purpose: Literal["extract"], prompt: str
-    ) -> str | TextRefusal:
+        self, ctx: StageContext, purpose: TextPurpose, prompt: TextPrompt
+    ) -> TextReplyLike | TextRefusal:
         from necromancer_worker.model.facade import ModelRefused, Prompt, facade_from_env
         from necromancer_worker.model.types import ModelConfigError, Purpose
 
@@ -237,15 +246,17 @@ class _TextModelBridge:
             except (ModelConfigError, DbConfigError):
                 self._unavailable = ModelRefused("key_unavailable")
                 return self._unavailable
-        reply = self._facade.complete_text(
+        reply: TextReplyLike | TextRefusal = self._facade.complete_text(
             ctx,
-            Purpose.REPORT_TEXT,
-            Prompt(system=_REPORT_TEXT_SYSTEM, user=prompt),
+            Purpose(purpose.value),
+            Prompt(
+                system=prompt.system,
+                user=prompt.user,
+                max_output_tokens=prompt.max_output_tokens,
+            ),
             tier="extract",
         )
-        if isinstance(reply, ModelRefused):
-            return reply
-        return str(reply.text)
+        return reply
 
     def close(self) -> None:
         facade = self._facade
@@ -303,6 +314,7 @@ def _require_verifier_pool(env: Env) -> None:
 def _build_deps(
     ctx: StageContext,
     env: Env,
+    registry: Registry,
     providers: ReportsProviders,
 ) -> tuple[ReportsDeps, psycopg.Connection[Any], HttpClient]:
     from necromancer_worker.reports.adapters import (
@@ -342,6 +354,7 @@ def _build_deps(
         blobs=blobs,
         http=http,
         clock=clock,
+        follow_ups=_RegistryFollowUps(registry),
     )
     return deps, conn, http
 
@@ -349,6 +362,7 @@ def _build_deps(
 def _wrap_handler(
     handler_name: str,
     env: Env,
+    registry: Registry,
     providers: ReportsProviders,
 ) -> Callable[[], StageFn]:
     def factory() -> StageFn:
@@ -359,7 +373,7 @@ def _wrap_handler(
 
         def run(ctx: StageContext) -> StageResult:
             try:
-                deps, conn, http = _build_deps(ctx, env, providers)
+                deps, conn, http = _build_deps(ctx, env, registry, providers)
             except (UnknownBlobStore, DbConfigError, SettingsError, psycopg.Error) as exc:
                 logger.warning(
                     "reports handler %s setup failed: %s", handler_name, type(exc).__name__
@@ -451,25 +465,27 @@ def wire(
     if frozen_env.get(_SCHEDULER_DSN_ENV, "").strip():
         registry.report_status(lambda: _SchedulerReportStatus(frozen_env))
 
-    registry.stage("reported", _wrap_handler("run_reported", frozen_env, providers), Pool.VERIFIER)
+    registry.stage(
+        "reported", _wrap_handler("run_reported", frozen_env, registry, providers), Pool.VERIFIER
+    )
     registry.job(
         JobKind.RENDER_PDF,
-        _wrap_handler("run_render_pdf", frozen_env, providers),
+        _wrap_handler("run_render_pdf", frozen_env, registry, providers),
         Pool.VERIFIER,
     )
     registry.job(
         JobKind.NOTIFY,
-        _wrap_handler("run_notify", frozen_env, providers),
+        _wrap_handler("run_notify", frozen_env, registry, providers),
         Pool.VERIFIER,
     )
     registry.job(
         JobKind.NOTIFY_DIGEST,
-        _wrap_handler("run_notify_digest", frozen_env, providers),
+        _wrap_handler("run_notify_digest", frozen_env, registry, providers),
         Pool.VERIFIER,
     )
     registry.job(
         JobKind.CHECK_FAILED_NOTICE,
-        _wrap_handler("run_check_failed_notice", frozen_env, providers),
+        _wrap_handler("run_check_failed_notice", frozen_env, registry, providers),
         Pool.VERIFIER,
     )
     registry.cleanup(

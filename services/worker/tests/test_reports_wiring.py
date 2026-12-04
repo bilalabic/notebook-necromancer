@@ -31,7 +31,36 @@ from necromancer_worker.reports.finding_sink import (
     ConfigurationError,
     PgFindingSink,
 )
-from necromancer_worker.reports.types import CardStage
+from necromancer_worker.reports.ports import (
+    Destination,
+    DestinationRef,
+    FailedRunView,
+    TextPrompt,
+    TextPurpose,
+)
+from necromancer_worker.reports.testing import (
+    FakeChannelDestinations,
+    FakeClaimResults,
+    FakeCodeFacts,
+    FakeFixFacts,
+    FakeFollowUpEnqueuer,
+    FakeLinkFacts,
+    FakePaperFacts,
+    FakeRunFacts,
+    InMemoryOutboxStore,
+    InMemoryReportStore,
+)
+from necromancer_worker.reports.text import guarded_text
+from necromancer_worker.reports.types import (
+    CardStage,
+    Channel,
+    LinkState,
+    LinkView,
+    PaperView,
+    RunOutcome,
+    RunType,
+    RunView,
+)
 from necromancer_worker.reports.wiring import (
     CLEANUP_PARTICIPANT,
     REPORTS_BLOB_STORE,
@@ -339,10 +368,187 @@ def test_wired_handler_setup_failures_return_infrastructure_result() -> None:
     assert res_dsn.details["error"] == "DbConfigError"
 
 
-def test_text_model_bridge_passes_ctx_to_complete_text_and_handles_missing_config(
+def test_finding_sink_factory_inserts_with_the_given_role(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Covers reports R11, R17: text model calls model.facade.complete_text and preserves ctx."""
+    """Covers reports R16.1. Finding sink factory inserts using the role passed to it."""
+    connected_dsns: list[str] = []
+    executed_sql: list[str] = []
+
+    class _DummyConn:
+        def __enter__(self) -> _DummyConn:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def commit(self) -> None:
+            return None
+
+        def rollback(self) -> None:
+            return None
+
+        def execute(self, query: str, params: object = None) -> None:
+            executed_sql.append(query)
+
+    def fake_connect(dsn: str, *args: object, **kwargs: object) -> _DummyConn:
+        connected_dsns.append(dsn)
+        return _DummyConn()
+
+    monkeypatch.setattr(psycopg, "connect", fake_connect)
+    env = {
+        STAGE_ENV_VARS[CardStage.LINK_CHECK]: "postgresql://necro_link_pulse:pw1@db.invalid/a",
+        STAGE_ENV_VARS[CardStage.REPAIRING]: "postgresql://necro_repairer:pw2@db.invalid/a",
+        STAGE_ENV_VARS[CardStage.VERIFYING]: "postgresql://necro_verifier:pw3@db.invalid/a",
+        STAGE_ENV_VARS[CardStage.REPORTED]: "postgresql://necro_reporter:pw4@db.invalid/a",
+    }
+    registry = Registry()
+    wire(registry, env)
+
+    for role, stage in (
+        (DbRole.LINK_PULSE, CardStage.LINK_CHECK),
+        (DbRole.REPAIRER, CardStage.REPAIRING),
+        (DbRole.VERIFIER, CardStage.VERIFYING),
+        (DbRole.REPORTER, CardStage.REPORTED),
+    ):
+        run_id = _uuid()
+        sink = registry.get_finding_sink(role)
+        sink.add_finding(
+            run_id,
+            {
+                "run_id": run_id,
+                "stage": stage.value,
+                "what_broke": "synthetic issue",
+                "why": "testing role-scoped insert",
+                "class": "plumbing",
+                "priority": "medium",
+            },
+        )
+        assert psycopg.conninfo.conninfo_to_dict(connected_dsns[-1])["user"] == role.value
+        assert "INSERT INTO public.findings" in executed_sql[-1]
+
+
+def test_wired_reported_enqueues_notify_via_registry_follow_ups_without_follow_up_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Covers reports R16.1. Wired reported uses registry.follow_ups() with no follow_up_jobs."""
+    from datetime import date, timedelta
+
+    from necromancer_worker.core.settings import Secret
+    from necromancer_worker.reports import adapters as reports_adapters
+    from necromancer_worker.reports import pg_store as reports_pg_store
+
+    paper_id, prev_run_id, conf_run_id, space_id, dest_id = (
+        _uuid(),
+        _uuid(),
+        _uuid(),
+        _uuid(),
+        _uuid(),
+    )
+    paper = PaperView(
+        id=paper_id,
+        title="Confidential Wired Study",
+        identifiers={"doi": "10.5555/synth-wired"},
+        publication_date=date(2026, 2, 1),
+        publication_date_source="preprint",
+    )
+    prev_run = RunView(
+        id=prev_run_id,
+        paper_id=paper_id,
+        type=RunType.CODE_PULSE,
+        confidential=True,
+        requested_level=1,
+        outcome=RunOutcome.WORKING,
+        achieved_level=1,
+        started_at=NOW - timedelta(hours=2),
+        ended_at=NOW - timedelta(hours=1),
+    )
+    conf_run = RunView(
+        id=conf_run_id,
+        paper_id=paper_id,
+        type=RunType.CODE_PULSE,
+        confidential=True,
+        requested_level=1,
+        outcome=RunOutcome.REPAIRED,
+        reason_code="fix_tested",
+        achieved_level=1,
+        started_at=NOW - timedelta(minutes=5),
+        ended_at=NOW,
+    )
+    space_link = FailedRunView(
+        run_id=conf_run_id,
+        paper_id=paper_id,
+        closed_reason=None,
+        confidential=True,
+        journal_space_id=space_id,
+    )
+    store = InMemoryReportStore(FakeClock(NOW))
+    outbox_store = InMemoryOutboxStore(FakeClock(NOW))
+
+    class _DummyConn:
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        reports_adapters,
+        "PgRunFacts",
+        lambda _conn: FakeRunFacts((prev_run, conf_run), failed=(space_link,)),
+    )
+    monkeypatch.setattr(
+        reports_adapters,
+        "PgLinkFacts",
+        lambda _conn: FakeLinkFacts(
+            {
+                prev_run_id: (LinkView("https://example.org/d.csv", "data", LinkState.ALIVE),),
+                conf_run_id: (LinkView("https://example.org/d.csv", "data", LinkState.DEAD),),
+            }
+        ),
+    )
+    monkeypatch.setattr(reports_adapters, "PgFixFacts", lambda _conn: FakeFixFacts())
+    monkeypatch.setattr(reports_adapters, "PgCodeFacts", lambda _conn: FakeCodeFacts())
+    monkeypatch.setattr(reports_adapters, "PgPaperFacts", lambda _conn: FakePaperFacts([paper]))
+    monkeypatch.setattr(reports_adapters, "PgClaimResultsSource", lambda _conn: FakeClaimResults())
+    monkeypatch.setattr(
+        reports_adapters,
+        "PgChannelDestinations",
+        lambda _conn: FakeChannelDestinations(
+            spaces={space_id: DestinationRef(Channel.DISCORD, dest_id)},
+            destinations={
+                dest_id: Destination(Channel.DISCORD, Secret("https://discord.example/hook"))
+            },
+        ),
+    )
+    monkeypatch.setattr(reports_pg_store, "PgReportStore", lambda _conn, clock: store)
+    monkeypatch.setattr(reports_pg_store, "PgOutboxStore", lambda _conn, clock: outbox_store)
+
+    providers = ReportsProviders(
+        connect_reporter=lambda _env: _DummyConn(),  # type: ignore[arg-type,return-value]
+        text_model=lambda _env: lambda _ctx, _purpose, _prompt: ModelRefused("key_unavailable"),
+    )
+    registry = Registry()
+    wire(registry, {"NECRO_WORKER_POOL": "verifier"}, providers=providers)
+    fake_follow_ups = FakeFollowUpEnqueuer()
+    registry.bind_follow_ups(fake_follow_ups)
+
+    handler = registry.handler(Pool.VERIFIER, JobKind.CODE_PULSE, "reported")
+    assert handler is not None
+
+    first = handler(_ctx(run_id=prev_run_id, paper_id=paper_id, confidential=True))
+    assert first.outcome == "completed"
+    assert "follow_up_jobs" not in first.details
+
+    second = handler(_ctx(run_id=conf_run_id, paper_id=paper_id, confidential=True))
+    assert second.outcome == "completed"
+    assert "follow_up_jobs" not in second.details
+    assert fake_follow_ups.notified == [conf_run_id]
+    assert len(outbox_store.rows) == 1
+
+
+def test_text_model_bridge_passes_ctx_to_complete_text_and_handles_missing_config(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Covers reports R11.4. Text model calls complete_text with REPORT_TEXT and falls back."""
     seen: list[tuple[StageContext, Purpose, Prompt, str]] = []
     closed = {"count": 0}
 
@@ -379,16 +585,20 @@ def test_text_model_bridge_passes_ctx_to_complete_text_and_handles_missing_confi
 
     bridge = reports_wiring._build_text_model({"NECRO_WORKER_POOL": "verifier"})
     ctx = _ctx(confidential=True, job_id="job-conf-1")
-    out = bridge(ctx, "extract", "Summarize this run.")
-    assert out == "Plain summary text."
+    out = bridge(ctx, TextPurpose.REPORT_TEXT, TextPrompt(system="Be concise.", user="Summarize."))
+    assert isinstance(out, TextReply)
+    assert out.text == "Plain summary text."
     assert len(seen) == 1
     assert seen[0][0] is ctx
     assert seen[0][0].confidential is True
     assert seen[0][1] is Purpose.REPORT_TEXT
-    assert seen[0][2].user == "Summarize this run."
+    assert seen[0][2].system == "Be concise."
+    assert seen[0][2].user == "Summarize."
     assert seen[0][3] == "extract"
 
-    refused = bridge(ctx, "extract", "please refuse")
+    refused = bridge(
+        ctx, TextPurpose.REPORT_TEXT, TextPrompt(system="Be concise.", user="please refuse")
+    )
     assert isinstance(refused, ModelRefused)
     assert refused.reason == "quota_deferred"
 
@@ -397,15 +607,17 @@ def test_text_model_bridge_passes_ctx_to_complete_text_and_handles_missing_confi
     close_fn()
     assert closed["count"] == 1
 
-    # Missing model settings map cleanly to ModelRefused("key_unavailable").
+    # Missing model settings return ModelRefused("key_unavailable"), giving template text.
     def raise_config(env: Any, role: Any) -> Any:
         raise ModelConfigError("missing key")
 
     monkeypatch.setattr(model_facade, "facade_from_env", raise_config)
     unavailable = reports_wiring._build_text_model({})
-    fallback = unavailable(ctx, "extract", "Summarize.")
-    assert isinstance(fallback, ModelRefused)
-    assert fallback.reason == "key_unavailable"
+    caplog.set_level(logging.INFO, logger="test.reports.wiring")
+    template = "Deterministic template summary."
+    rendered = guarded_text("summary", {"links": 1}, template, unavailable, ctx, banned=())
+    assert rendered == template
+    assert "refused_key_unavailable" in caplog.text
 
 
 def test_wired_cleanup_participant_deletes_findings_and_closes_connection(

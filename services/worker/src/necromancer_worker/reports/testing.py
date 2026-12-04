@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Literal
 
 from necromancer_worker.core.clock import Clock, SystemClock
 from necromancer_worker.core.ids import new_id
@@ -23,7 +22,10 @@ from necromancer_worker.reports.ports import (
     NewReport,
     OutboxRow,
     ResurrectionRow,
+    TextPrompt,
+    TextPurpose,
     TextRefusal,
+    TextReplyLike,
 )
 from necromancer_worker.reports.types import (
     ClaimResultView,
@@ -169,6 +171,16 @@ class FakeChannelDestinations:
         return self.destinations.get(destination_id)
 
 
+class FakeFollowUpEnqueuer:
+    """``FollowUpEnqueuer`` that records every ``notify(run_id)`` call."""
+
+    def __init__(self) -> None:
+        self.notified: list[str | None] = []
+
+    def notify(self, run_id: str | None) -> None:
+        self.notified.append(run_id)
+
+
 # ---------------------------------------------------------------------------
 # Text model
 # ---------------------------------------------------------------------------
@@ -176,7 +188,7 @@ class FakeChannelDestinations:
 
 @dataclass(frozen=True, slots=True)
 class FakeTextRefusal:
-    """A refusal carrying a reason such as ``quota_deferred`` or ``provider_error``."""
+    """A refusal carrying a reason such as ``quota_deferred`` or ``key_unavailable``."""
 
     reason: str
 
@@ -186,8 +198,8 @@ class TextCall:
     """One recorded call to ``FakeTextModel``."""
 
     ctx: StageContext
-    purpose: str
-    prompt: str
+    purpose: TextPurpose
+    prompt: TextPrompt
 
 
 class FakeTextModel:
@@ -199,17 +211,17 @@ class FakeTextModel:
 
     def __init__(
         self,
-        replies: Iterable[str | TextRefusal] = (),
+        replies: Iterable[TextReplyLike | TextRefusal] = (),
         *,
-        default: str | TextRefusal | None = None,
+        default: TextReplyLike | TextRefusal | None = None,
     ) -> None:
-        self._replies: list[str | TextRefusal] = list(replies)
+        self._replies: list[TextReplyLike | TextRefusal] = list(replies)
         self._default = default
         self.calls: list[TextCall] = []
 
     def __call__(
-        self, ctx: StageContext, purpose: Literal["extract"], prompt: str
-    ) -> str | TextRefusal:
+        self, ctx: StageContext, purpose: TextPurpose, prompt: TextPrompt
+    ) -> TextReplyLike | TextRefusal:
         self.calls.append(TextCall(ctx=ctx, purpose=purpose, prompt=prompt))
         if self._replies:
             return self._replies.pop(0)
@@ -422,6 +434,7 @@ __all__ = [
     "FakeClaimResults",
     "FakeCodeFacts",
     "FakeFixFacts",
+    "FakeFollowUpEnqueuer",
     "FakeLinkFacts",
     "FakePaperFacts",
     "FakeRunFacts",

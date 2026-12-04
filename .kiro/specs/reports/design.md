@@ -15,7 +15,7 @@ Package `necromancer_worker.reports` in `services/worker/src/`:
 | `types.py` | Enums and frozen dataclasses of report inputs and outputs | all |
 | `config.py` | `ReportsSettings` from `core.settings` | R3, R14, R15, R16 |
 | `labels.py` | Public labels, level labels, reason-code text, banned phrases, aggregate templates | R2.2, R13 |
-| `ports.py` | Protocols: `RunFacts`, `LinkFacts`, `FixFacts`, `CodeFacts`, `PaperFacts`, `ClaimResultsSource`, `TextModelPort`, `ReportStore`, `OutboxStore`, `ChannelDestinations` | all |
+| `ports.py` | Protocols: `RunFacts`, `LinkFacts`, `FixFacts`, `CodeFacts`, `PaperFacts`, `ClaimResultsSource`, `TextModelPort`, `FollowUpEnqueuer`, `ReportStore`, `OutboxStore`, `ChannelDestinations` | all |
 | `testing.py` | In-memory fakes of every port | tests |
 | `schema/report.schema.json` | Report JSON Schema (draft 2020-12), version `1` | R1.2, R9.4 |
 | `schema.py` | Load and validate the schema, plus semantic checks | R1.2, R9.4 |
@@ -142,9 +142,11 @@ class PaperFacts(Protocol):           # resolver: papers, artifacts, target_pape
     def papers_of(self, target_id: str) -> Sequence[str]: ...
 class ClaimResultsSource(Protocol):   # verifier: verifier_private.claim_results (select granted)
     def results(self, run_id: str) -> Sequence[ClaimResultView]: ...
-class TextModelPort(Protocol):        # necromancer_worker.model.complete_text (repair-loop, X3)
-    def __call__(self, ctx: StageContext, purpose: Literal["extract"], prompt: str
-                 ) -> str | TextRefusal: ...   # TextRefusal: any reply object with a `reason`
+class TextModelPort(Protocol):        # necromancer_worker.model.facade.ModelFacade.complete_text (X3)
+    def __call__(self, ctx: StageContext, purpose: TextPurpose, prompt: TextPrompt
+                 ) -> TextReplyLike | TextRefusal: ...  # TextReplyLike (.text) | TextRefusal (.reason)
+class FollowUpEnqueuer(Protocol):     # scheduler-events: registry.follow_ups()
+    def notify(self, run_id: str | None) -> None: ...
 class ChannelDestinations(Protocol):  # web-panel: targets, journal_spaces, channel_destinations
     def of_target(self, target_id: str) -> DestinationRef | None: ...  # channel, destination_id
     def of_space(self, space_id: str) -> DestinationRef | None: ...
@@ -163,7 +165,7 @@ class OutboxStore(Protocol):
                        ) -> Sequence[ChangeSet]: ...
 ```
 
-`TextModelPort` is satisfied by repair-loop's facade itself: `complete_text(ctx, purpose, prompt)` takes `job_id` and `confidential` only from the `StageContext` (X3), so reports never passes either flag by hand. Reports calls it with `purpose="extract"` (the small-model tier, `OPENAI_MODEL_EXTRACT`); the `model_calls` row's stage `reported` tells report text apart from claim extraction. A reply that is not a `str` is a refusal; its `reason` (`quota_deferred`, `key_unavailable`, `provider_error`) is logged and the template text is used (R11.4).
+`TextModelPort` matches repair-loop's facade `ModelFacade.complete_text(ctx, purpose: Purpose, prompt: Prompt) -> TextReply | ModelRefused`, which takes `job_id` and `confidential` only from the `StageContext` (X3), so reports never passes either flag by hand. Reports calls it with `Purpose.REPORT_TEXT` and a `Prompt(system=..., user=...)` on the small-model `"extract"` tier (`OPENAI_MODEL_EXTRACT`), reading `TextReply.text`. On `ModelRefused`, its `reason` (`quota_deferred`, `key_unavailable`, `provider_error`) is logged and the deterministic template text is used instead (R11.4).
 
 ### Schema and validation (`schema.py`)
 
@@ -190,11 +192,11 @@ class PgFindingSink:                         # registry.finding_sink (X2)
 
 - Priority (R3.6): `high` when the card blocks the run, concerns a lost data or code item, or is `scientific`; `medium` when resolved by a `works_in_sandbox` fix; `low` otherwise.
 - `scientific` cards get "needs the author's attention" and no after snippet (R5.1, R5.2).
-- Every stage writes cards through `registry.finding_sink` in the `CARD_SCHEMA` shape (X2): link-pulse (`link_check`), repair-loop (`repairing`), the verifier (`verifying`) and the reporter itself (`reported`, cards for build or run errors that no repair touched, from `run_stages` and code-pulse's executions). code-pulse writes no cards. The other specs' own `FindingSink` Protocols adapt to `add_finding(run_id, card)`.
-- `PgFindingSink.add_finding` fills a missing `priority` with `priority(card)`, computes `finding_key`, masks every text field with `masking.mask_text`, runs `validate_card` and inserts with the DSN of the card's `stage`: `link_check` -> `NECRO_DB_URL_LINK_PULSE`, `repairing` -> `NECRO_DB_URL_REPAIRER`, `verifying` -> `NECRO_DB_URL_VERIFIER`, `reported` -> `NECRO_DB_URL_REPORTER`. `wire()` builds the map from the DSNs present in `env`; a card for a stage whose DSN the process does not hold raises `ConfigurationError` and writes nothing.
+- Every stage writes cards through `registry.get_finding_sink(role)` in the `CARD_SCHEMA` shape (X2): link-pulse (`link_check`), repair-loop (`repairing`), the verifier (`verifying`) and the reporter itself (`reported`, cards for build or run errors that no repair touched, from `run_stages` and code-pulse's executions). code-pulse writes no cards. The other specs' own `FindingSink` Protocols adapt to `add_finding(run_id, card)`.
+- `PgFindingSink.add_finding` fills a missing `priority` with `priority(card)`, computes `finding_key`, masks every text field with `masking.mask_text`, runs `validate_card` and inserts with the DSN of the card's `stage`: `link_check` -> `NECRO_DB_URL_LINK_PULSE`, `repairing` -> `NECRO_DB_URL_REPAIRER`, `verifying` -> `NECRO_DB_URL_VERIFIER`, `reported` -> `NECRO_DB_URL_REPORTER`. `wire()` registers `registry.finding_sink(factory)`, where `factory(role: DbRole)` returns a `PgFindingSink` carrying at most that role's stage DSN from `env`; a card for a stage whose DSN the process does not hold raises `ConfigurationError` and writes nothing.
 - The table enforces the schema itself, so a writer that skips `validate_card` is still refused (R3.2): see the `findings` checks under Data model. A `db` property test (Hypothesis) generates cards and requires `validate_card` and the table to accept and reject the same ones.
 - The verifier's cheat-check cards name the file, line and claim id, never the matched value (A2); the sink adds no value of its own. Because those cards point at the matching line, no stage role other than `necro_reporter` can read `findings` (see Grants).
-- The method name and signature `add_finding(run_id: str, card: Mapping[str, JsonValue]) -> None` are fixed: the verifier's `RegistryFindingSink` calls `registry.finding_sink.add_finding(run_id, card)` at call time.
+- The method name and signature `add_finding(run_id: str, card: Mapping[str, JsonValue]) -> None` are fixed: the verifier's `RegistryFindingSink` calls `registry.get_finding_sink(DbRole.VERIFIER).add_finding(run_id, card)` at call time.
 
 ### Masking (`masking.py`)
 
@@ -311,7 +313,7 @@ def run_check_failed_notice(ctx: StageContext, deps: ReportsDeps) -> StageResult
 def delete_confidential(target: CleanupTarget, deps: ReportsDeps) -> CleanupResult
 ```
 
-- `run_reported`: gather `ReportInputs` from the ports, guarded texts, `build_report`, mask, validate, store the report (with the findings snapshot in the JSON), badge, resurrection spec; then render the PDF once inline. A second call for the same run finds the stored report and returns `completed` without a second row (R1.3). The result's `details["follow_up_jobs"]` lists `render_pdf` (payload `run_id`) when the inline render failed, and, for a confidential report, `notify` (payload `notification_id`) for the row `immediate_row` stored (R15.7). `confidential` is read only from `ctx`.
+- `run_reported`: gather `ReportInputs` from the ports, guarded texts, `build_report`, mask, validate, store the report (with the findings snapshot in the JSON), badge, resurrection spec; then render the PDF once inline. A second call for the same run finds the stored report and returns `completed` without a second row (R1.3). Scheduler-events' router enqueues `render_pdf` itself when `report_status.pdf_terminal(run_id)` is false, so `run_reported` does not return a `follow_up_jobs` key. For a confidential report, after storing `immediate_row` in the outbox, `run_reported` calls `registry.follow_ups().notify(run_id)` (injected as `deps.follow_ups`) to enqueue `notify` (R15.7, R16.1). `confidential` is read only from `ctx`.
 - `run_render_pdf`: renders and stores the PDF; on failure increments `pdf_attempts` and returns `deferred` with backoff until `REPORT_PDF_MAX_ATTEMPTS`, then sets `pdf_state = failed` and returns `completed` (R14.3, R14.4).
 - `run_notify`: `deliver(payload.notification_id)`.
 - `run_notify_digest`: `digest_row` for the payload's target, insert, `deliver`; no row when nothing changed (R15.3). Re-running the job after a deferral finds the stored row by its idempotency key and only delivers.
@@ -338,7 +340,7 @@ def delete_confidential(target: CleanupTarget, deps: ReportsDeps) -> CleanupResu
 def wire(registry: Registry, env: Mapping[str, str]) -> None
 ```
 
-`wire` always sets `registry.finding_sink` to a `PgFindingSink` built from the stage DSNs present in `env`, and registers `registry.report_status(PgReportStatusSource(...))` when `NECRO_DB_URL_SCHEDULER` is present. When the pool is `verifier` or `all` it imports `adapters` and the model facade and registers stage `reported` -> `run_reported`, job kinds `render_pdf`, `notify`, `notify_digest`, `check_failed_notice` and cleanup participant `reports` -> `delete_confidential`, each in pool `verifier`. `load_wiring` calls reports' `wire` after the verifier's; the verifier reads `registry.finding_sink` at call time, so the order does not matter. `tests/test_reports_wiring.py` covers the registrations per pool, that a `repairer` or `general` environment never imports `reports.adapters` or `necromancer_worker.model`, and the DSN choice of the sink.
+`wire` always registers `registry.finding_sink(factory)` where `factory(role: DbRole) -> CardSink` returns a `PgFindingSink` carrying at most that role's stage DSN from `env`, and registers `registry.report_status` when `NECRO_DB_URL_SCHEDULER` is present. Stage `reported` -> `run_reported`, job kinds `render_pdf`, `notify`, `notify_digest`, `check_failed_notice` and cleanup participant `reports` -> `delete_confidential` are registered in pool `verifier` with lazy factories that import `adapters` and `necromancer_worker.model` only inside pool `verifier` or `all` (never in `repairer` or `general`), and supply `deps.follow_ups` over `registry.follow_ups()`. `load_wiring` calls reports' `wire` after the verifier's; the verifier reads `registry.get_finding_sink(DbRole.VERIFIER)` at call time, so the order does not matter. `tests/test_reports_wiring.py` covers the registrations per pool, that a `repairer` or `general` environment never imports `reports.adapters` or `necromancer_worker.model`, the role-scoped DSN choice of the sink factory, and follow-up `notify` enqueueing through `registry.follow_ups()`.
 
 ## Data model
 
@@ -409,9 +411,9 @@ Object storage: a dedicated named store `reports` (worker-foundation's named sto
 
 Interface assumptions on other specs (their designs must match or say so):
 
-- scheduler-events: `Registry` as in its design (stage, job, cleanup with `CleanupTarget`/`CleanupResult`, `report_status`, `finding_sink`); `JobKind` gains `render_pdf`, `notify`, `notify_digest`, `check_failed_notice` (X5); the router enqueues the jobs listed in a `reported` result's `details["follow_up_jobs"]` with `runs.confidential` copied (X7); a job handler returning `deferred` with `details["not_before"]` is re-queued without using the retry budget; the tick enqueues `notify_digest` (payload `target_id`) per active non-submission target every `NOTIFY_DIGEST_WINDOW`; closing a run `check_failed` enqueues `check_failed_notice` (payload `run_id`); the intake job's `payload` carries `submission_ref`; grants `necro_reporter` select on `jobs`, `runs`, `run_stages`; stage logs at `logs/<run_id>/<stage>.log` with `run_stages.log_store`.
+- scheduler-events: `Registry` as in its design (stage, job, cleanup with `CleanupTarget`/`CleanupResult`, `report_status`, `finding_sink(factory: Callable[[DbRole], CardSink])`, `follow_ups() -> FollowUpEnqueuer`); `JobKind` gains `render_pdf`, `notify`, `notify_digest`, `check_failed_notice` (X5); the router enqueues `render_pdf` when `report_status.pdf_terminal(run_id)` is false and `run_reported` enqueues `notify` via `registry.follow_ups().notify(run_id)` (X7); a job handler returning `deferred` with `details["not_before"]` is re-queued without using the retry budget; the tick enqueues `notify_digest` (payload `target_id`) per active non-submission target every `NOTIFY_DIGEST_WINDOW`; closing a run `check_failed` enqueues `check_failed_notice` (payload `run_id`); the intake job's `payload` carries `submission_ref`; grants `necro_reporter` select on `jobs`, `runs`, `run_stages`; stage logs at `logs/<run_id>/<stage>.log` with `run_stages.log_store`.
 - web-panel: `necro_reporter` select on `targets (id, channel, destination_id, journal_space_id)`, `journal_spaces (id, channel, destination_id)` and `channel_destinations`; `public_board` returns "Not checked yet" with no date when a public paper has no badge row.
-- repair-loop: `necromancer_worker.model.complete_text(ctx, purpose, prompt)` (X3); column insert on `model_calls` for `necro_reporter` without `prompt_text` and `response_text`.
+- repair-loop: `ModelFacade.complete_text(ctx, purpose: Purpose, prompt: Prompt) -> TextReply | ModelRefused` with `Purpose.REPORT_TEXT` (X3); column insert on `model_calls` for `necro_reporter` without `prompt_text` and `response_text`.
 
 ## Requirement coverage
 

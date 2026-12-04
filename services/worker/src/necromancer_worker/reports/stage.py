@@ -120,7 +120,6 @@ def run_reported(ctx: StageContext, deps: ReportsDeps) -> StageResult:
             details={
                 "report_id": existing.id,
                 "pdf_state": existing.pdf_state.value,
-                "follow_up_jobs": [],
             },
         )
 
@@ -130,7 +129,7 @@ def run_reported(ctx: StageContext, deps: ReportsDeps) -> StageResult:
         return StageResult(
             "completed",
             reason_code=CHECK_FAILED,
-            details={"report_stored": False, "follow_up_jobs": []},
+            details={"report_stored": False},
         )
 
     try:
@@ -143,7 +142,7 @@ def run_reported(ctx: StageContext, deps: ReportsDeps) -> StageResult:
         return StageResult(
             "completed",
             reason_code=CHECK_FAILED,
-            details={"report_stored": False, "follow_up_jobs": []},
+            details={"report_stored": False},
         )
 
     now = deps.clock.now()
@@ -221,7 +220,6 @@ def run_reported(ctx: StageContext, deps: ReportsDeps) -> StageResult:
             details={
                 "report_id": concurrent.id if concurrent is not None else "",
                 "pdf_state": concurrent.pdf_state.value if concurrent is not None else "",
-                "follow_up_jobs": [],
             },
         )
 
@@ -260,29 +258,25 @@ def run_reported(ctx: StageContext, deps: ReportsDeps) -> StageResult:
             )
         )
 
-    follow_up_jobs: list[JsonValue] = []
     pdf_state, _pdf_key, _pdf_error = _attempt_pdf_render(
         run_id, stored.report, attempt=1, ctx=ctx, deps=deps
     )
-    if pdf_state is PdfState.PENDING:
-        follow_up_jobs.append({"kind": "render_pdf", "payload": {"run_id": run_id}})
-
+    # Scheduler-events' router enqueues render_pdf when report_status.pdf_terminal(run_id)
+    # is false; confidential notifications are enqueued via registry.follow_ups().
     if ctx.confidential:
         space_id = _journal_space_id(ctx.payload, failed_info)
         if space_id is not None:
             row = outbox.immediate_row(stored, deps, journal_space_id=space_id)
             if row is not None:
-                notification_id = outbox.store_row(row, deps)
-                follow_up_jobs.append(
-                    {"kind": "notify", "payload": {"notification_id": notification_id}}
-                )
+                outbox.store_row(row, deps)
+                if deps.follow_ups is not None:
+                    deps.follow_ups.notify(run_id)
 
     return StageResult(
         "completed",
         details={
             "report_id": stored.id,
             "pdf_state": pdf_state.value,
-            "follow_up_jobs": follow_up_jobs,
         },
     )
 

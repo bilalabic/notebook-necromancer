@@ -21,10 +21,21 @@ from necromancer_worker.reports.labels import (
     PUBLIC_LABELS,
     contains_banned,
 )
-from necromancer_worker.reports.ports import TextModelPort
+from necromancer_worker.reports.ports import (
+    TextModelPort,
+    TextPrompt,
+    TextPurpose,
+    TextRefusal,
+    TextReplyLike,
+)
 from necromancer_worker.reports.types import FixStatus, LinkState, OverallStatus, RunOutcome
 
-_PURPOSE: Final = "extract"
+_PURPOSE: Final = TextPurpose.REPORT_TEXT
+_SYSTEM_PROMPT: Final = (
+    "You write concise, neutral, plain-English summaries for Notebook Necromancer reports. "
+    "Use only facts provided in the prompt, do not add unsupported numbers, statuses, verdicts, "
+    "labels, package versions or URLs, and never blame papers or authors."
+)
 _REASON_CODE_LIMIT: Final = 40
 
 # Verdict codes of the report schema (``result_comparison``); the verifier owns their meaning.
@@ -236,16 +247,19 @@ def _try_model(
     banned: Sequence[str],
 ) -> tuple[str] | str:
     """Return ``(text,)`` for an accepted reply, else the code of why the template is used."""
-    prompt = _safe_mask(_prompt(field, facts))
-    if prompt is None:
+    user_prompt = _safe_mask(_prompt(field, facts))
+    if user_prompt is None:
         return "mask_error"
+    prompt = TextPrompt(system=_SYSTEM_PROMPT, user=user_prompt)
     try:
         reply = model(ctx, _PURPOSE, prompt)
     except Exception:
         return "model_error"
-    if not isinstance(reply, str):
-        return f"refused_{_code(getattr(reply, 'reason', 'unknown'))}"
-    masked = _safe_mask(reply)
+    if isinstance(reply, TextRefusal):
+        return f"refused_{_code(reply.reason)}"
+    if not isinstance(reply, TextReplyLike) or not isinstance(reply.text, str):
+        return "invalid_reply"
+    masked = _safe_mask(reply.text)
     if masked is None:
         return "mask_error"
     text = masked.strip()

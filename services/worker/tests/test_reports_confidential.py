@@ -37,6 +37,7 @@ from necromancer_worker.reports.testing import (
     FakeClaimResults,
     FakeCodeFacts,
     FakeFixFacts,
+    FakeFollowUpEnqueuer,
     FakeLinkFacts,
     FakePaperFacts,
     FakeRunFacts,
@@ -169,6 +170,7 @@ def _rig(
     links: dict[str, tuple[LinkView, ...]] | None = None,
     findings: dict[str, tuple[FindingCard, ...]] | None = None,
     wire: _Wire | None = None,
+    follow_ups: FakeFollowUpEnqueuer | None = None,
 ) -> tuple[
     ReportsDeps, FakeClock, InMemoryReportStore, InMemoryOutboxStore, MemoryBlobStore, _Wire
 ]:
@@ -208,12 +210,13 @@ def _rig(
         blobs=blobs,
         http=http,
         clock=clock,
+        follow_ups=follow_ups if follow_ups is not None else FakeFollowUpEnqueuer(),
     )
     return deps, clock, store, outbox, blobs, transport_wire
 
 
 def test_confidential_report_uses_ctx_flag_has_no_badge_and_notifies_space() -> None:
-    """Covers reports R15.7, R17.1, R17.2, R17.3, R19."""
+    """Covers reports R16.1. Also covers R15.7, R17.1, R17.2, R17.3, R19."""
     secret_snippet = "SYNTH_PRIVATE_CODE_SNIPPET_42"
     secret_error = "SYNTH_PRIVATE_ERROR_TRACE_99"
     finding = FindingCard(
@@ -250,6 +253,7 @@ def test_confidential_report_uses_ctx_flag_has_no_badge_and_notifies_space() -> 
         confidential=True,
         journal_space_id=SPACE_ID,
     )
+    follow_ups = FakeFollowUpEnqueuer()
     deps, clock, store, outbox, _blobs, wire = _rig(
         runs=(prev_run, conf_run),
         failed=(space_link,),
@@ -258,12 +262,16 @@ def test_confidential_report_uses_ctx_flag_has_no_badge_and_notifies_space() -> 
             RUN_CONF: (LinkView("https://example.org/data.csv", "data", LinkState.DEAD),),
         },
         findings={RUN_CONF: (finding,)},
+        follow_ups=follow_ups,
     )
 
     run_reported(_ctx(run_id=RUN_PREV, confidential=True, clock=clock), deps)
     result = run_reported(_ctx(run_id=RUN_CONF, confidential=True, clock=clock), deps)
 
     assert result.outcome == "completed"
+    assert "follow_up_jobs" not in result.details
+    assert follow_ups.notified == [RUN_CONF]
+
     stored = store.get_report(RUN_CONF)
     assert stored is not None
     assert stored.confidential is True
@@ -273,14 +281,8 @@ def test_confidential_report_uses_ctx_flag_has_no_badge_and_notifies_space() -> 
     assert summary["public_label"] is None
     assert stored.report["badge"] is None
 
-    follow_ups = cast(list[dict[str, JsonValue]], result.details["follow_up_jobs"])
-    assert len(follow_ups) == 1
-    assert follow_ups[0]["kind"] == "notify"
-    payload = cast(dict[str, JsonValue], follow_ups[0]["payload"])
-    notification_id = str(payload["notification_id"])
-
-    row = outbox.get(notification_id)
-    assert row is not None
+    assert len(outbox.rows) == 1
+    row = next(iter(outbox.rows.values()))
     assert row.journal_space_id == SPACE_ID
     assert row.target_id is None
     assert row.channel is Channel.DISCORD
@@ -288,8 +290,9 @@ def test_confidential_report_uses_ctx_flag_has_no_badge_and_notifies_space() -> 
     assert secret_snippet not in row.body
     assert secret_error not in row.body
 
+    # Empty payload matches PgFollowUpEnqueuer.notify(run_id); run_notify finds the outbox row.
     delivered = run_notify(
-        _ctx(run_id=RUN_CONF, confidential=True, payload={"notification_id": notification_id}),
+        _ctx(run_id=RUN_CONF, confidential=True, payload={}),
         deps,
     )
     assert delivered.outcome == "completed"

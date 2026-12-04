@@ -32,6 +32,7 @@ from necromancer_worker.reports.ports import (
     FixView,
     OutboxRow,
     ReportsDeps,
+    TextReply,
 )
 from necromancer_worker.reports.stage import (
     pdf_blob_key,
@@ -47,6 +48,7 @@ from necromancer_worker.reports.testing import (
     FakeClaimResults,
     FakeCodeFacts,
     FakeFixFacts,
+    FakeFollowUpEnqueuer,
     FakeLinkFacts,
     FakePaperFacts,
     FakeRunFacts,
@@ -213,6 +215,7 @@ def _rig(
         blobs=blobs,
         http=http,
         clock=clock,
+        follow_ups=FakeFollowUpEnqueuer(),
     )
     return deps, clock, store, outbox, blobs, transport_wire
 
@@ -243,7 +246,7 @@ def test_run_reported_stores_report_badge_resurrection_and_inline_pdf() -> None:
 
     assert result.outcome == "completed"
     assert result.details["pdf_state"] == PdfState.DONE.value
-    assert result.details["follow_up_jobs"] == []
+    assert "follow_up_jobs" not in result.details
 
     stored = store.get_report(RUN_1)
     assert stored is not None
@@ -289,10 +292,10 @@ def test_run_reported_is_idempotent() -> None:
     assert len(model.calls) == calls_after_first
 
 
-def test_run_reported_inline_pdf_failure_keeps_report_and_queues_render_pdf(
+def test_run_reported_inline_pdf_failure_keeps_report_pending_without_follow_up_jobs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Covers reports R14.3."""
+    """Covers reports R16.1. Inline PDF failure leaves pdf_state pending with no follow_up_jobs."""
 
     def boom(_report: JsonValue) -> bytes:
         raise RuntimeError("pdf renderer crashed")
@@ -304,9 +307,7 @@ def test_run_reported_inline_pdf_failure_keeps_report_and_queues_render_pdf(
 
     assert result.outcome == "completed"
     assert result.details["pdf_state"] == PdfState.PENDING.value
-    assert result.details["follow_up_jobs"] == [
-        {"kind": "render_pdf", "payload": {"run_id": RUN_1}}
-    ]
+    assert "follow_up_jobs" not in result.details
 
     stored = store.get_report(RUN_1)
     assert stored is not None
@@ -430,8 +431,8 @@ def test_run_reported_passes_context_to_text_model_and_adds_unrepaired_code_erro
     """Covers reports R3, R11."""
     model = FakeTextModel(
         replies=[
-            "First report for this paper.",
-            "Execution stopped with a runtime error.",
+            TextReply(text="First report for this paper."),
+            TextReply(text="Execution stopped with a runtime error."),
         ]
     )
     code_run = CodeRunView(
@@ -542,11 +543,10 @@ def test_run_render_pdf_defers_and_ends_failed_after_three_attempts(
     monkeypatch.setattr(pdf_renderer, "render_pdf", always_fail)
     deps, clock, store, _outbox, blobs, _wire = _rig(runs=(_run(RUN_1),), pdf_max_attempts=3)
 
-    # Attempt 1 happens inline in run_reported.
+    # Attempt 1 happens inline in run_reported (router enqueues render_pdf when not terminal).
     reported = run_reported(_ctx(run_id=RUN_1, clock=clock), deps)
-    assert reported.details["follow_up_jobs"] == [
-        {"kind": "render_pdf", "payload": {"run_id": RUN_1}}
-    ]
+    assert "follow_up_jobs" not in reported.details
+    assert reported.details["pdf_state"] == PdfState.PENDING.value
     assert calls == 1
 
     # Attempt 2 defers with backoff.

@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import Literal, Protocol, runtime_checkable
 
 from necromancer_worker.core.blobstore import BlobStore
@@ -197,12 +198,61 @@ class CheckFailure:
     notification_id: str | None = None
 
 
+class TextPurpose(StrEnum):
+    """Model call purpose for report prose (matches ``model.types.Purpose.REPORT_TEXT``)."""
+
+    REPORT_TEXT = "report_text"
+
+
+@dataclass(frozen=True, slots=True)
+class TextPrompt:
+    """System and user prompt for one text completion (matches ``model.facade.Prompt``)."""
+
+    system: str
+    user: str
+    images: tuple[object, ...] = ()
+    max_output_tokens: int = 2048
+
+
+@dataclass(frozen=True, slots=True)
+class TextReply:
+    """Plain-text reply from the model facade (matches ``model.facade.TextReply``)."""
+
+    text: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRefused:
+    """Model call refusal carrying a reason code (matches ``model.facade.ModelRefused``)."""
+
+    reason: str
+
+
+@runtime_checkable
+class TextReplyLike(Protocol):
+    """Any plain-text reply carrying ``text`` (including ``model.facade.TextReply``)."""
+
+    @property
+    def text(self) -> str: ...
+
+
 @runtime_checkable
 class TextRefusal(Protocol):
     """Any reply object that carries a ``reason`` (``quota_deferred``, ``key_unavailable``, ...)."""
 
     @property
     def reason(self) -> str: ...
+
+
+@runtime_checkable
+class FollowUpEnqueuer(Protocol):
+    """Offered to verifier-pool handlers (matches ``scheduler.types.FollowUpEnqueuer``)."""
+
+    def notify(self, run_id: str | None) -> None:
+        """Enqueue a ``notify`` job for a run, keeping at most one queued."""
+        ...
 
 
 # ---------------------------------------------------------------------------
@@ -264,11 +314,11 @@ class ClaimResultsSource(Protocol):
 
 @runtime_checkable
 class TextModelPort(Protocol):
-    """``necromancer_worker.model.complete_text``; a reply that is not a ``str`` is a refusal."""
+    """Shape of ``necromancer_worker.model.facade.ModelFacade.complete_text`` (X3)."""
 
     def __call__(
-        self, ctx: StageContext, purpose: Literal["extract"], prompt: str
-    ) -> str | TextRefusal: ...
+        self, ctx: StageContext, purpose: TextPurpose, prompt: TextPrompt
+    ) -> TextReplyLike | TextRefusal: ...
 
 
 @runtime_checkable
@@ -382,6 +432,7 @@ class ReportsDeps:
     blobs: BlobStore
     http: HttpClient
     clock: Clock
+    follow_ups: FollowUpEnqueuer | None = None
 
     def delivery(self) -> DeliveryDeps:
         """The subset the senders need."""
@@ -421,8 +472,10 @@ __all__ = [
     "FailedRunView",
     "FixFacts",
     "FixView",
+    "FollowUpEnqueuer",
     "LinkFacts",
     "LogLocation",
+    "ModelRefused",
     "NewReport",
     "OutboxRow",
     "OutboxStore",
@@ -432,5 +485,9 @@ __all__ = [
     "ResurrectionRow",
     "RunFacts",
     "TextModelPort",
+    "TextPrompt",
+    "TextPurpose",
     "TextRefusal",
+    "TextReply",
+    "TextReplyLike",
 ]
