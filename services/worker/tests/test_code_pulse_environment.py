@@ -252,9 +252,51 @@ def test_all_steps_fail_gives_environment_error_with_log(tmp_path: Path) -> None
     runner = FakeSandboxRunner(
         install_results=[_ok(), _ok(), _fail("pinned"), _ok(), _ok(), _fail("last log")]
     )
-    out = build_environment(_Ctx(), _plan(tmp_path), runner, FakeCodePulseStore(), _index())
+    store = FakeCodePulseStore()
+    out = build_environment(_Ctx(), _plan(tmp_path), runner, store, _index())
     assert out.status == "failed" and out.error_class == "environment"
     assert out.install_log == "last log"
+    key = lock_hash(LOCK, "3.9", "linux/amd64")
+    assert out.env is not None and out.env.lock_hash == key and out.env.status == "failed"
+    assert store.code_run("run-1").lock_hash == key
+
+
+def test_rerun_reusing_failed_lock_hash_records_lock_hash_on_second_run(tmp_path: Path) -> None:
+    """Covers code-pulse R9.3, R10.4: a rerun against a failed lock_hash records its lock_hash."""
+    store = FakeCodePulseStore()
+    key = lock_hash(LOCK, "3.9", "linux/amd64")
+
+    first_runner = FakeSandboxRunner(install_results=[_ok(), _ok(), _fail("first boom")])
+    first = build_environment(
+        _Ctx("run-1"), _plan(tmp_path, cutoff=None), first_runner, store, _index()
+    )
+    assert first.status == "failed" and first.error_class == "environment"
+    assert store.code_run("run-1").lock_hash == key
+
+    # Second run sees the existing failed environment (skips claim) and fails again.
+    second_runner = FakeSandboxRunner(install_results=[_ok(), _ok(), _fail("second boom")])
+    second = build_environment(
+        _Ctx("run-2"), _plan(tmp_path, cutoff=None), second_runner, store, _index()
+    )
+    assert second.status == "failed" and second.error_class == "environment"
+    assert second.env is not None and second.env.lock_hash == key
+    assert store.code_run("run-2").lock_hash == key
+
+
+def test_failed_pinned_install_followed_by_unpinned_compile_error_keeps_lock_hash(
+    tmp_path: Path,
+) -> None:
+    """Covers code-pulse R9.3: lock_hash from an earlier failed install is still persisted."""
+    store = FakeCodePulseStore()
+    key = lock_hash(LOCK, "3.9", "linux/amd64")
+    runner = FakeSandboxRunner(
+        install_results=[_ok(), _ok(), _fail("pinned install"), _fail("unpinned compile")]
+    )
+    out = build_environment(_Ctx("run-1"), _plan(tmp_path), runner, store, _index())
+    assert out.status == "failed" and out.error_class == "environment"
+    assert out.reason == "compile_unpinned_failed"
+    assert out.env is not None and out.env.lock_hash == key
+    assert store.code_run("run-1").lock_hash == key
 
 
 def test_repaired_dependency_list_records_repaired(tmp_path: Path) -> None:

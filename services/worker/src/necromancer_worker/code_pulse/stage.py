@@ -722,8 +722,15 @@ def _building(ctx: StageContext, svc: StageServices) -> StageResult:
     if env_out.status == "deferred":
         return _deferred(env_out.reason or "environment_build_claimed", env_out.not_before, {})
     if env_out.status != STATUS_READY or env_out.env is None:
+        error_class = _ec(env_out.error_class, ErrorClass.ENVIRONMENT)
+        if (
+            env_out.env is not None
+            and error_class is ErrorClass.ENVIRONMENT
+            and svc.store.code_run(run_id).lock_hash != env_out.env.lock_hash
+        ):
+            svc.store.update_code_run(run_id, lock_hash=env_out.env.lock_hash)
         return _failed(
-            _ec(env_out.error_class, ErrorClass.ENVIRONMENT),
+            error_class,
             env_out.reason or "install_failed",
             {"install_log": env_out.install_log},
         )

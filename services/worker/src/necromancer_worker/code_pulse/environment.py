@@ -283,11 +283,11 @@ def _attempt(
             ctx.blob.put(f"envs/{key}/{name}.log", done.log_excerpt.encode("utf-8"))
         if not done.ok:
             step = _failure(done)
-            store.save_environment(
-                _record(key, plan, path, pins, engine, STATUS_FAILED, ctx.confidential)
-            )
+            failed = _record(key, plan, path, pins, engine, STATUS_FAILED, ctx.confidential)
+            store.save_environment(failed)
             return EnvOutcome(
                 STATUS_FAILED,
+                env=failed,
                 error_class=step.error_class,
                 install_log=step.excerpt,
                 reason=f"{name}_failed",
@@ -334,13 +334,28 @@ def build_environment(
         )
     attempts.append((None, InstallPath.REPAIRED if plan.repaired else InstallPath.UNPINNED))
     last = EnvOutcome(STATUS_FAILED, error_class=ERROR_ENVIRONMENT, reason="no_attempt")
+    last_env: EnvironmentRecord | None = None
     for cutoff, path in attempts:
         outcome = _attempt(ctx, plan, runner, store, index, cutoff, path)
         if outcome.status != STATUS_FAILED:
             if outcome.status == STATUS_READY and outcome.env is not None:
                 store.update_code_run(ctx.run_id, lock_hash=outcome.env.lock_hash)
             return outcome
+        if outcome.env is not None:
+            last_env = outcome.env
         if outcome.error_class in (ERROR_INFRASTRUCTURE, ERROR_NETWORK):
             return outcome
         last = outcome
+    if last_env is not None:
+        store.update_code_run(ctx.run_id, lock_hash=last_env.lock_hash)
+        if last.env is None:
+            last = EnvOutcome(
+                last.status,
+                env=last_env,
+                cache_hit=last.cache_hit,
+                error_class=last.error_class,
+                install_log=last.install_log,
+                reason=last.reason,
+                not_before=last.not_before,
+            )
     return last
