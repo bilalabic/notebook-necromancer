@@ -348,16 +348,100 @@ def test_lost_environment_claim_defers(tmp_path: Path) -> None:
     assert _details(result)["not_before"] == (NOW + timedelta(seconds=30)).isoformat()
 
 
-def test_no_notebook_completes_with_nothing_to_run(tmp_path: Path) -> None:
-    """Covers code-pulse R2.3, R14.6."""
+def test_no_notebook_ends_as_data_missing_code_unavailable(tmp_path: Path) -> None:
+    """Covers code-pulse R2.3, R14.6 and necro-rules 6: zero notebooks is never working."""
     rig = _make_rig(tmp_path, files={"README.md": "text"})
     built = rig.build()
-    assert built.outcome == "completed"
+    assert built.outcome == "data_missing"
+    assert built.reason_code == "code_unavailable"
     assert _details(built)["reason"] == "no_runnable_notebook"
+    assert _details(built)["level0_achieved"] is False
+    assert _details(built)["notebooks"] == []
     assert _details(built)["level0_label"].startswith("missing: notebook")
+    assert rig.store.code_run(RUN).achieved_level is None
+    assert rig.writer.calls == []
     assert not rig.runner.install_requests
     ran = rig.run()
-    assert ran.outcome == "completed" and _details(ran)["reason"] == "no_runnable_notebook"
+    assert ran.outcome == "data_missing"
+    assert ran.reason_code == "code_unavailable"
+    assert _details(ran)["reason"] == "no_runnable_notebook"
+
+
+def test_non_python_only_notebook_ends_as_data_missing(tmp_path: Path) -> None:
+    """Covers code-pulse R2.4, R14.6: non-Python notebooks alone yield code_unavailable."""
+    r_notebook = json.dumps(
+        {
+            "cells": [
+                {
+                    "cell_type": "code",
+                    "id": "r0",
+                    "metadata": {},
+                    "source": "x <- 1",
+                    "outputs": [],
+                    "execution_count": None,
+                }
+            ],
+            "metadata": {"kernelspec": {"name": "ir", "language": "R"}},
+            "nbformat": 4,
+            "nbformat_minor": 5,
+        }
+    )
+    rig = _make_rig(tmp_path, files={"analysis.ipynb": r_notebook})
+    built = rig.build()
+    assert built.outcome == "data_missing"
+    assert built.reason_code == "code_unavailable"
+    assert _details(built)["reason"] == "no_runnable_notebook"
+    assert _details(built)["level0_label"] == "missing: Python kernel (r)"
+    assert _details(built)["notebooks"] == []
+    assert rig.store.code_run(RUN).achieved_level is None
+    assert not rig.runner.install_requests
+
+
+def test_unreadable_only_notebook_ends_as_data_missing(tmp_path: Path) -> None:
+    """Covers code-pulse R2.3, R14.6: unreadable notebooks alone yield code_unavailable."""
+    rig = _make_rig(tmp_path, files={"broken.ipynb": "{not valid json"})
+    built = rig.build()
+    assert built.outcome == "data_missing"
+    assert built.reason_code == "code_unavailable"
+    assert _details(built)["reason"] == "no_runnable_notebook"
+    assert _details(built)["level0_label"] == "missing: readable notebook (broken.ipynb)"
+    assert rig.store.code_run(RUN).achieved_level is None
+
+
+def test_mixed_r_and_python_notebooks_still_builds(tmp_path: Path) -> None:
+    """Covers code-pulse R2.4, R14.6: one runnable Python notebook is enough to proceed."""
+    r_notebook = json.dumps(
+        {
+            "cells": [],
+            "metadata": {"kernelspec": {"name": "ir", "language": "R"}},
+            "nbformat": 4,
+            "nbformat_minor": 5,
+        }
+    )
+    rig = _make_rig(
+        tmp_path,
+        files={
+            "extra.ipynb": r_notebook,
+            "analysis.ipynb": _notebook("import alpha\nx = 1"),
+            "requirements.txt": "alpha==1.0\n",
+        },
+    )
+    built = rig.build()
+    assert built.outcome == "completed", built
+    assert _details(built)["notebooks"] == ["analysis.ipynb"]
+
+
+def test_zero_notebook_cap_ends_as_data_missing_without_level0(tmp_path: Path) -> None:
+    """Covers code-pulse R2.2, R14.6: zero runnable notebooks never records level 0."""
+    rig = _make_rig(tmp_path)
+    capped = replace(rig.services, notebook_cap=0)
+    configure(lambda ctx: capped)
+    built = rig.build()
+    assert built.outcome == "data_missing"
+    assert built.reason_code == "code_unavailable"
+    assert _details(built)["level0_achieved"] is False
+    assert rig.store.code_run(RUN).achieved_level is None
+    assert rig.writer.calls == []
 
 
 def test_unexpected_error_becomes_infrastructure_failure(tmp_path: Path) -> None:

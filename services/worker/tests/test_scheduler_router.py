@@ -25,9 +25,16 @@ from necromancer_worker.core.stage import (
 )
 from necromancer_worker.scheduler.config import SchedulerSettings
 from necromancer_worker.scheduler.executor import ExecutorDeps, execute
+from necromancer_worker.scheduler.interpret import CodeRunFacts
 from necromancer_worker.scheduler.outcome import decide, signals_from_rows
 from necromancer_worker.scheduler.registry import Registry
-from necromancer_worker.scheduler.router import NotRoutedError, RouterError, begin_stage, route
+from necromancer_worker.scheduler.router import (
+    CodeRunSource,
+    NotRoutedError,
+    RouterError,
+    begin_stage,
+    route,
+)
 from necromancer_worker.scheduler.store import InMemorySchedulerStore, SchedulerStore
 from necromancer_worker.scheduler.types import (
     REASON_CODES,
@@ -73,6 +80,7 @@ class Rig:
         self.calls: list[str] = []
         self.papers: dict[str, str] = {}
         self.on_call: Callable[[str], None] | None = None
+        self.code_run_facts: CodeRunSource | None = None
         self.registry = Registry()
         for stage in STAGES:
             self.registry.stage(stage, partial(self._factory, stage), Pool.GENERAL)
@@ -127,7 +135,14 @@ class Rig:
     def handle(self, job: Job) -> None:
         now = self.clock.now()
         if job.phase in ("queued", "route"):
-            route(job, self.store, self.registry, self.settings, now)
+            route(
+                job,
+                self.store,
+                self.registry,
+                self.settings,
+                now,
+                code_run_facts=self.code_run_facts,
+            )
             return
         queue = self.script.get(job.phase)
         if not begin_stage(job, self.store, self.settings, now):
@@ -486,3 +501,84 @@ def test_data_missing_never_becomes_a_better_outcome(
     assert run.outcome in (None, Outcome.DATA_MISSING)
     assert run.closed_reason is ClosedReason.REPORTED
     assert rig.store.job(job_id).status is JobStatus.DONE
+
+
+def test_no_runnable_notebook_skips_running_and_stores_data_missing() -> None:
+    """Covers scheduler-events R4.7, R7.1, R7.7 and necro-rules 6: 0 notebooks is data_missing."""
+    rig = Rig()
+    rig.script["building_environment"] = [
+        StageResult(
+            "data_missing",
+            reason_code="code_unavailable",
+            details={
+                "reason": "no_runnable_notebook",
+                "level0_label": "missing: notebook",
+                "level0_achieved": False,
+                "notebooks": [],
+            },
+        )
+    ]
+    job_id = rig.enqueue(JobKind.CODE_PULSE)
+    rig.settle()
+
+    run = rig.run_of(job_id)
+    assert "running" not in rig.calls
+    assert rig.calls == ["resolving", "link_check", "building_environment", "verifying", "reported"]
+    assert (run.outcome, run.reason_code) == (Outcome.DATA_MISSING, "code_unavailable")
+    assert run.closed_reason is ClosedReason.REPORTED
+
+
+def test_legacy_completed_no_notebook_row_still_stores_data_missing() -> None:
+    """Covers scheduler-events R7.1, R7.7 and necro-rules 6 for older completed rows."""
+    rig = Rig()
+    rig.script["building_environment"] = [
+        StageResult(
+            "completed",
+            details={"reason": "no_runnable_notebook", "level0_label": "missing: notebook"},
+        )
+    ]
+    rig.script["running"] = [StageResult("completed", details={"reason": "no_runnable_notebook"})]
+    job_id = rig.enqueue(JobKind.CODE_PULSE)
+    rig.settle()
+
+    run = rig.run_of(job_id)
+    assert (run.outcome, run.reason_code) == (Outcome.DATA_MISSING, "code_unavailable")
+    assert run.closed_reason is ClosedReason.REPORTED
+
+
+def test_code_run_facts_prevents_working_when_no_level_completed() -> None:
+    """Covers scheduler-events R7.1, R7.7 and necro-rules 6 using engine.code_runs facts."""
+    rig = Rig()
+    rig.code_run_facts = lambda _run_id: CodeRunFacts("missing: notebook", ())
+    job_id = rig.enqueue(JobKind.CODE_PULSE)
+    rig.settle()
+
+    run = rig.run_of(job_id)
+    assert (run.outcome, run.reason_code) == (Outcome.DATA_MISSING, "code_unavailable")
+
+    empty_levels = Rig()
+    empty_levels.code_run_facts = lambda _run_id: CodeRunFacts("Ready to run", ())
+    job_id2 = empty_levels.enqueue(JobKind.CODE_PULSE)
+    empty_levels.settle()
+    run2 = empty_levels.run_of(job_id2)
+    assert (run2.outcome, run2.reason_code) == (Outcome.DATA_MISSING, "code_unavailable")
+
+    worked = Rig()
+    worked.code_run_facts = lambda _run_id: CodeRunFacts("Ready to run", (1,))
+    job_id3 = worked.enqueue(JobKind.CODE_PULSE)
+    worked.settle()
+    run3 = worked.run_of(job_id3)
+    assert (run3.outcome, run3.reason_code) == (Outcome.WORKING, None)
+
+
+def test_code_run_facts_preserves_unrepairable_outcome_when_no_level_completed() -> None:
+    """Covers scheduler-events R7.2: empty levels_completed does not mask an unrepairable run."""
+    rig = Rig()
+    rig.code_run_facts = lambda _run_id: CodeRunFacts("Ready to run", ())
+    rig.script["running"] = [_failed(ErrorClass.CODE)]
+    rig.script["repairing"] = [StageResult("unrepairable", reason_code="limits_reached")]
+    job_id = rig.enqueue(JobKind.CODE_PULSE)
+    rig.settle()
+
+    run = rig.run_of(job_id)
+    assert (run.outcome, run.reason_code) == (Outcome.UNREPAIRABLE, "limits_reached")
