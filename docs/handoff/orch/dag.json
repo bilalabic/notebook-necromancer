@@ -1,0 +1,5658 @@
+{
+ "plans": {
+  "code-pulse": {
+   "branch": "kirocrew/task/plan_1796301290726206800",
+   "state": "landed",
+   "yaml": ".kiro/specs/code-pulse/tasks.yaml"
+  },
+  "link-pulse": {
+   "branch": "build/link-pulse",
+   "state": "building",
+   "yaml": ".kiro/specs/link-pulse/tasks.yaml"
+  },
+  "necromancer-mcp-1": {
+   "branch": "kirocrew/task/plan_1796311212369322900",
+   "state": "landed",
+   "yaml": ".kiro/specs/necromancer-mcp/tasks.part1.yaml"
+  },
+  "necromancer-mcp-2": {
+   "branch": "build/necromancer-mcp-2",
+   "since": "47cd200",
+   "state": "landed",
+   "yaml": ".kiro/specs/necromancer-mcp/tasks.part2.yaml"
+  },
+  "repair-loop-1": {
+   "branch": "build/repair-loop-part1",
+   "state": "building",
+   "yaml": ".kiro/specs/repair-loop/tasks.part1.yaml"
+  },
+  "repair-loop-2": {
+   "after": [
+    "repair-loop-1"
+   ],
+   "branch": "build/repair-loop-2",
+   "state": "waiting",
+   "yaml": ".kiro/specs/repair-loop/tasks.part2.yaml"
+  },
+  "reports": {
+   "branch": "build/reports",
+   "state": "building",
+   "yaml": ".kiro/specs/reports/tasks.yaml"
+  },
+  "scheduler-events": {
+   "branch": "build/scheduler-events",
+   "state": "building",
+   "yaml": ".kiro/specs/scheduler-events/tasks.yaml"
+  },
+  "verifier": {
+   "branch": "build/verifier",
+   "state": "building",
+   "yaml": ".kiro/specs/verifier/tasks.yaml"
+  },
+  "web-panel": {
+   "branch": "build/web-panel",
+   "state": "building",
+   "yaml": ".kiro/specs/web-panel/tasks.yaml"
+  }
+ },
+ "steps": {
+  "code-pulse:fix-a": {
+   "base": "cf3eeff5c3ffe9eecdd48c9139b17d99a4b49311",
+   "builder": "41290b64889e5116",
+   "commit": "a65b7e4fbc7fd1b6d284fb7f50919b5b489ddad3",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "docker-compose.yml",
+    "services/sandbox/gate/policy.py",
+    "services/sandbox/tests/test_gate_policy.py",
+    "services/worker/src/necromancer_worker/code_pulse/cleanup.py",
+    "services/worker/src/necromancer_worker/code_pulse/sandbox/runner.py",
+    "services/worker/src/necromancer_worker/code_pulse/sandbox/spec.py",
+    "services/worker/tests/test_code_pulse_cleanup.py",
+    "services/worker/tests/test_code_pulse_compose.py",
+    "services/worker/tests/test_code_pulse_pg_store.py",
+    "services/worker/tests/test_code_pulse_sandbox_runner.py",
+    "services/worker/tests/test_code_pulse_sandbox_spec.py"
+   ],
+   "id": "fix-a",
+   "index": 999,
+   "key": "code-pulse:fix-a",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "code-pulse:fix-b": {
+   "base": "cf3eeff5c3ffe9eecdd48c9139b17d99a4b49311",
+   "builder": "ef343ba0ef08e4fc",
+   "commit": "9625da2f6b5a0e764d25ec3e6b57105ffe60ccda",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/sandbox/Dockerfile",
+    "services/sandbox/necro_sandbox/run.py",
+    "services/sandbox/tests/test_dockerfile.py",
+    "services/sandbox/tests/test_run_records.py",
+    "services/sandbox/tool-requirements.in",
+    "services/sandbox/tool-requirements.lock",
+    "services/worker/src/necromancer_worker/code_pulse/environment.py",
+    "services/worker/src/necromancer_worker/code_pulse/stage.py",
+    "services/worker/src/necromancer_worker/code_pulse/timemachine.py",
+    "services/worker/tests/test_code_pulse_environment.py",
+    "services/worker/tests/test_code_pulse_stage.py",
+    "services/worker/tests/test_code_pulse_timemachine.py"
+   ],
+   "id": "fix-b",
+   "index": 999,
+   "key": "code-pulse:fix-b",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "code-pulse:t01-types": {
+   "commit": "faa6332106a676a7a69a362c3c859e6dd8cb3629",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/__init__.py",
+    "services/worker/src/necromancer_worker/code_pulse/types.py",
+    "services/worker/tests/test_code_pulse_types.py"
+   ],
+   "id": "t01-types",
+   "index": 1,
+   "key": "code-pulse:t01-types",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Shared types for code_pulse",
+   "xdeps": []
+  },
+  "code-pulse:t02-ports": {
+   "commit": "cdff99a45d514647bb3badd7b06a968dea9c4fa2",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/ports.py",
+    "services/worker/src/necromancer_worker/code_pulse/testing.py",
+    "services/worker/tests/test_code_pulse_testing.py"
+   ],
+   "id": "t02-ports",
+   "index": 2,
+   "key": "code-pulse:t02-ports",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Ports (Protocols) and in-memory fakes",
+   "xdeps": []
+  },
+  "code-pulse:t03-migration": {
+   "commit": "265f9616a2b0fc558753ed1d5868c65426f311ad",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/tests/test_code_pulse_migration.py",
+    "supabase/migrations/20261204010000_code-pulse_tables.sql"
+   ],
+   "id": "t03-migration",
+   "index": 3,
+   "key": "code-pulse:t03-migration",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Migration: code-pulse tables in schema engine (adds a migration)",
+   "xdeps": []
+  },
+  "code-pulse:t04-pg-store": {
+   "commit": "1f91cc39ce8b5861cd5535dbbda4de2a40deeecd",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t02-ports",
+    "code-pulse:t03-migration"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/pg_store.py",
+    "services/worker/tests/test_code_pulse_pg_store.py"
+   ],
+   "id": "t04-pg-store",
+   "index": 4,
+   "key": "code-pulse:t04-pg-store",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Postgres CodePulseStore for own tables",
+   "xdeps": []
+  },
+  "code-pulse:t05-secrets-mask": {
+   "commit": "8fadb49ab834e234587e2fd39cf5d99a79162a18",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/data/secret_patterns.json",
+    "services/worker/src/necromancer_worker/code_pulse/secrets_mask.py",
+    "services/worker/tests/test_code_pulse_secrets_mask.py"
+   ],
+   "id": "t05-secrets-mask",
+   "index": 5,
+   "key": "code-pulse:t05-secrets-mask",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Shared secret-pattern list, masking, truncation",
+   "xdeps": []
+  },
+  "code-pulse:t06-revision": {
+   "commit": "6abedbb4b6d53cf35732396c91eaacca59faee11",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/revision.py",
+    "services/worker/tests/test_code_pulse_revision.py"
+   ],
+   "id": "t06-revision",
+   "index": 6,
+   "key": "code-pulse:t06-revision",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Primary revision choice",
+   "xdeps": []
+  },
+  "code-pulse:t07-notebook-links": {
+   "commit": "d8915cd02a8aa6c634af19ce64a3685b0fdb289f",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/notebook_links.py",
+    "services/worker/tests/test_code_pulse_notebook_links.py"
+   ],
+   "id": "t07-notebook-links",
+   "index": 7,
+   "key": "code-pulse:t07-notebook-links",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "GitHub notebook URL mapping",
+   "xdeps": []
+  },
+  "code-pulse:t08-snapshot": {
+   "commit": "7c4dec94c2c1fb3f4d464cfca340fbc9e90c2ef1",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t02-ports",
+    "code-pulse:t06-revision",
+    "code-pulse:t07-notebook-links"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/snapshot.py",
+    "services/worker/tests/test_code_pulse_snapshot.py"
+   ],
+   "id": "t08-snapshot",
+   "index": 8,
+   "key": "code-pulse:t08-snapshot",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Snapshot fetch decision and fetch",
+   "xdeps": []
+  },
+  "code-pulse:t09-notebooks": {
+   "commit": "1751f1cb873d473beff601cdbd6566f17c2a2424",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t02-ports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/notebooks.py",
+    "services/worker/tests/test_code_pulse_notebooks.py"
+   ],
+   "id": "t09-notebooks",
+   "index": 9,
+   "key": "code-pulse:t09-notebooks",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Notebook selection and cells rows",
+   "xdeps": []
+  },
+  "code-pulse:t10-static-scan": {
+   "commit": "47352857e2d8709d7bf9cf47f11007c6ea57df54",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/static_scan.py",
+    "services/worker/tests/test_code_pulse_static_scan.py"
+   ],
+   "id": "t10-static-scan",
+   "index": 10,
+   "key": "code-pulse:t10-static-scan",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Level-0 static scan",
+   "xdeps": []
+  },
+  "code-pulse:t11-level0": {
+   "commit": "2200b416f3670463eec791c7578f64896df7312c",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t10-static-scan"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/level0.py",
+    "services/worker/tests/test_code_pulse_level0.py"
+   ],
+   "id": "t11-level0",
+   "index": 11,
+   "key": "code-pulse:t11-level0",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Level-0 label",
+   "xdeps": []
+  },
+  "code-pulse:t12-code-urls": {
+   "commit": "363ba1d0625bd0825dea4127c358a6f96ea29ce4",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t02-ports",
+    "code-pulse:t10-static-scan"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/code_urls.py",
+    "services/worker/tests/test_code_pulse_code_urls.py"
+   ],
+   "id": "t12-code-urls",
+   "index": 12,
+   "key": "code-pulse:t12-code-urls",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Data URLs found in code become artifacts",
+   "xdeps": []
+  },
+  "code-pulse:t13-deps-requirements": {
+   "commit": "2d65977c4efd0630ff74675bb6bcae833b542e7c",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/deps_requirements.py",
+    "services/worker/tests/test_code_pulse_deps_requirements.py"
+   ],
+   "id": "t13-deps-requirements",
+   "index": 13,
+   "key": "code-pulse:t13-deps-requirements",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "requirements.txt parser and printer",
+   "xdeps": []
+  },
+  "code-pulse:t14-deps-files": {
+   "commit": "482336d6c2537c199509a7eb5bfbe6f45f724632",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t13-deps-requirements"
+   ],
+   "files": [
+    "SHARED:deps",
+    "services/worker/src/necromancer_worker/code_pulse/deps_files.py",
+    "services/worker/tests/test_code_pulse_deps_files.py"
+   ],
+   "id": "t14-deps-files",
+   "index": 14,
+   "key": "code-pulse:t14-deps-files",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Dependency file order, environment.yml, pyproject.toml",
+   "xdeps": []
+  },
+  "code-pulse:t15-deps-imports": {
+   "commit": "022fa78d3aaf353f0df27a469c7791044c402a83",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t10-static-scan",
+    "code-pulse:t13-deps-requirements"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/data/import_to_package.json",
+    "services/worker/src/necromancer_worker/code_pulse/data/stdlib_modules.json",
+    "services/worker/src/necromancer_worker/code_pulse/deps_imports.py",
+    "services/worker/tests/test_code_pulse_deps_imports.py"
+   ],
+   "id": "t15-deps-imports",
+   "index": 15,
+   "key": "code-pulse:t15-deps-imports",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Import-derived dependencies and data tables",
+   "xdeps": []
+  },
+  "code-pulse:t16-pyversion": {
+   "commit": "038b27843d4faeb1de63e6fcfc4e6c2537b7f59f",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/data/python_releases.json",
+    "services/worker/src/necromancer_worker/code_pulse/pyversion.py",
+    "services/worker/tests/test_code_pulse_pyversion.py"
+   ],
+   "id": "t16-pyversion",
+   "index": 16,
+   "key": "code-pulse:t16-pyversion",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Python version choice",
+   "xdeps": []
+  },
+  "code-pulse:t17-timemachine": {
+   "commit": "f3c2cc663a2ce8146e08e58155ad17683eed86b6",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t02-ports",
+    "code-pulse:t13-deps-requirements"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/timemachine.py",
+    "services/worker/tests/test_code_pulse_timemachine.py"
+   ],
+   "id": "t17-timemachine",
+   "index": 17,
+   "key": "code-pulse:t17-timemachine",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Time machine cutoff, commands, lock verification",
+   "xdeps": []
+  },
+  "code-pulse:t18-sandbox-spec": {
+   "commit": "7ff91cfa351ecedc7390e88956bd9ecf9b5e331d",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types",
+    "code-pulse:t05-secrets-mask"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/sandbox/__init__.py",
+    "services/worker/src/necromancer_worker/code_pulse/sandbox/spec.py",
+    "services/worker/tests/test_code_pulse_sandbox_spec.py"
+   ],
+   "id": "t18-sandbox-spec",
+   "index": 18,
+   "key": "code-pulse:t18-sandbox-spec",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Container specs with isolation and limits",
+   "xdeps": []
+  },
+  "code-pulse:t19-sandbox-engine": {
+   "commit": "6380ca64b37836c2ffc1a47f3f001a213f002eca",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t02-ports",
+    "code-pulse:t18-sandbox-spec"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/sandbox/engine.py",
+    "services/worker/src/necromancer_worker/code_pulse/testing.py",
+    "services/worker/tests/test_code_pulse_sandbox_engine.py"
+   ],
+   "id": "t19-sandbox-engine",
+   "index": 19,
+   "key": "code-pulse:t19-sandbox-engine",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "ContainerEngine Protocol and gate client",
+   "xdeps": []
+  },
+  "code-pulse:t20-gate-policy": {
+   "commit": "41e6f48a42fe0ea1d85d995264d9f344b186ed81",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/sandbox/conftest.py",
+    "services/sandbox/gate/__init__.py",
+    "services/sandbox/gate/policy.py",
+    "services/sandbox/tests/test_gate_policy.py"
+   ],
+   "id": "t20-gate-policy",
+   "index": 20,
+   "key": "code-pulse:t20-gate-policy",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Docker socket gate policy (pure, stdlib)",
+   "xdeps": []
+  },
+  "code-pulse:t21-gate-server": {
+   "commit": "9368caf0bab678f03b3ba1f86783a08e50e73367",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t20-gate-policy"
+   ],
+   "files": [
+    "services/sandbox/gate.Dockerfile",
+    "services/sandbox/gate/necro_gate.py",
+    "services/sandbox/tests/test_dockerfile.py",
+    "services/sandbox/tests/test_gate_server.py"
+   ],
+   "id": "t21-gate-server",
+   "index": 21,
+   "key": "code-pulse:t21-gate-server",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Gate HTTP server and its Dockerfile pinned by digest (needs a shell)",
+   "xdeps": []
+  },
+  "code-pulse:t22-egress-proxy": {
+   "commit": "c0dfdc66fcc20dbbf66f91309a74e2f8c546d762",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t20-gate-policy"
+   ],
+   "files": [
+    "services/sandbox/egress/__init__.py",
+    "services/sandbox/egress/necro_egress.py",
+    "services/sandbox/tests/test_egress.py"
+   ],
+   "id": "t22-egress-proxy",
+   "index": 22,
+   "key": "code-pulse:t22-egress-proxy",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Allow-listing CONNECT proxy for install containers",
+   "xdeps": []
+  },
+  "code-pulse:t23-sandbox-image": {
+   "commit": "52d24dec677693af98b54631dbb532bc60de8e4d",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t20-gate-policy"
+   ],
+   "files": [
+    "services/sandbox/tests/test_dockerfile.py",
+    "services/sandbox/tool-requirements.in",
+    "services/sandbox/tool-requirements.lock"
+   ],
+   "id": "t23-sandbox-image",
+   "index": 23,
+   "key": "code-pulse:t23-sandbox-image",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Sandbox Dockerfile pinned by digest and hashed tool lock (needs a shell)",
+   "xdeps": []
+  },
+  "code-pulse:t24-incontainer-runner": {
+   "commit": "b29e5367cbb0eb88bca9f70f2971415209952c97",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t23-sandbox-image"
+   ],
+   "files": [
+    "necro_sandbox/run.py",
+    "services/sandbox/necro_sandbox/__init__.py",
+    "services/sandbox/tests/test_run_records.py"
+   ],
+   "id": "t24-incontainer-runner",
+   "index": 24,
+   "key": "code-pulse:t24-incontainer-runner",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "In-container runner: papermill execution and records",
+   "xdeps": []
+  },
+  "code-pulse:t25-dataserver": {
+   "commit": "2436eb3fd92f070e1e4a701cc907c3d1f8755197",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t24-incontainer-runner"
+   ],
+   "files": [
+    "services/sandbox/necro_sandbox/dataserver.py",
+    "services/sandbox/tests/test_dataserver.py"
+   ],
+   "id": "t25-dataserver",
+   "index": 25,
+   "key": "code-pulse:t25-dataserver",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Loopback data server inside the sandbox",
+   "xdeps": []
+  },
+  "code-pulse:t26-datacert": {
+   "commit": "8ada39fc633413cd5b1d93f16175f40a0c74970d",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/datacert.py",
+    "services/worker/tests/test_code_pulse_datacert.py"
+   ],
+   "id": "t26-datacert",
+   "index": 26,
+   "key": "code-pulse:t26-datacert",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Per-run CA and leaf certificate",
+   "xdeps": []
+  },
+  "code-pulse:t27-checkpoint": {
+   "commit": "c1cf6426909d3b875f4272a23975596364cdff5e",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t24-incontainer-runner"
+   ],
+   "files": [
+    "services/sandbox/necro_sandbox/checkpoint.py",
+    "services/sandbox/tests/test_checkpoint.py"
+   ],
+   "id": "t27-checkpoint",
+   "index": 27,
+   "key": "code-pulse:t27-checkpoint",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Level-3 checkpoints in the sandbox",
+   "xdeps": []
+  },
+  "code-pulse:t28-sample": {
+   "commit": "9984d6fc51f6e48c5517efeed181f2cc0263acc1",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t01-types",
+    "code-pulse:t24-incontainer-runner"
+   ],
+   "files": [
+    "services/sandbox/necro_sandbox/sample_parquet.py",
+    "services/worker/src/necromancer_worker/code_pulse/sample.py",
+    "services/worker/tests/test_code_pulse_sample.py"
+   ],
+   "id": "t28-sample",
+   "index": 28,
+   "key": "code-pulse:t28-sample",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Level-1 row-limited samples",
+   "xdeps": []
+  },
+  "code-pulse:t29-sandbox-runner": {
+   "commit": "ee7a347c1597f3d461ac90b68c66b1bfeba4bac3",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t19-sandbox-engine",
+    "code-pulse:t05-secrets-mask",
+    "code-pulse:t24-incontainer-runner"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/sandbox/runner.py",
+    "services/worker/src/necromancer_worker/code_pulse/testing.py",
+    "services/worker/tests/test_code_pulse_sandbox_runner.py"
+   ],
+   "id": "t29-sandbox-runner",
+   "index": 29,
+   "key": "code-pulse:t29-sandbox-runner",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "SandboxRunner on top of ContainerEngine",
+   "xdeps": []
+  },
+  "code-pulse:t30-environment": {
+   "commit": "0f6f6c1c4b438c042580607872524eaaed0f6df5",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t29-sandbox-runner",
+    "code-pulse:t17-timemachine",
+    "code-pulse:t16-pyversion",
+    "code-pulse:t14-deps-files",
+    "code-pulse:t15-deps-imports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/environment.py",
+    "services/worker/tests/test_code_pulse_environment.py"
+   ],
+   "id": "t30-environment",
+   "index": 30,
+   "key": "code-pulse:t30-environment",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Install chain and environment cache",
+   "xdeps": []
+  },
+  "code-pulse:t31-datafetch": {
+   "commit": "9bde2bd56b9efc38257ee1b6f8b4aee3f087087d",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t02-ports",
+    "code-pulse:t05-secrets-mask"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/datafetch.py",
+    "services/worker/tests/test_code_pulse_datafetch.py"
+   ],
+   "id": "t31-datafetch",
+   "index": 31,
+   "key": "code-pulse:t31-datafetch",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Data pre-download in the worker",
+   "xdeps": []
+  },
+  "code-pulse:t32-celldeps": {
+   "commit": "41e77d14527b33b59abd79a35a6242a1c10a310f",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t10-static-scan"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/celldeps.py",
+    "services/worker/tests/test_code_pulse_celldeps.py"
+   ],
+   "id": "t32-celldeps",
+   "index": 32,
+   "key": "code-pulse:t32-celldeps",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Cell def-use graph and level-2 closure",
+   "xdeps": []
+  },
+  "code-pulse:t33-levels": {
+   "commit": "2a6a3a9574ae61f8098bcee820aec9b71f53c6a4",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t29-sandbox-runner",
+    "code-pulse:t28-sample",
+    "code-pulse:t32-celldeps",
+    "code-pulse:t31-datafetch",
+    "code-pulse:t30-environment"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/levels.py",
+    "services/worker/tests/test_code_pulse_levels.py"
+   ],
+   "id": "t33-levels",
+   "index": 33,
+   "key": "code-pulse:t33-levels",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Level orchestration and achieved_level",
+   "xdeps": []
+  },
+  "code-pulse:t34-current-version": {
+   "commit": "c0c34408d9b13ba737e5a7f47c0be7afeca511b8",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t33-levels",
+    "code-pulse:t06-revision"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/current_version.py",
+    "services/worker/tests/test_code_pulse_current_version.py"
+   ],
+   "id": "t34-current-version",
+   "index": 34,
+   "key": "code-pulse:t34-current-version",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Current-version check at level 1",
+   "xdeps": []
+  },
+  "code-pulse:t35-repair-service": {
+   "commit": "d4940f55a9ee040d72d060780d234021546d4f63",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t33-levels"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/repair_service.py",
+    "services/worker/tests/test_code_pulse_repair_service.py"
+   ],
+   "id": "t35-repair-service",
+   "index": 35,
+   "key": "code-pulse:t35-repair-service",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Trial service for the repairer",
+   "xdeps": []
+  },
+  "code-pulse:t36-stage-cli": {
+   "commit": "91aa249fd265a96f72b31de83761831e2108ee8a",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t08-snapshot",
+    "code-pulse:t09-notebooks",
+    "code-pulse:t11-level0",
+    "code-pulse:t12-code-urls",
+    "code-pulse:t30-environment",
+    "code-pulse:t31-datafetch",
+    "code-pulse:t33-levels",
+    "code-pulse:t34-current-version"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/__main__.py",
+    "services/worker/src/necromancer_worker/code_pulse/stage.py",
+    "services/worker/tests/test_code_pulse_stage.py"
+   ],
+   "id": "t36-stage-cli",
+   "index": 36,
+   "key": "code-pulse:t36-stage-cli",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Stage functions and CLI",
+   "xdeps": []
+  },
+  "code-pulse:t37-cleanup": {
+   "commit": "1ebdc5a58b9daebe4bcd7037efdc646aa3c8d545",
+   "deletes_data": true,
+   "deps": [
+    "code-pulse:t02-ports",
+    "code-pulse:t30-environment"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/code_pulse/cleanup.py",
+    "services/worker/tests/test_code_pulse_cleanup.py"
+   ],
+   "id": "t37-cleanup",
+   "index": 37,
+   "key": "code-pulse:t37-cleanup",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Confidential cleanup (deletes data)",
+   "xdeps": []
+  },
+  "code-pulse:t38-compose": {
+   "commit": "ab582fd4da1f225b326217d4bb5d63cddddcfda0",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t21-gate-server",
+    "code-pulse:t22-egress-proxy",
+    "code-pulse:t23-sandbox-image"
+   ],
+   "files": [
+    "egress/necro_egress.py",
+    "services/worker/tests/test_code_pulse_compose.py"
+   ],
+   "id": "t38-compose",
+   "index": 38,
+   "key": "code-pulse:t38-compose",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Compose wiring: gate, egress, networks, volumes",
+   "xdeps": []
+  },
+  "code-pulse:t39-boundaries-docker": {
+   "commit": "f8bc8e94a061bb4e4f7ec71293a265c5b620cb32",
+   "deletes_data": false,
+   "deps": [
+    "code-pulse:t36-stage-cli",
+    "code-pulse:t38-compose",
+    "code-pulse:t25-dataserver",
+    "code-pulse:t26-datacert",
+    "code-pulse:t27-checkpoint"
+   ],
+   "files": [
+    "services/worker/tests/README.md",
+    "services/worker/tests/test_code_pulse_boundaries.py",
+    "services/worker/tests/test_code_pulse_docker_isolation.py"
+   ],
+   "id": "t39-boundaries-docker",
+   "index": 39,
+   "key": "code-pulse:t39-boundaries-docker",
+   "md_step": null,
+   "plan": "code-pulse",
+   "refs": [],
+   "state": "done",
+   "title": "Boundary tests, docker-marked integration tests and the CI docker job (edits .github/workflows/ci.yml, outside necro-builder's write scope)",
+   "xdeps": []
+  },
+  "link-pulse:rf01-intake-artifacts": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t26-boundaries"
+   ],
+   "files": [],
+   "id": "rf01-intake-artifacts",
+   "index": 27,
+   "key": "link-pulse:rf01-intake-artifacts",
+   "md_step": null,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "review-followup: skip uploaded submission code (necro-intake://) in link checks",
+   "xdeps": []
+  },
+  "link-pulse:rf02-sink-getter": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:rf01-intake-artifacts"
+   ],
+   "files": [],
+   "id": "rf02-sink-getter",
+   "index": 28,
+   "key": "link-pulse:rf02-sink-getter",
+   "md_step": null,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "review-followup: get the finding sink through registry.get_finding_sink(role)",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "link-pulse:t01-types": {
+   "base": "aef1e67a8c170b22e93f94b6bb2b2696b6125dc9",
+   "builder": "ce71d2454ebe076a",
+   "commit": "138261d404701ba4950256125f1286dd952c5243",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/__init__.py",
+    "services/worker/src/necromancer_worker/link_pulse/types.py",
+    "services/worker/tests/test_link_pulse_types.py"
+   ],
+   "id": "t01-types",
+   "index": 1,
+   "key": "link-pulse:t01-types",
+   "md_step": 1,
+   "plan": "link-pulse",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Types (tasks.md step 1)",
+   "xdeps": []
+  },
+  "link-pulse:t02-config": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "SHARED:env-example",
+    "services/worker/src/necromancer_worker/link_pulse/config.py",
+    "services/worker/tests/test_link_pulse_config.py"
+   ],
+   "id": "t02-config",
+   "index": 2,
+   "key": "link-pulse:t02-config",
+   "md_step": 2,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Settings (tasks.md step 2)",
+   "xdeps": []
+  },
+  "link-pulse:t03-classify": {
+   "builder": "4020c7c470ccbf56",
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/classify.py",
+    "services/worker/tests/test_link_pulse_classify.py"
+   ],
+   "id": "t03-classify",
+   "index": 3,
+   "key": "link-pulse:t03-classify",
+   "md_step": 3,
+   "plan": "link-pulse",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Classification (tasks.md step 3)",
+   "xdeps": []
+  },
+  "link-pulse:t04-addresses": {
+   "base": "c88adb2edb86cb2e276d3d36cf255d3c134a090b",
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/addresses.py",
+    "services/worker/tests/test_link_pulse_addresses.py"
+   ],
+   "id": "t04-addresses",
+   "index": 4,
+   "key": "link-pulse:t04-addresses",
+   "md_step": 4,
+   "plan": "link-pulse",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Address guard (tasks.md step 4)",
+   "xdeps": []
+  },
+  "link-pulse:t05-probe": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t02-config",
+    "link-pulse:t03-classify",
+    "link-pulse:t04-addresses"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/probe.py",
+    "services/worker/tests/test_link_pulse_probe.py",
+    "services/worker/tests/test_link_pulse_probe_retry.py"
+   ],
+   "id": "t05-probe",
+   "index": 5,
+   "key": "link-pulse:t05-probe",
+   "md_step": 5,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "HTTP probe (tasks.md step 5)",
+   "xdeps": []
+  },
+  "link-pulse:t06-special": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t05-probe"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/special.py",
+    "services/worker/tests/test_link_pulse_special.py"
+   ],
+   "id": "t06-special",
+   "index": 6,
+   "key": "link-pulse:t06-special",
+   "md_step": 6,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "GitHub and DOI rules (tasks.md step 6)",
+   "xdeps": []
+  },
+  "link-pulse:t07-sources": {
+   "builder": "d0e90475b976dca4",
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/fakes.py",
+    "services/worker/src/necromancer_worker/link_pulse/sources.py",
+    "services/worker/tests/test_link_pulse_sources.py"
+   ],
+   "id": "t07-sources",
+   "index": 7,
+   "key": "link-pulse:t07-sources",
+   "md_step": 7,
+   "plan": "link-pulse",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Archive Protocols and fakes (tasks.md step 7)",
+   "xdeps": []
+  },
+  "link-pulse:t08-applicability": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/applicability.py",
+    "services/worker/tests/test_link_pulse_applicability.py"
+   ],
+   "id": "t08-applicability",
+   "index": 8,
+   "key": "link-pulse:t08-applicability",
+   "md_step": 8,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Applicable sources, overall status, lost (tasks.md step 8)",
+   "xdeps": []
+  },
+  "link-pulse:t09-matching": {
+   "base": "ad2adf8aca93a0dfe9142c829f8b5f483971c530",
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t07-sources"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/matching.py",
+    "services/worker/tests/test_link_pulse_matching.py"
+   ],
+   "id": "t09-matching",
+   "index": 9,
+   "key": "link-pulse:t09-matching",
+   "md_step": 9,
+   "plan": "link-pulse",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Record matching (tasks.md step 9)",
+   "xdeps": []
+  },
+  "link-pulse:t10-figshare": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t07-sources",
+    "link-pulse:t02-config"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/figshare.py",
+    "services/worker/tests/test_link_pulse_figshare.py"
+   ],
+   "id": "t10-figshare",
+   "index": 10,
+   "key": "link-pulse:t10-figshare",
+   "md_step": 10,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "figshare client (tasks.md step 10)",
+   "xdeps": []
+  },
+  "link-pulse:t11-recovery-data": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t08-applicability",
+    "link-pulse:t09-matching",
+    "link-pulse:t10-figshare"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/recovery.py",
+    "services/worker/tests/test_link_pulse_recovery.py"
+   ],
+   "id": "t11-recovery-data",
+   "index": 11,
+   "key": "link-pulse:t11-recovery-data",
+   "md_step": 11,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Recovery search for data links (tasks.md step 11)",
+   "xdeps": []
+  },
+  "link-pulse:t12-recovery-code": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t11-recovery-data"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/recovery.py",
+    "services/worker/tests/test_link_pulse_recovery_code.py"
+   ],
+   "id": "t12-recovery-code",
+   "index": 12,
+   "key": "link-pulse:t12-recovery-code",
+   "md_step": 12,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Recovery for code and notebooks (tasks.md step 12)",
+   "xdeps": []
+  },
+  "link-pulse:t13-history": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/history.py",
+    "services/worker/tests/test_link_pulse_history.py"
+   ],
+   "id": "t13-history",
+   "index": 13,
+   "key": "link-pulse:t13-history",
+   "md_step": 13,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "History and transitions (tasks.md step 13)",
+   "xdeps": []
+  },
+  "link-pulse:t14-store-memory": {
+   "base": "65f8b1a6b7a0b7f5b24439b516dd65ec1569d453",
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/store.py",
+    "services/worker/tests/test_link_pulse_store.py"
+   ],
+   "id": "t14-store-memory",
+   "index": 14,
+   "key": "link-pulse:t14-store-memory",
+   "md_step": 14,
+   "plan": "link-pulse",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Store Protocol and in-memory store (tasks.md step 14)",
+   "xdeps": []
+  },
+  "link-pulse:t15-migration": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t14-store-memory"
+   ],
+   "files": [
+    "services/worker/tests/test_link_pulse_migration.py",
+    "supabase/migrations/20261204200000_link-pulse_link_checks.sql"
+   ],
+   "id": "t15-migration",
+   "index": 15,
+   "key": "link-pulse:t15-migration",
+   "md_step": 15,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Migration: link_checks (tasks.md step 15, adds a migration)",
+   "xdeps": []
+  },
+  "link-pulse:t16-artifacts": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/artifacts.py",
+    "services/worker/tests/test_link_pulse_artifacts.py"
+   ],
+   "id": "t16-artifacts",
+   "index": 16,
+   "key": "link-pulse:t16-artifacts",
+   "md_step": 16,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Artifact reader Protocol (tasks.md step 16)",
+   "xdeps": []
+  },
+  "link-pulse:t17-findings": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/findings.py",
+    "services/worker/tests/test_link_pulse_findings.py"
+   ],
+   "id": "t17-findings",
+   "index": 17,
+   "key": "link-pulse:t17-findings",
+   "md_step": 17,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Finding cards (tasks.md step 17)",
+   "xdeps": []
+  },
+  "link-pulse:t18-checker": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t06-special",
+    "link-pulse:t12-recovery-code",
+    "link-pulse:t13-history",
+    "link-pulse:t14-store-memory",
+    "link-pulse:t17-findings"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/checker.py",
+    "services/worker/tests/test_link_pulse_checker.py"
+   ],
+   "id": "t18-checker",
+   "index": 18,
+   "key": "link-pulse:t18-checker",
+   "md_step": 18,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "check_and_recover (tasks.md step 18)",
+   "xdeps": []
+  },
+  "link-pulse:t19-idempotency": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t18-checker"
+   ],
+   "files": [
+    "services/worker/tests/test_link_pulse_idempotency.py"
+   ],
+   "id": "t19-idempotency",
+   "index": 19,
+   "key": "link-pulse:t19-idempotency",
+   "md_step": 19,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Idempotency property (tasks.md step 19)",
+   "xdeps": []
+  },
+  "link-pulse:t20-stage": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t18-checker",
+    "link-pulse:t16-artifacts"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/stage.py",
+    "services/worker/tests/test_link_pulse_stage.py"
+   ],
+   "id": "t20-stage",
+   "index": 20,
+   "key": "link-pulse:t20-stage",
+   "md_step": 20,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Stage function (tasks.md step 20)",
+   "xdeps": []
+  },
+  "link-pulse:t21-code-pulse-port": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t20-stage"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/code_pulse_port.py",
+    "services/worker/tests/test_link_pulse_code_pulse_port.py"
+   ],
+   "id": "t21-code-pulse-port",
+   "index": 21,
+   "key": "link-pulse:t21-code-pulse-port",
+   "md_step": 21,
+   "plan": "link-pulse",
+   "refs": [
+    "code-pulse <- code_pulse/ports.py",
+    "code-pulse <- code_pulse/types.py"
+   ],
+   "state": "todo",
+   "title": "Code-pulse adapter (tasks.md step 21)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "link-pulse:t22-mcp-adapter": {
+   "base": "aec80da9a76de2753335ec52801740c2b5182f6b",
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t07-sources"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/mcp_adapter.py",
+    "services/worker/tests/test_link_pulse_mcp_adapter.py"
+   ],
+   "id": "t22-mcp-adapter",
+   "index": 22,
+   "key": "link-pulse:t22-mcp-adapter",
+   "md_step": 22,
+   "plan": "link-pulse",
+   "refs": [
+    "necromancer-mcp-1 <- necromancer_mcp"
+   ],
+   "slot": "7",
+   "state": "done",
+   "title": "necromancer-mcp archive adapter (tasks.md step 22)",
+   "xdeps": [
+    "necromancer-mcp-1"
+   ]
+  },
+  "link-pulse:t23-adapters": {
+   "deletes_data": true,
+   "deps": [
+    "link-pulse:t15-migration",
+    "link-pulse:t16-artifacts",
+    "link-pulse:t17-findings"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/link_pulse/adapters.py",
+    "services/worker/tests/test_link_pulse_adapters.py",
+    "services/worker/tests/test_link_pulse_store.py"
+   ],
+   "id": "t23-adapters",
+   "index": 23,
+   "key": "link-pulse:t23-adapters",
+   "md_step": 23,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Postgres adapters (tasks.md step 23, adds SQL that deletes data)",
+   "xdeps": [
+    "scheduler-events",
+    "necromancer-mcp-1"
+   ]
+  },
+  "link-pulse:t24-cleanup": {
+   "deletes_data": true,
+   "deps": [
+    "link-pulse:t23-adapters"
+   ],
+   "files": [
+    "necromancer_worker/scheduler/registry.py",
+    "services/worker/src/necromancer_worker/link_pulse/cleanup.py",
+    "services/worker/tests/test_link_pulse_cleanup.py"
+   ],
+   "id": "t24-cleanup",
+   "index": 24,
+   "key": "link-pulse:t24-cleanup",
+   "md_step": 24,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Confidential cleanup participant (tasks.md step 24, deletes data)",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "link-pulse:t25-wiring": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t21-code-pulse-port",
+    "link-pulse:t22-mcp-adapter",
+    "link-pulse:t24-cleanup"
+   ],
+   "files": [
+    "necromancer_worker/scheduler/registry.py",
+    "services/worker/src/necromancer_worker/link_pulse/__main__.py",
+    "services/worker/src/necromancer_worker/link_pulse/wiring.py",
+    "services/worker/tests/test_link_pulse_wiring.py"
+   ],
+   "id": "t25-wiring",
+   "index": 25,
+   "key": "link-pulse:t25-wiring",
+   "md_step": 25,
+   "plan": "link-pulse",
+   "refs": [],
+   "state": "todo",
+   "title": "Wiring and CLI (tasks.md step 25)",
+   "xdeps": [
+    "scheduler-events",
+    "necromancer-mcp-1",
+    "code-pulse"
+   ]
+  },
+  "link-pulse:t26-boundaries": {
+   "deletes_data": false,
+   "deps": [
+    "link-pulse:t25-wiring"
+   ],
+   "files": [
+    "services/worker/tests/test_link_pulse_boundaries.py"
+   ],
+   "id": "t26-boundaries",
+   "index": 26,
+   "key": "link-pulse:t26-boundaries",
+   "md_step": 26,
+   "plan": "link-pulse",
+   "refs": [
+    "necromancer-mcp-1 <- necromancer_mcp"
+   ],
+   "state": "todo",
+   "title": "Boundary tests (tasks.md step 26)",
+   "xdeps": [
+    "scheduler-events",
+    "necromancer-mcp-1",
+    "code-pulse"
+   ]
+  },
+  "necromancer-mcp-1:t01-project": {
+   "commit": "e998ef428668f6c5455330522b3ed216e19b3e7a",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "SHARED:deps",
+    "SHARED:env-example",
+    "packages/necromancer-mcp/src/necromancer_mcp/__init__.py",
+    "packages/necromancer-mcp/src/necromancer_mcp/py.typed",
+    "packages/necromancer-mcp/tests/test_project.py"
+   ],
+   "id": "t01-project",
+   "index": 1,
+   "key": "necromancer-mcp-1:t01-project",
+   "md_step": null,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Create the necromancer-mcp uv project with mcp and httpx pinned, and its lock",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t02-results": {
+   "commit": "ae95f382b7c36e89c4c5de8483b9259738da9978",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t01-project"
+   ],
+   "files": [
+    "SHARED:deps",
+    "packages/necromancer-mcp/src/necromancer_mcp/results.py",
+    "packages/necromancer-mcp/tests/test_results.py"
+   ],
+   "id": "t02-results",
+   "index": 2,
+   "key": "necromancer-mcp-1:t02-results",
+   "md_step": 2,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Result model (tasks.md step 2)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t03-validate": {
+   "commit": "a7954b5af335428d1f602d976aec0dcf14bb9d28",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t02-results"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/validate.py",
+    "packages/necromancer-mcp/tests/test_validate.py"
+   ],
+   "id": "t03-validate",
+   "index": 3,
+   "key": "necromancer-mcp-1:t03-validate",
+   "md_step": 3,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Input validators (tasks.md step 3)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t04-config": {
+   "commit": "3dc63547d8c00390e5255f15a5fd9f312758d71d",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t02-results"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/config.py",
+    "packages/necromancer-mcp/tests/test_config.py"
+   ],
+   "id": "t04-config",
+   "index": 4,
+   "key": "necromancer-mcp-1:t04-config",
+   "md_step": 4,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Settings (tasks.md step 4)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t05-classify": {
+   "commit": "23a67b3dab45b2a1c79c01ed81b5ee1a3c852224",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t02-results"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/transport.py",
+    "packages/necromancer-mcp/tests/test_transport_classify.py"
+   ],
+   "id": "t05-classify",
+   "index": 5,
+   "key": "necromancer-mcp-1:t05-classify",
+   "md_step": 5,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Response classification (tasks.md step 5)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t06-ratelimit": {
+   "commit": "b9eb4e9ae533551b568c79751ae40024f9adee0c",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t05-classify",
+    "necromancer-mcp-1:t04-config"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/transport.py",
+    "packages/necromancer-mcp/tests/test_transport_limits.py"
+   ],
+   "id": "t06-ratelimit",
+   "index": 6,
+   "key": "necromancer-mcp-1:t06-ratelimit",
+   "md_step": 6,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Rate limiter (tasks.md step 6)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t07-fetcher": {
+   "commit": "cb89ac86766f3c7f59609186ad0e2c4a69d453ba",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t06-ratelimit"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/transport.py",
+    "packages/necromancer-mcp/tests/test_transport_retry.py"
+   ],
+   "id": "t07-fetcher",
+   "index": 7,
+   "key": "necromancer-mcp-1:t07-fetcher",
+   "md_step": 7,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Fetcher: timeouts, backoff, downloads (tasks.md step 7)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t08-cache": {
+   "commit": "5fcc0e79f3f412c884882436eb52e471e8e05b6a",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t02-results",
+    "necromancer-mcp-1:t04-config"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/cache.py",
+    "packages/necromancer-mcp/tests/test_cache.py"
+   ],
+   "id": "t08-cache",
+   "index": 8,
+   "key": "necromancer-mcp-1:t08-cache",
+   "md_step": 8,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Result cache (tasks.md step 8)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t09-wayback": {
+   "commit": "4c9f073ae68f81a08bb702ae8a467f9f5f076e04",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t07-fetcher",
+    "necromancer-mcp-1:t08-cache",
+    "necromancer-mcp-1:t03-validate"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/wayback.py",
+    "packages/necromancer-mcp/tests/test_wayback.py"
+   ],
+   "id": "t09-wayback",
+   "index": 9,
+   "key": "necromancer-mcp-1:t09-wayback",
+   "md_step": 9,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Wayback client (tasks.md step 9)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t10-swh-origins": {
+   "commit": "b16cb5e8e8a39e61d758b11b7b56a4efd55bf1e2",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t07-fetcher",
+    "necromancer-mcp-1:t08-cache",
+    "necromancer-mcp-1:t03-validate"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/swh.py",
+    "packages/necromancer-mcp/tests/test_swh.py"
+   ],
+   "id": "t10-swh-origins",
+   "index": 10,
+   "key": "necromancer-mcp-1:t10-swh-origins",
+   "md_step": 10,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Software Heritage origins, visits, snapshots (tasks.md step 10)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t11-swh-vault": {
+   "commit": "5295f63d4dce26488a22f3739f84f0905ed6b560",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t10-swh-origins"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/swh.py",
+    "packages/necromancer-mcp/tests/test_swh_vault.py"
+   ],
+   "id": "t11-swh-vault",
+   "index": 11,
+   "key": "necromancer-mcp-1:t11-swh-vault",
+   "md_step": 11,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Software Heritage path lookup and Vault download (tasks.md step 11)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t12-zenodo": {
+   "commit": "cc30f66c2c52e8bde5407e3e1e8726bcfe7de8e2",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t07-fetcher",
+    "necromancer-mcp-1:t08-cache",
+    "necromancer-mcp-1:t03-validate"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/zenodo.py",
+    "packages/necromancer-mcp/tests/test_zenodo.py"
+   ],
+   "id": "t12-zenodo",
+   "index": 12,
+   "key": "necromancer-mcp-1:t12-zenodo",
+   "md_step": 12,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Zenodo client (tasks.md step 12)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t13-arxiv-metadata": {
+   "commit": "c05184c93b97d8bc6975b7f08d8efd9599da1943",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t07-fetcher",
+    "necromancer-mcp-1:t08-cache",
+    "necromancer-mcp-1:t03-validate"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/arxiv.py",
+    "packages/necromancer-mcp/tests/test_arxiv.py"
+   ],
+   "id": "t13-arxiv-metadata",
+   "index": 13,
+   "key": "necromancer-mcp-1:t13-arxiv-metadata",
+   "md_step": 13,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "arXiv metadata (tasks.md step 13)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t14-arxiv-download": {
+   "commit": "3d4d412f6debefd73dc48551b8a874a24dac7eb1",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t13-arxiv-metadata"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/arxiv.py",
+    "packages/necromancer-mcp/tests/test_arxiv_download.py"
+   ],
+   "id": "t14-arxiv-download",
+   "index": 14,
+   "key": "necromancer-mcp-1:t14-arxiv-download",
+   "md_step": 14,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "arXiv downloads (tasks.md step 14)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t15-openalex-entities": {
+   "commit": "c19e6efbef780626e1ff48b03499eb21fb59a556",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t07-fetcher",
+    "necromancer-mcp-1:t08-cache",
+    "necromancer-mcp-1:t03-validate"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/openalex.py",
+    "packages/necromancer-mcp/tests/test_openalex.py"
+   ],
+   "id": "t15-openalex-entities",
+   "index": 15,
+   "key": "necromancer-mcp-1:t15-openalex-entities",
+   "md_step": 15,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "OpenAlex works, authors, institutions (tasks.md step 15)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t16-openalex-search": {
+   "commit": "aa2a4fce35a3a18a27a670e23e4696e0f1209f74",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t15-openalex-entities"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/openalex.py",
+    "packages/necromancer-mcp/tests/test_openalex_search.py"
+   ],
+   "id": "t16-openalex-search",
+   "index": 16,
+   "key": "necromancer-mcp-1:t16-openalex-search",
+   "md_step": 16,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "OpenAlex paging and searches (tasks.md step 16)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t17-client": {
+   "commit": "fadef89f0b29d40242e4b47c5222aea68c99c214",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t09-wayback",
+    "necromancer-mcp-1:t11-swh-vault",
+    "necromancer-mcp-1:t12-zenodo",
+    "necromancer-mcp-1:t14-arxiv-download",
+    "necromancer-mcp-1:t16-openalex-search"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/__init__.py",
+    "packages/necromancer-mcp/src/necromancer_mcp/client.py",
+    "packages/necromancer-mcp/tests/test_client.py",
+    "packages/necromancer-mcp/tests/test_no_false_not_found.py"
+   ],
+   "id": "t17-client",
+   "index": 17,
+   "key": "necromancer-mcp-1:t17-client",
+   "md_step": 17,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Facade client (tasks.md step 17)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t18-server": {
+   "commit": "9608637f88a7a7f5c7138a0c9f77932c7246fcca",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t17-client"
+   ],
+   "files": [
+    "packages/necromancer-mcp/src/necromancer_mcp/__main__.py",
+    "packages/necromancer-mcp/src/necromancer_mcp/server.py",
+    "packages/necromancer-mcp/tests/test_server.py"
+   ],
+   "id": "t18-server",
+   "index": 18,
+   "key": "necromancer-mcp-1:t18-server",
+   "md_step": 18,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "MCP server tools (tasks.md step 18)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t19-server-stdio": {
+   "commit": "8314ca465ca57560807a022955198cd3e5482010",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t18-server"
+   ],
+   "files": [
+    "packages/necromancer-mcp/tests/test_server_stdio.py"
+   ],
+   "id": "t19-server-stdio",
+   "index": 19,
+   "key": "necromancer-mcp-1:t19-server-stdio",
+   "md_step": 19,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "MCP server over stdio (tasks.md step 19)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t20-readonly-secrets": {
+   "commit": "cbc3fd96c71d5d0db9e3c32ab114a7c7e7c0ad19",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t18-server"
+   ],
+   "files": [
+    "packages/necromancer-mcp/tests/test_read_only.py",
+    "packages/necromancer-mcp/tests/test_secrets.py"
+   ],
+   "id": "t20-readonly-secrets",
+   "index": 20,
+   "key": "necromancer-mcp-1:t20-readonly-secrets",
+   "md_step": 20,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Read-only and secrets (tasks.md step 20)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t21-boundaries": {
+   "commit": "878ae7209caf16f1d9dca00818d1eaa17b32d4ec",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t19-server-stdio",
+    "necromancer-mcp-1:t20-readonly-secrets"
+   ],
+   "files": [
+    "packages/necromancer-mcp/tests/test_boundaries.py"
+   ],
+   "id": "t21-boundaries",
+   "index": 21,
+   "key": "necromancer-mcp-1:t21-boundaries",
+   "md_step": 21,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Boundary test (tasks.md step 21)",
+   "xdeps": []
+  },
+  "necromancer-mcp-1:t22-worker-dependency": {
+   "commit": "e74a74e0c98b6cb434a3385e960986100ea900a5",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-1:t21-boundaries"
+   ],
+   "files": [
+    "SHARED:deps",
+    "services/worker/src/necromancer_worker/mcp_sources/__init__.py",
+    "services/worker/tests/test_core_image.py",
+    "services/worker/tests/test_mcp_sources_import.py"
+   ],
+   "id": "t22-worker-dependency",
+   "index": 22,
+   "key": "necromancer-mcp-1:t22-worker-dependency",
+   "md_step": null,
+   "plan": "necromancer-mcp-1",
+   "refs": [],
+   "state": "done",
+   "title": "Make necromancer-mcp a locked path dependency of the worker",
+   "xdeps": []
+  },
+  "necromancer-mcp-2:t23-worker-adapter": {
+   "base": "47cd2008b114c6d0f12c7afb99c350bdaa1f5fb8",
+   "builder": "d06e51423c53dc72",
+   "commit": "",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "necromancer_worker/resolver/sources.py",
+    "services/worker/src/necromancer_worker/mcp_sources/resolver.py",
+    "services/worker/tests/test_mcp_sources_resolver.py"
+   ],
+   "id": "t23-worker-adapter",
+   "index": 1,
+   "key": "necromancer-mcp-2:t23-worker-adapter",
+   "md_step": 23,
+   "plan": "necromancer-mcp-2",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Worker adapter for the resolver's sources (tasks.md step 23)",
+   "xdeps": []
+  },
+  "necromancer-mcp-2:t24-worker-boundaries": {
+   "base": "702ef2255869b06f4a4ef652f0662dce12abc26f",
+   "commit": "",
+   "deletes_data": false,
+   "deps": [
+    "necromancer-mcp-2:t23-worker-adapter"
+   ],
+   "files": [
+    "services/worker/tests/test_mcp_sources_boundaries.py"
+   ],
+   "id": "t24-worker-boundaries",
+   "index": 2,
+   "key": "necromancer-mcp-2:t24-worker-boundaries",
+   "md_step": 24,
+   "plan": "necromancer-mcp-2",
+   "refs": [
+    "link-pulse <- necromancer_worker.link_pulse",
+    "necromancer-mcp-1 <- necromancer_worker.mcp_sources",
+    "scheduler-events <- necromancer_worker.scheduler"
+   ],
+   "slot": "6",
+   "state": "done",
+   "title": "Worker adapter boundary test (tasks.md step 24)",
+   "xdeps": []
+  },
+  "repair-loop-1:fx06-tool-calls": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t29-agent"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/openai_provider.py",
+    "services/worker/tests/test_model_openai_provider.py"
+   ],
+   "id": "fx06-tool-calls",
+   "index": 99,
+   "key": "repair-loop-1:fx06-tool-calls",
+   "md_step": "",
+   "plan": "repair-loop-1",
+   "prompt": "",
+   "refs": [],
+   "slot": "5",
+   "state": "running",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "repair-loop-1:t01-deps": {
+   "commit": "436c93f685da5b4e9d3b1dc0e50244db10e38ad0",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "SHARED:deps",
+    "SHARED:env-example",
+    "services/worker/tests/test_model_dependencies.py"
+   ],
+   "id": "t01-deps",
+   "index": 1,
+   "key": "repair-loop-1:t01-deps",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "done",
+   "title": "Add openai, jsonschema, libcst with exact pins and the lock (needs a shell)",
+   "xdeps": []
+  },
+  "repair-loop-1:t02-model-types": {
+   "commit": "30dd4f3e92f7de68f2fa79643f930951dcd3e5b0",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t01-deps"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/__init__.py",
+    "services/worker/src/necromancer_worker/model/settings.py",
+    "services/worker/src/necromancer_worker/model/types.py",
+    "services/worker/tests/test_model_settings.py"
+   ],
+   "id": "t02-model-types",
+   "index": 2,
+   "key": "repair-loop-1:t02-model-types",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "done",
+   "title": "Model types and settings",
+   "xdeps": []
+  },
+  "repair-loop-1:t03-model-keys": {
+   "commit": "106313c6bfbcae3983fde68030ed7e1a61e7fc1a",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t02-model-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/keys.py",
+    "services/worker/tests/test_model_keys.py"
+   ],
+   "id": "t03-model-keys",
+   "index": 3,
+   "key": "repair-loop-1:t03-model-keys",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "done",
+   "title": "Key selection by the confidential flag",
+   "xdeps": []
+  },
+  "repair-loop-1:t04-model-ports": {
+   "base": "106313c6bfbcae3983fde68030ed7e1a61e7fc1a",
+   "builder": "5cb7e661967f70b2",
+   "commit": "5838f26c34662a9e53a3001916fda06a33ee8312",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t02-model-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/ports.py",
+    "services/worker/src/necromancer_worker/model/testing.py",
+    "services/worker/tests/test_model_testing.py"
+   ],
+   "id": "t04-model-ports",
+   "index": 4,
+   "key": "repair-loop-1:t04-model-ports",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Model ports and fakes",
+   "xdeps": []
+  },
+  "repair-loop-1:t05-model-adapter": {
+   "base": "b0308fac5cd00c7b92471a25af5fcb543707cb6f",
+   "builder": "8be6bed2af644b81",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t03-model-keys",
+    "repair-loop-1:t04-model-ports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/adapter.py",
+    "services/worker/tests/test_model_adapter.py"
+   ],
+   "id": "t05-model-adapter",
+   "index": 5,
+   "key": "repair-loop-1:t05-model-adapter",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Model adapter: reserve, call, settle, account",
+   "xdeps": []
+  },
+  "repair-loop-1:t06-openai-provider": {
+   "builder": "0182aa78c4a20c87",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t04-model-ports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/openai_provider.py",
+    "services/worker/tests/test_model_openai_provider.py"
+   ],
+   "id": "t06-openai-provider",
+   "index": 6,
+   "key": "repair-loop-1:t06-openai-provider",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "OpenAI provider on the Responses API",
+   "xdeps": []
+  },
+  "repair-loop-1:t07-model-migration": {
+   "builder": "0a7e68ab40d6fdb9",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t02-model-types"
+   ],
+   "files": [
+    "services/worker/tests/test_model_migration.py",
+    "supabase/migrations/20261204040000_repair-loop_model_calls.sql"
+   ],
+   "id": "t07-model-migration",
+   "index": 7,
+   "key": "repair-loop-1:t07-model-migration",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Migration: engine.model_calls and engine.token_counters (adds a migration)",
+   "xdeps": []
+  },
+  "repair-loop-1:t08-model-pg-store": {
+   "base": "3379af0db6ecc6411f9965a59a4dd4c3e536bb09",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t04-model-ports",
+    "repair-loop-1:t07-model-migration"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/pg_store.py",
+    "services/worker/tests/test_model_pg_store.py"
+   ],
+   "id": "t08-model-pg-store",
+   "index": 8,
+   "key": "repair-loop-1:t08-model-pg-store",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Postgres ModelCallStore and TokenCounterStore",
+   "xdeps": []
+  },
+  "repair-loop-1:t09-model-facade": {
+   "base": "78d3dd6fe0065a511fc26efae729d99a3e18235b",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t05-model-adapter",
+    "repair-loop-1:t06-openai-provider",
+    "repair-loop-1:t08-model-pg-store"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/model/facade.py",
+    "services/worker/tests/test_model_facade.py"
+   ],
+   "id": "t09-model-facade",
+   "index": 9,
+   "key": "repair-loop-1:t09-model-facade",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Model facade complete_json / complete_text",
+   "xdeps": []
+  },
+  "repair-loop-1:t10-repair-types": {
+   "base": "106313c6bfbcae3983fde68030ed7e1a61e7fc1a",
+   "builder": "030f875c8dc2279c",
+   "commit": "b0308fac5cd00c7b92471a25af5fcb543707cb6f",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t01-deps"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/__init__.py",
+    "services/worker/src/necromancer_worker/repair/settings.py",
+    "services/worker/src/necromancer_worker/repair/types.py",
+    "services/worker/tests/test_repair_types.py"
+   ],
+   "id": "t10-repair-types",
+   "index": 10,
+   "key": "repair-loop-1:t10-repair-types",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Repair types and settings",
+   "xdeps": []
+  },
+  "repair-loop-1:t11-repair-ports": {
+   "base": "b0308fac5cd00c7b92471a25af5fcb543707cb6f",
+   "builder": "35dc18321856089b",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t10-repair-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/ports.py",
+    "services/worker/src/necromancer_worker/repair/testing.py",
+    "services/worker/tests/test_repair_testing.py"
+   ],
+   "id": "t11-repair-ports",
+   "index": 11,
+   "key": "repair-loop-1:t11-repair-ports",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Repair ports and fakes",
+   "xdeps": []
+  },
+  "repair-loop-1:t12-repair-migration": {
+   "base": "a0f0b681200957847fb060ac100b50c13f56b876",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t10-repair-types",
+    "repair-loop-1:t07-model-migration"
+   ],
+   "files": [
+    "services/worker/tests/test_repair_migration.py",
+    "supabase/migrations/20261204040100_repair-loop_repair_tables.sql"
+   ],
+   "id": "t12-repair-migration",
+   "index": 12,
+   "key": "repair-loop-1:t12-repair-migration",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Migration: repair tables in schema engine (adds a migration)",
+   "xdeps": []
+  },
+  "repair-loop-1:t13-repair-pg-store": {
+   "base": "76989408073fd287a732d9a53fd3a0946cecf733",
+   "deletes_data": true,
+   "deps": [
+    "repair-loop-1:t11-repair-ports",
+    "repair-loop-1:t12-repair-migration"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/pg_store.py",
+    "services/worker/tests/test_repair_pg_store.py"
+   ],
+   "id": "t13-repair-pg-store",
+   "index": 13,
+   "key": "repair-loop-1:t13-repair-pg-store",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Postgres RepairStore and RecipeStore (adds deletion SQL)",
+   "xdeps": []
+  },
+  "repair-loop-1:t14-signature": {
+   "base": "b0308fac5cd00c7b92471a25af5fcb543707cb6f",
+   "builder": "57cebf86631a4f81",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t10-repair-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/signature.py",
+    "services/worker/tests/test_repair_signature.py"
+   ],
+   "id": "t14-signature",
+   "index": 14,
+   "key": "repair-loop-1:t14-signature",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Error signature and normalisation",
+   "xdeps": []
+  },
+  "repair-loop-1:t15-recipe-schema": {
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "recipes/recipe.schema.json",
+    "scripts/tests/test_validate_recipe.py",
+    "scripts/validate_recipe.py"
+   ],
+   "id": "t15-recipe-schema",
+   "index": 15,
+   "key": "repair-loop-1:t15-recipe-schema",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "todo",
+   "title": "Recipe schema status values and validator folder rule (edits a CI and hook gate)",
+   "xdeps": []
+  },
+  "repair-loop-1:t16-recipes": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t11-repair-ports",
+    "repair-loop-1:t14-signature",
+    "repair-loop-1:t15-recipe-schema"
+   ],
+   "files": [
+    "recipes/recipe.schema.json",
+    "recipes_dir/*.yaml",
+    "services/worker/src/necromancer_worker/repair/recipes.py",
+    "services/worker/tests/test_repair_recipes.py"
+   ],
+   "id": "t16-recipes",
+   "index": 16,
+   "key": "repair-loop-1:t16-recipes",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "todo",
+   "title": "Recipe loader, lookup and matching",
+   "xdeps": []
+  },
+  "repair-loop-1:t17-rewrite": {
+   "base": "a0f0b681200957847fb060ac100b50c13f56b876",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t10-repair-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/rewrite.py",
+    "services/worker/tests/test_repair_rewrite.py"
+   ],
+   "id": "t17-rewrite",
+   "index": 17,
+   "key": "repair-loop-1:t17-rewrite",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Recipe rewrite with libcst",
+   "xdeps": []
+  },
+  "repair-loop-1:t18-shipped-recipes": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t16-recipes",
+    "repair-loop-1:t17-rewrite"
+   ],
+   "files": [
+    "recipes/colab-drive-mount.yaml",
+    "recipes/kaggle-input-path.yaml",
+    "recipes/recipe.schema.json",
+    "services/worker/tests/test_repair_shipped_recipes.py"
+   ],
+   "id": "t18-shipped-recipes",
+   "index": 18,
+   "key": "repair-loop-1:t18-shipped-recipes",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "todo",
+   "title": "Shipped platform recipes for Colab drive.mount and Kaggle input paths",
+   "xdeps": []
+  },
+  "repair-loop-1:t19-labeling": {
+   "builder": "e380c31ca25bae4e",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t11-repair-ports",
+    "repair-loop-1:t05-model-adapter"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/labeling.py",
+    "services/worker/src/necromancer_worker/repair/units.py",
+    "services/worker/tests/test_repair_labeling.py",
+    "services/worker/tests/test_repair_units.py"
+   ],
+   "id": "t19-labeling",
+   "index": 19,
+   "key": "repair-loop-1:t19-labeling",
+   "md_step": null,
+   "note": "rerun-on-plan-head-wrong-base-unpinned-deps",
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Cell and .py unit labeling with the small model",
+   "xdeps": []
+  },
+  "repair-loop-1:t20-working-copy": {
+   "base": "b0308fac5cd00c7b92471a25af5fcb543707cb6f",
+   "builder": "7152ade27b756bfe",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t10-repair-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/working_copy.py",
+    "services/worker/tests/test_repair_working_copy.py"
+   ],
+   "id": "t20-working-copy",
+   "index": 20,
+   "key": "repair-loop-1:t20-working-copy",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Working copy overlay and diffs",
+   "xdeps": []
+  },
+  "repair-loop-1:t21-protection": {
+   "base": "1dd4402eefe3d4810420b479a3efe52a645cbb50",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t19-labeling",
+    "repair-loop-1:t20-working-copy"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/protection.py",
+    "services/worker/tests/test_repair_protection.py"
+   ],
+   "id": "t21-protection",
+   "index": 21,
+   "key": "repair-loop-1:t21-protection",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Cell and .py unit protection",
+   "xdeps": []
+  },
+  "repair-loop-1:t22-guard": {
+   "base": "a84bfbf602cbc921c5af38468346569728595c1f",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t10-repair-types"
+   ],
+   "files": [
+    "SHARED:deps",
+    "services/worker/src/necromancer_worker/repair/guard.py",
+    "services/worker/tests/test_repair_guard.py"
+   ],
+   "id": "t22-guard",
+   "index": 22,
+   "key": "repair-loop-1:t22-guard",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Numeric-literal and operator guard",
+   "xdeps": []
+  },
+  "repair-loop-1:t23-breakage": {
+   "base": "3379af0db6ecc6411f9965a59a4dd4c3e536bb09",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t14-signature"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/breakage.py",
+    "services/worker/tests/test_repair_breakage.py"
+   ],
+   "id": "t23-breakage",
+   "index": 23,
+   "key": "repair-loop-1:t23-breakage",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Breakage classification",
+   "xdeps": []
+  },
+  "repair-loop-1:t24-rules-env": {
+   "base": "cc0653e53869e4fe92046e1cb7f50085672cae62",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t23-breakage",
+    "repair-loop-1:t11-repair-ports",
+    "repair-loop-1:t20-working-copy"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/rules_env.py",
+    "services/worker/tests/test_repair_rules_env.py"
+   ],
+   "id": "t24-rules-env",
+   "index": 24,
+   "key": "repair-loop-1:t24-rules-env",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Environment-only rules",
+   "xdeps": []
+  },
+  "repair-loop-1:t25-rules-code": {
+   "base": "85cfbcf69127a142d0acaf838c8363853ef991fe",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t23-breakage",
+    "repair-loop-1:t20-working-copy",
+    "repair-loop-1:t21-protection"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/rules_code.py",
+    "services/worker/tests/test_repair_rules_code.py"
+   ],
+   "id": "t25-rules-code",
+   "index": 25,
+   "key": "repair-loop-1:t25-rules-code",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Code rules: author path, platform, cell order, hardware hint",
+   "xdeps": []
+  },
+  "repair-loop-1:t26-rules-data": {
+   "base": "efd800d4fc8926dafc51cf84f781662b1b65df6f",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t23-breakage",
+    "repair-loop-1:t11-repair-ports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/rules_data.py",
+    "services/worker/tests/test_repair_rules_data.py"
+   ],
+   "id": "t26-rules-data",
+   "index": 26,
+   "key": "repair-loop-1:t26-rules-data",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Dead data link, discontinued service, lost data",
+   "xdeps": []
+  },
+  "repair-loop-1:t27-prompt": {
+   "base": "1dd4402eefe3d4810420b479a3efe52a645cbb50",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t11-repair-ports",
+    "repair-loop-1:t02-model-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/prompt.py",
+    "services/worker/tests/test_repair_prompt.py"
+   ],
+   "id": "t27-prompt",
+   "index": 27,
+   "key": "repair-loop-1:t27-prompt",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Repair agent prompt builder",
+   "xdeps": []
+  },
+  "repair-loop-1:t28-tools": {
+   "base": "ea5397f11fd8283eae0a8918888e54730e962650",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t21-protection",
+    "repair-loop-1:t22-guard",
+    "repair-loop-1:t11-repair-ports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/tools.py",
+    "services/worker/tests/test_repair_tools.py"
+   ],
+   "id": "t28-tools",
+   "index": 28,
+   "key": "repair-loop-1:t28-tools",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Two-tool allowlist",
+   "xdeps": []
+  },
+  "repair-loop-1:t29-agent": {
+   "base": "78d3dd6fe0065a511fc26efae729d99a3e18235b",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t27-prompt",
+    "repair-loop-1:t28-tools",
+    "repair-loop-1:t05-model-adapter"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/agent.py",
+    "services/worker/tests/test_repair_agent.py"
+   ],
+   "id": "t29-agent",
+   "index": 29,
+   "key": "repair-loop-1:t29-agent",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Repair agent round",
+   "xdeps": []
+  },
+  "repair-loop-1:t30-trial": {
+   "base": "0245a3c4e39bb8a03281ac427adf43b86b639ad4",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t20-working-copy",
+    "repair-loop-1:t21-protection",
+    "repair-loop-1:t22-guard",
+    "repair-loop-1:t11-repair-ports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/diagnosis.py",
+    "services/worker/src/necromancer_worker/repair/protection.py",
+    "services/worker/src/necromancer_worker/repair/trial.py",
+    "services/worker/tests/test_repair_diagnosis.py",
+    "services/worker/tests/test_repair_trial.py"
+   ],
+   "id": "t30-trial",
+   "index": 30,
+   "key": "repair-loop-1:t30-trial",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Single gate, trial, fix status and diagnosis",
+   "xdeps": []
+  },
+  "repair-loop-1:t31-loop": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t16-recipes",
+    "repair-loop-1:t18-shipped-recipes",
+    "repair-loop-1:t19-labeling",
+    "repair-loop-1:t24-rules-env",
+    "repair-loop-1:t25-rules-code",
+    "repair-loop-1:t26-rules-data",
+    "repair-loop-1:t29-agent",
+    "repair-loop-1:t30-trial"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/loop.py",
+    "services/worker/tests/test_repair_loop.py"
+   ],
+   "id": "t31-loop",
+   "index": 31,
+   "key": "repair-loop-1:t31-loop",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "todo",
+   "title": "Repair loop orchestration",
+   "xdeps": []
+  },
+  "repair-loop-1:t32-guard-env": {
+   "base": "10cdb32723c5a7bbe5cbe5c6c801b103ce62c83d",
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t10-repair-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/guard_env.py",
+    "services/worker/tests/test_repair_guard_env.py"
+   ],
+   "id": "t32-guard-env",
+   "index": 32,
+   "key": "repair-loop-1:t32-guard-env",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "slot": "6",
+   "state": "running",
+   "title": "Repair process environment guard",
+   "xdeps": []
+  },
+  "repair-loop-1:t33-stage": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t31-loop"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/stage.py",
+    "services/worker/tests/test_repair_stage.py"
+   ],
+   "id": "t33-stage",
+   "index": 33,
+   "key": "repair-loop-1:t33-stage",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "todo",
+   "title": "repairing stage function",
+   "xdeps": []
+  },
+  "repair-loop-1:t34-learning": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t16-recipes",
+    "repair-loop-1:t30-trial"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/learning.py",
+    "services/worker/tests/test_repair_learning.py"
+   ],
+   "id": "t34-learning",
+   "index": 34,
+   "key": "repair-loop-1:t34-learning",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "todo",
+   "title": "recipe_learning job handler",
+   "xdeps": []
+  },
+  "repair-loop-1:t35-export": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-1:t16-recipes",
+    "repair-loop-1:t13-repair-pg-store"
+   ],
+   "files": [
+    "recipes/*.yaml",
+    "recipes/recipe.schema.json",
+    "services/worker/src/necromancer_worker/repair/export.py",
+    "services/worker/src/necromancer_worker/repair/export_main.py",
+    "services/worker/tests/test_repair_export.py"
+   ],
+   "id": "t35-export",
+   "index": 35,
+   "key": "repair-loop-1:t35-export",
+   "md_step": null,
+   "plan": "repair-loop-1",
+   "refs": [],
+   "state": "todo",
+   "title": "Export command for proposed recipes",
+   "xdeps": []
+  },
+  "repair-loop-2:rf01-sink-getter": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-2:t39-wiring"
+   ],
+   "files": [
+    "services/worker/tests/test_repair_wiring.py"
+   ],
+   "id": "rf01-sink-getter",
+   "index": 5,
+   "key": "repair-loop-2:rf01-sink-getter",
+   "md_step": null,
+   "plan": "repair-loop-2",
+   "refs": [],
+   "state": "todo",
+   "title": "review-followup: get the finding sink through registry.get_finding_sink(role)",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "repair-loop-2:t36-cleanup": {
+   "deletes_data": true,
+   "deps": [],
+   "files": [
+    "necromancer_worker/scheduler/registry.py",
+    "services/worker/src/necromancer_worker/repair/cleanup.py",
+    "services/worker/tests/test_repair_cleanup.py"
+   ],
+   "id": "t36-cleanup",
+   "index": 1,
+   "key": "repair-loop-2:t36-cleanup",
+   "md_step": null,
+   "plan": "repair-loop-2",
+   "refs": [],
+   "state": "todo",
+   "title": "Confidential cleanup participant (deletes data)",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "repair-loop-2:t37-adapters-code-pulse": {
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/adapters.py",
+    "services/worker/tests/test_repair_adapters.py"
+   ],
+   "id": "t37-adapters-code-pulse",
+   "index": 2,
+   "key": "repair-loop-2:t37-adapters-code-pulse",
+   "md_step": null,
+   "plan": "repair-loop-2",
+   "refs": [
+    "code-pulse <- code_pulse/repair_service.py"
+   ],
+   "state": "todo",
+   "title": "Production adapters over code-pulse and the link checker",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "repair-loop-2:t38-adapters-external": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-2:t37-adapters-code-pulse"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/repair/adapters.py",
+    "services/worker/tests/test_repair_adapters_external.py"
+   ],
+   "id": "t38-adapters-external",
+   "index": 3,
+   "key": "repair-loop-2:t38-adapters-external",
+   "md_step": null,
+   "plan": "repair-loop-2",
+   "refs": [],
+   "state": "todo",
+   "title": "PyPI versions and finding sink adapters",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "repair-loop-2:t39-wiring": {
+   "deletes_data": false,
+   "deps": [
+    "repair-loop-2:t36-cleanup",
+    "repair-loop-2:t38-adapters-external"
+   ],
+   "files": [
+    "necromancer_worker/scheduler/registry.py",
+    "services/worker/src/necromancer_worker/model/keys.py",
+    "services/worker/src/necromancer_worker/model/openai_provider.py",
+    "services/worker/src/necromancer_worker/repair/__main__.py",
+    "services/worker/src/necromancer_worker/repair/adapters.py",
+    "services/worker/src/necromancer_worker/repair/learning_main.py",
+    "services/worker/src/necromancer_worker/repair/wiring.py",
+    "services/worker/tests/test_repair_boundaries.py",
+    "services/worker/tests/test_repair_roles.py",
+    "services/worker/tests/test_repair_wiring.py"
+   ],
+   "id": "t39-wiring",
+   "index": 4,
+   "key": "repair-loop-2:t39-wiring",
+   "md_step": null,
+   "plan": "repair-loop-2",
+   "refs": [],
+   "state": "todo",
+   "title": "Wiring, CLI entries and boundary tests (registers the confidential cleanup participant)",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "reports:rf01-registry-and-model": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t24-wiring"
+   ],
+   "files": [],
+   "id": "rf01-registry-and-model",
+   "index": 25,
+   "key": "reports:rf01-registry-and-model",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "review-followup: use scheduler-events' follow-up and sink API and repair-loop's text facade",
+   "xdeps": [
+    "scheduler-events",
+    "repair-loop-1"
+   ]
+  },
+  "reports:t01-deps": {
+   "base": "aef1e67a8c170b22e93f94b6bb2b2696b6125dc9",
+   "builder": "ac1ee02f1a4df708",
+   "commit": "451a0ad9c9e964d721ba836753323b80ee048b60",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "SHARED:deps",
+    "SHARED:env-example"
+   ],
+   "id": "t01-deps",
+   "index": 1,
+   "key": "reports:t01-deps",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Needs a shell: add reportlab, jsonschema, types-jsonschema.",
+   "xdeps": []
+  },
+  "reports:t02-types-labels": {
+   "base": "451a0ad9c9e964d721ba836753323b80ee048b60",
+   "builder": "da19c5a495cd61d7",
+   "commit": "2233fa06d6d9ebdc4572801e6c88948fd71203ca",
+   "deletes_data": false,
+   "deps": [
+    "reports:t01-deps"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/__init__.py",
+    "services/worker/src/necromancer_worker/reports/config.py",
+    "services/worker/src/necromancer_worker/reports/labels.py",
+    "services/worker/src/necromancer_worker/reports/types.py",
+    "services/worker/tests/test_reports_labels.py"
+   ],
+   "id": "t02-types-labels",
+   "index": 2,
+   "key": "reports:t02-types-labels",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Reports types, settings and labels.",
+   "xdeps": []
+  },
+  "reports:t03-ports-fakes": {
+   "base": "2233fa06d6d9ebdc4572801e6c88948fd71203ca",
+   "builder": "6ac7d4b900ad0f2e",
+   "deletes_data": false,
+   "deps": [
+    "reports:t02-types-labels"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/ports.py",
+    "services/worker/src/necromancer_worker/reports/testing.py",
+    "services/worker/tests/test_reports_testing.py"
+   ],
+   "id": "t03-ports-fakes",
+   "index": 3,
+   "key": "reports:t03-ports-fakes",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Reports ports and fakes.",
+   "xdeps": []
+  },
+  "reports:t04-schema": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t03-ports-fakes"
+   ],
+   "files": [
+    "SHARED:deps",
+    "services/worker/src/necromancer_worker/reports/schema.py",
+    "services/worker/src/necromancer_worker/reports/schema/report.schema.json",
+    "services/worker/tests/test_reports_schema.py"
+   ],
+   "id": "t04-schema",
+   "index": 4,
+   "key": "reports:t04-schema",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Report JSON Schema and validation.",
+   "xdeps": []
+  },
+  "reports:t05-findings": {
+   "base": "175c3a32a702f088cdf13b45eae902b95f065044",
+   "deletes_data": false,
+   "deps": [
+    "reports:t04-schema"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/findings.py",
+    "services/worker/tests/test_reports_findings.py"
+   ],
+   "id": "t05-findings",
+   "index": 5,
+   "key": "reports:t05-findings",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Finding card schema, priority and ordering.",
+   "xdeps": []
+  },
+  "reports:t06-masking": {
+   "base": "cdd70de6fc2b75625b930bc1043f6cc8424e986f",
+   "deletes_data": false,
+   "deps": [
+    "reports:t05-findings"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/masking.py",
+    "services/worker/tests/test_reports_masking.py"
+   ],
+   "id": "t06-masking",
+   "index": 6,
+   "key": "reports:t06-masking",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [
+    "code-pulse <- necromancer_worker.code_pulse"
+   ],
+   "slot": "6",
+   "state": "done",
+   "title": "Masking of every report output.",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "reports:t07-summary": {
+   "base": "cdd70de6fc2b75625b930bc1043f6cc8424e986f",
+   "deletes_data": false,
+   "deps": [
+    "reports:t06-masking"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/sections.py",
+    "services/worker/tests/test_reports_sections.py"
+   ],
+   "id": "t07-summary",
+   "index": 7,
+   "key": "reports:t07-summary",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Summary section.",
+   "xdeps": []
+  },
+  "reports:t08-env-links": {
+   "base": "be9f5eba9e669144c6a6a397a9bc03ecf008be41",
+   "deletes_data": false,
+   "deps": [
+    "reports:t07-summary"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/sections.py",
+    "services/worker/tests/test_reports_sections_env_links.py"
+   ],
+   "id": "t08-env-links",
+   "index": 8,
+   "key": "reports:t08-env-links",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Environment and Links sections.",
+   "xdeps": []
+  },
+  "reports:t09-results-datamissing": {
+   "base": "a7ebb40af04bffd35461d80514b6636563249a0c",
+   "deletes_data": false,
+   "deps": [
+    "reports:t08-env-links"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/sections.py",
+    "services/worker/tests/test_reports_data_missing.py"
+   ],
+   "id": "t09-results-datamissing",
+   "index": 9,
+   "key": "reports:t09-results-datamissing",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Result comparison section and data-missing guards.",
+   "xdeps": []
+  },
+  "reports:t10-diff": {
+   "base": "be9f5eba9e669144c6a6a397a9bc03ecf008be41",
+   "deletes_data": false,
+   "deps": [
+    "reports:t09-results-datamissing"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/diff.py",
+    "services/worker/tests/test_reports_diff.py"
+   ],
+   "id": "t10-diff",
+   "index": 10,
+   "key": "reports:t10-diff",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Report diff.",
+   "xdeps": []
+  },
+  "reports:t11-text": {
+   "base": "cbf84458a707a03347afb90e694bb61a6415c6d9",
+   "deletes_data": false,
+   "deps": [
+    "reports:t10-diff"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/text.py",
+    "services/worker/tests/test_reports_text.py"
+   ],
+   "id": "t11-text",
+   "index": 11,
+   "key": "reports:t11-text",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Guarded small-model text.",
+   "xdeps": []
+  },
+  "reports:t12-badge": {
+   "base": "ef6178287e6a63e244a37903b1f4d301ac8e46b2",
+   "deletes_data": false,
+   "deps": [
+    "reports:t11-text"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/badge.py",
+    "services/worker/tests/test_reports_badge.py"
+   ],
+   "id": "t12-badge",
+   "index": 12,
+   "key": "reports:t12-badge",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Badge data.",
+   "xdeps": []
+  },
+  "reports:t13-resurrection": {
+   "base": "cfdbf2060ed1812766e0b45110f8c882d7bfcf3f",
+   "deletes_data": false,
+   "deps": [
+    "reports:t12-badge"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/resurrection.py",
+    "services/worker/tests/test_reports_resurrection.py"
+   ],
+   "id": "t13-resurrection",
+   "index": 13,
+   "key": "reports:t13-resurrection",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Resurrection spec documents.",
+   "xdeps": []
+  },
+  "reports:t14-builder": {
+   "base": "f597157d7290ec2badb366e318b74851e3e29b5d",
+   "deletes_data": false,
+   "deps": [
+    "reports:t13-resurrection"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/builder.py",
+    "services/worker/tests/test_reports_builder.py"
+   ],
+   "id": "t14-builder",
+   "index": 14,
+   "key": "reports:t14-builder",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Pure report builder.",
+   "xdeps": []
+  },
+  "reports:t15-pdf": {
+   "base": "a6e0eb92284b4773dcbdebe475dcabaaa1b6853e",
+   "deletes_data": false,
+   "deps": [
+    "reports:t14-builder"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/pdf.py",
+    "services/worker/tests/test_reports_pdf.py"
+   ],
+   "id": "t15-pdf",
+   "index": 15,
+   "key": "reports:t15-pdf",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "2",
+   "state": "running",
+   "title": "PDF rendering with reportlab.",
+   "xdeps": []
+  },
+  "reports:t16-messages": {
+   "base": "0674694aaf2762fa1f54a6946cf12d4966188ee5",
+   "deletes_data": false,
+   "deps": [
+    "reports:t15-pdf"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/messages.py",
+    "services/worker/tests/test_reports_messages.py"
+   ],
+   "id": "t16-messages",
+   "index": 16,
+   "key": "reports:t16-messages",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "slot": "8",
+   "state": "running",
+   "title": "Notification message text and channel formats.",
+   "xdeps": []
+  },
+  "reports:t17-outbox": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t16-messages"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/outbox.py",
+    "services/worker/tests/test_reports_outbox.py"
+   ],
+   "id": "t17-outbox",
+   "index": 17,
+   "key": "reports:t17-outbox",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "Outbox lifecycle.",
+   "xdeps": []
+  },
+  "reports:t18-delivery": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t17-outbox"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/delivery.py",
+    "services/worker/tests/test_reports_delivery.py"
+   ],
+   "id": "t18-delivery",
+   "index": 18,
+   "key": "reports:t18-delivery",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "Delivery: Slack, Discord, Telegram senders and deliver().",
+   "xdeps": []
+  },
+  "reports:t19-migration-tables": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t18-delivery"
+   ],
+   "files": [
+    "services/worker/tests/test_reports_migration.py",
+    "supabase/migrations/20261205020000_reports_tables.sql"
+   ],
+   "id": "t19-migration-tables",
+   "index": 19,
+   "key": "reports:t19-migration-tables",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "New migration: reports tables, checks, triggers, policies, grants.",
+   "xdeps": [
+    "scheduler-events",
+    "verifier"
+   ]
+  },
+  "reports:t20-migration-paper-status": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t19-migration-tables"
+   ],
+   "files": [
+    "services/worker/tests/test_reports_paper_status.py",
+    "supabase/migrations/20261205020100_reports_paper_status.sql"
+   ],
+   "id": "t20-migration-paper-status",
+   "index": 20,
+   "key": "reports:t20-migration-paper-status",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "New migration: paper_status view.",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "reports:t21-stage": {
+   "deletes_data": true,
+   "deps": [
+    "reports:t20-migration-paper-status"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/stage.py",
+    "services/worker/tests/test_reports_confidential.py",
+    "services/worker/tests/test_reports_stage.py"
+   ],
+   "id": "t21-stage",
+   "index": 21,
+   "key": "reports:t21-stage",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "ATTENDED (deletes data): stage and job handlers incl. confidential cleanup.",
+   "xdeps": []
+  },
+  "reports:t22-pg-cli": {
+   "deletes_data": true,
+   "deps": [
+    "reports:t21-stage"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/__main__.py",
+    "services/worker/src/necromancer_worker/reports/pg_store.py",
+    "services/worker/tests/test_reports_boundaries.py",
+    "services/worker/tests/test_reports_pg_store.py"
+   ],
+   "id": "t22-pg-cli",
+   "index": 22,
+   "key": "reports:t22-pg-cli",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "ATTENDED (deletion SQL): Postgres stores, CLI and boundary tests.",
+   "xdeps": []
+  },
+  "reports:t23-finding-sink": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t22-pg-cli"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/finding_sink.py",
+    "services/worker/tests/test_reports_finding_sink.py"
+   ],
+   "id": "t23-finding-sink",
+   "index": 23,
+   "key": "reports:t23-finding-sink",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [],
+   "state": "todo",
+   "title": "Production finding sink.",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "reports:t24-wiring": {
+   "deletes_data": false,
+   "deps": [
+    "reports:t23-finding-sink"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/reports/adapters.py",
+    "services/worker/src/necromancer_worker/reports/wiring.py",
+    "services/worker/tests/test_reports_adapters.py",
+    "services/worker/tests/test_reports_wiring.py"
+   ],
+   "id": "t24-wiring",
+   "index": 24,
+   "key": "reports:t24-wiring",
+   "md_step": null,
+   "plan": "reports",
+   "refs": [
+    "repair-loop-1 <- necromancer_worker.model"
+   ],
+   "state": "todo",
+   "title": "Adapters and wiring (registers the deletion participant).",
+   "xdeps": [
+    "scheduler-events",
+    "repair-loop-1"
+   ]
+  },
+  "scheduler-events:fx03-engine-rls": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t12-pg-store"
+   ],
+   "files": [
+    "supabase/migrations/20261204100000_scheduler-events_queue.sql",
+    "services/worker/tests/test_scheduler_migration_queue.py",
+    "services/worker/tests/test_scheduler_pg_store.py"
+   ],
+   "id": "fx03-engine-rls",
+   "index": 99,
+   "key": "scheduler-events:fx03-engine-rls",
+   "md_step": "",
+   "plan": "scheduler-events",
+   "prompt": "",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "scheduler-events:fx07-after-rls": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t34-wiring-resolver"
+   ],
+   "files": [
+    "services/worker/tests/test_scheduler_adapters.py",
+    "services/worker/tests/test_scheduler_target_reader.py",
+    "services/worker/tests/test_scheduler_migration_queue.py",
+    "services/worker/src/necromancer_worker/scheduler/adapters/code_source.py",
+    "services/worker/src/necromancer_worker/mcp_sources/__init__.py"
+   ],
+   "id": "fx07-after-rls",
+   "index": 99,
+   "key": "scheduler-events:fx07-after-rls",
+   "md_step": "",
+   "plan": "scheduler-events",
+   "prompt": "",
+   "refs": [],
+   "slot": "4",
+   "state": "running",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "scheduler-events:rf01-intake-target": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t39-boundaries"
+   ],
+   "files": [],
+   "id": "rf01-intake-target",
+   "index": 40,
+   "key": "scheduler-events:rf01-intake-target",
+   "md_step": null,
+   "plan": "scheduler-events",
+   "refs": [],
+   "state": "todo",
+   "title": "review-followup: store submission targets the way web-panel's targets table requires",
+   "xdeps": []
+  },
+  "scheduler-events:rf02-sink-critical-cells": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:rf01-intake-target"
+   ],
+   "files": [
+    "adapters/critical_cells.py",
+    "services/worker/tests/test_scheduler_registry.py"
+   ],
+   "id": "rf02-sink-critical-cells",
+   "index": 41,
+   "key": "scheduler-events:rf02-sink-critical-cells",
+   "md_step": null,
+   "plan": "scheduler-events",
+   "refs": [],
+   "state": "todo",
+   "title": "review-followup: align CardSink and the critical-cell source with the other specs",
+   "xdeps": []
+  },
+  "scheduler-events:t01-types": {
+   "base": "aef1e67a8c170b22e93f94b6bb2b2696b6125dc9",
+   "builder": "58e0a1717818ccc2",
+   "commit": "c899ea895b4ffc1b4694f4a72153045a2ba4376e",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/__init__.py",
+    "services/worker/src/necromancer_worker/scheduler/types.py",
+    "services/worker/tests/test_scheduler_types.py"
+   ],
+   "id": "t01-types",
+   "index": 1,
+   "key": "scheduler-events:t01-types",
+   "md_step": 1,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Types and constants (tasks.md step 1)",
+   "xdeps": []
+  },
+  "scheduler-events:t02-config": {
+   "base": "c899ea895b4ffc1b4694f4a72153045a2ba4376e",
+   "builder": "e5d87162d43f4fe8",
+   "commit": "6ef37b8f7e3b641f369112beac04f022cee575df",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/config.py",
+    "services/worker/tests/test_scheduler_config.py"
+   ],
+   "id": "t02-config",
+   "index": 2,
+   "key": "scheduler-events:t02-config",
+   "md_step": 2,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Settings and config row (tasks.md step 2)",
+   "xdeps": []
+  },
+  "scheduler-events:t03-retry": {
+   "base": "c899ea895b4ffc1b4694f4a72153045a2ba4376e",
+   "builder": "b13c37a8efc4cf03",
+   "commit": "2ebcaa30f6e00b3d4fa86646cbb554a35d8ccb2d",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/retry.py",
+    "services/worker/tests/test_scheduler_retry.py"
+   ],
+   "id": "t03-retry",
+   "index": 3,
+   "key": "scheduler-events:t03-retry",
+   "md_step": 3,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Retry budget and backoff (tasks.md step 3)",
+   "xdeps": []
+  },
+  "scheduler-events:t04-statemachine": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t03-retry"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/statemachine.py",
+    "services/worker/tests/test_scheduler_statemachine.py"
+   ],
+   "id": "t04-statemachine",
+   "index": 4,
+   "key": "scheduler-events:t04-statemachine",
+   "md_step": 4,
+   "note": "merged-needs-lint-mypy-fix",
+   "note_tr": "lint ve tip hatalar\u0131 d\u00fczeltiliyor",
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "State machine (tasks.md step 4)",
+   "xdeps": []
+  },
+  "scheduler-events:t05-outcome": {
+   "base": "c899ea895b4ffc1b4694f4a72153045a2ba4376e",
+   "builder": "598d8cc720a08b3f",
+   "commit": "eaa0d885c8c98e3b210e18cd1dba7001ae4e577d",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/outcome.py",
+    "services/worker/tests/test_scheduler_outcome.py"
+   ],
+   "id": "t05-outcome",
+   "index": 5,
+   "key": "scheduler-events:t05-outcome",
+   "md_step": 5,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Outcome rule (tasks.md step 5)",
+   "xdeps": []
+  },
+  "scheduler-events:t06-claimability": {
+   "base": "6ef37b8f7e3b641f369112beac04f022cee575df",
+   "builder": "3eb851d9ec96a3ad",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t02-config"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/claimability.py",
+    "services/worker/tests/test_scheduler_claimability.py"
+   ],
+   "id": "t06-claimability",
+   "index": 6,
+   "key": "scheduler-events:t06-claimability",
+   "md_step": 6,
+   "note_tr": "merge-bekliyor",
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Claimability rules (tasks.md step 6)",
+   "xdeps": []
+  },
+  "scheduler-events:t07-levels": {
+   "base": "c899ea895b4ffc1b4694f4a72153045a2ba4376e",
+   "builder": "6886c311880c29cc",
+   "commit": "551d77062bd7d67bd44ac297604a59ad82a6232d",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/levels.py",
+    "services/worker/tests/test_scheduler_levels.py"
+   ],
+   "id": "t07-levels",
+   "index": 7,
+   "key": "scheduler-events:t07-levels",
+   "md_step": 7,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Level, caller and confidential rules (tasks.md step 7)",
+   "xdeps": []
+  },
+  "scheduler-events:t08-store-memory": {
+   "base": "cabb76dd5b2ad8f2280571ca72108ba08fcedc78",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t06-claimability",
+    "scheduler-events:t07-levels",
+    "scheduler-events:t04-statemachine"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/store.py",
+    "services/worker/tests/test_scheduler_store.py"
+   ],
+   "id": "t08-store-memory",
+   "index": 8,
+   "key": "scheduler-events:t08-store-memory",
+   "md_step": 8,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Store Protocol and in-memory store (tasks.md step 8)",
+   "xdeps": []
+  },
+  "scheduler-events:t09-migration-queue": {
+   "base": "b09ef61f62e5cfa10a28ec257f9a4b3a10e8f0e3",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t08-store-memory"
+   ],
+   "files": [
+    "services/worker/tests/test_scheduler_migration_queue.py",
+    "supabase/migrations/20261204100000_scheduler-events_queue.sql"
+   ],
+   "id": "t09-migration-queue",
+   "index": 9,
+   "key": "scheduler-events:t09-migration-queue",
+   "md_step": 9,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Migration: queue tables (tasks.md step 9, adds a migration)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "scheduler-events:t10-migration-functions": {
+   "base": "fc7f935f0e854f4efc11301323166b2ba9df6db7",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t09-migration-queue"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/claimability.py",
+    "services/worker/tests/test_scheduler_migration_functions.py",
+    "supabase/migrations/20261204100100_scheduler-events_queue_functions.sql"
+   ],
+   "id": "t10-migration-functions",
+   "index": 10,
+   "key": "scheduler-events:t10-migration-functions",
+   "md_step": 10,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Migration: queue functions (tasks.md step 10, adds a migration)",
+   "xdeps": []
+  },
+  "scheduler-events:t11-migration-enqueue": {
+   "base": "5e3e67cf61794f81fc2d7ca6a1dbe83efe50cd88",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t10-migration-functions"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/claimability.earliest",
+    "services/worker/src/necromancer_worker/scheduler/levels.py",
+    "services/worker/tests/test_scheduler_migration_enqueue.py",
+    "supabase/migrations/20261204100200_scheduler-events_enqueue.sql"
+   ],
+   "id": "t11-migration-enqueue",
+   "index": 11,
+   "key": "scheduler-events:t11-migration-enqueue",
+   "md_step": 11,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Migration: enqueue function (tasks.md step 11, adds a migration)",
+   "xdeps": []
+  },
+  "scheduler-events:t12-pg-store": {
+   "base": "cbb0eae7fff814aa65e68a6a69d38f98cafdf6ee",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t11-migration-enqueue"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/pg_store.py",
+    "services/worker/src/necromancer_worker/scheduler/queue.py",
+    "services/worker/tests/test_scheduler_pg_store.py",
+    "services/worker/tests/test_scheduler_store.py"
+   ],
+   "id": "t12-pg-store",
+   "index": 12,
+   "key": "scheduler-events:t12-pg-store",
+   "md_step": 12,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Queue client and Postgres store (tasks.md step 12)",
+   "xdeps": []
+  },
+  "scheduler-events:t13-claim-parity": {
+   "base": "0b8094e8750ea1c0f7c979e3a944553da2dd52c0",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t12-pg-store"
+   ],
+   "files": [
+    "services/worker/tests/test_scheduler_pg_claim.py"
+   ],
+   "id": "t13-claim-parity",
+   "index": 13,
+   "key": "scheduler-events:t13-claim-parity",
+   "md_step": 13,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "2",
+   "state": "done",
+   "title": "Claim parity and concurrency (tasks.md step 13)",
+   "xdeps": []
+  },
+  "scheduler-events:t14-enqueue": {
+   "base": "cbb0eae7fff814aa65e68a6a69d38f98cafdf6ee",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t12-pg-store"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/enqueue.py",
+    "services/worker/tests/test_scheduler_enqueue.py",
+    "services/worker/tests/test_scheduler_pg_enqueue.py"
+   ],
+   "id": "t14-enqueue",
+   "index": 14,
+   "key": "scheduler-events:t14-enqueue",
+   "md_step": 14,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Enqueue API (tasks.md step 14)",
+   "xdeps": []
+  },
+  "scheduler-events:t15-interpret": {
+   "base": "b09ef61f62e5cfa10a28ec257f9a4b3a10e8f0e3",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t04-statemachine"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/interpret.py",
+    "services/worker/tests/test_scheduler_interpret.py"
+   ],
+   "id": "t15-interpret",
+   "index": 15,
+   "key": "scheduler-events:t15-interpret",
+   "md_step": 15,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Stage result interpretation (tasks.md step 15)",
+   "xdeps": []
+  },
+  "scheduler-events:t16-registry": {
+   "base": "c899ea895b4ffc1b4694f4a72153045a2ba4376e",
+   "builder": "a976d02b27bf9111",
+   "commit": "d4fb2e7e1a358234badbb53e83cd3e618616cf85",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/registry.py",
+    "services/worker/src/necromancer_worker/scheduler/wiring/__init__.py",
+    "services/worker/tests/test_scheduler_registry.py"
+   ],
+   "id": "t16-registry",
+   "index": 16,
+   "key": "scheduler-events:t16-registry",
+   "md_step": 16,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Registry and wiring discovery (tasks.md step 16)",
+   "xdeps": []
+  },
+  "scheduler-events:t17-logs-costs": {
+   "base": "c899ea895b4ffc1b4694f4a72153045a2ba4376e",
+   "builder": "035abcc67d55de84",
+   "commit": "09cb148b27654da69cdb537fa4ca9dbafd545b9f",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t01-types"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/costs.py",
+    "services/worker/src/necromancer_worker/scheduler/logs.py",
+    "services/worker/tests/test_scheduler_costs.py",
+    "services/worker/tests/test_scheduler_logs.py"
+   ],
+   "id": "t17-logs-costs",
+   "index": 17,
+   "key": "scheduler-events:t17-logs-costs",
+   "md_step": 17,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Stage logs and cost (tasks.md step 17)",
+   "xdeps": []
+  },
+  "scheduler-events:t18-executor": {
+   "base": "b3aabc322cb41002d10958ec5bce5ab56bb7c133",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t08-store-memory",
+    "scheduler-events:t16-registry",
+    "scheduler-events:t17-logs-costs"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/executor.py",
+    "services/worker/tests/test_scheduler_executor.py"
+   ],
+   "id": "t18-executor",
+   "index": 18,
+   "key": "scheduler-events:t18-executor",
+   "md_step": 18,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Executor (tasks.md step 18)",
+   "xdeps": []
+  },
+  "scheduler-events:t19-router-core": {
+   "base": "4588135fe2adaba4b3045a3b214bc61bc56fc8f0",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t18-executor",
+    "scheduler-events:t15-interpret",
+    "scheduler-events:t05-outcome"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/router.py",
+    "services/worker/tests/test_scheduler_defer.py",
+    "services/worker/tests/test_scheduler_resume.py",
+    "services/worker/tests/test_scheduler_router.py"
+   ],
+   "id": "t19-router-core",
+   "index": 19,
+   "key": "scheduler-events:t19-router-core",
+   "md_step": 19,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Router: transitions, resume, deferral (tasks.md step 19)",
+   "xdeps": []
+  },
+  "scheduler-events:t20-router-outcome": {
+   "base": "32d44f96b9b4234d75fe0c8090badf6c5cf63b32",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t19-router-core"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/router.py",
+    "services/worker/tests/test_scheduler_check_failed.py"
+   ],
+   "id": "t20-router-outcome",
+   "index": 20,
+   "key": "scheduler-events:t20-router-outcome",
+   "md_step": 20,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Router: outcome, retries and check_failed (tasks.md step 20)",
+   "xdeps": []
+  },
+  "scheduler-events:t21-router-follow-up": {
+   "base": "3ed70be7ce10d10c0a46714087a319488fcffb59",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t20-router-outcome"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/router.py",
+    "services/worker/tests/test_scheduler_follow_up.py"
+   ],
+   "id": "t21-router-follow-up",
+   "index": 21,
+   "key": "scheduler-events:t21-router-follow-up",
+   "md_step": 21,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "done",
+   "title": "Router: run-derived jobs (tasks.md step 21)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "scheduler-events:t22-cleanup": {
+   "base": "fc7f935f0e854f4efc11301323166b2ba9df6db7",
+   "deletes_data": true,
+   "deps": [
+    "scheduler-events:t21-router-follow-up"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/cleanup.py",
+    "services/worker/tests/test_scheduler_cleanup.py"
+   ],
+   "id": "t22-cleanup",
+   "index": 22,
+   "key": "scheduler-events:t22-cleanup",
+   "md_step": 22,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Confidential cleanup (tasks.md step 22, adds code that deletes data)",
+   "xdeps": []
+  },
+  "scheduler-events:t23-schedules": {
+   "base": "32d44f96b9b4234d75fe0c8090badf6c5cf63b32",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t14-enqueue"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/schedules.py",
+    "services/worker/tests/test_scheduler_schedules.py"
+   ],
+   "id": "t23-schedules",
+   "index": 23,
+   "key": "scheduler-events:t23-schedules",
+   "md_step": 23,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Schedules, first due times and digest tick (tasks.md step 23)",
+   "xdeps": []
+  },
+  "scheduler-events:t24-catch-up": {
+   "base": "4e86d5a0ae8ff40319482af3a0b4035c3c3e4c03",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t23-schedules"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/schedules.py",
+    "services/worker/tests/test_scheduler_catch_up.py"
+   ],
+   "id": "t24-catch-up",
+   "index": 24,
+   "key": "scheduler-events:t24-catch-up",
+   "md_step": 24,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Missed-job catch-up (tasks.md step 24)",
+   "xdeps": []
+  },
+  "scheduler-events:t25-target-check": {
+   "base": "c8828fd6ed2aef18cd41ec69f3a632e53a7c2076",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t14-enqueue"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/target_check.py",
+    "services/worker/tests/test_scheduler_target_check.py"
+   ],
+   "id": "t25-target-check",
+   "index": 25,
+   "key": "scheduler-events:t25-target-check",
+   "md_step": 25,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Target check handler (tasks.md step 25)",
+   "xdeps": []
+  },
+  "scheduler-events:t26-clients": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t02-config"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/clients/__init__.py",
+    "services/worker/src/necromancer_worker/scheduler/clients/eol.py",
+    "services/worker/src/necromancer_worker/scheduler/clients/pypi.py",
+    "services/worker/tests/test_scheduler_clients.py"
+   ],
+   "id": "t26-clients",
+   "index": 26,
+   "key": "scheduler-events:t26-clients",
+   "md_step": 26,
+   "note": "merged-needs-lint-mypy-fix",
+   "note_tr": "lint ve tip hatalar\u0131 d\u00fczeltiliyor",
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "PyPI and end-of-life clients (tasks.md step 26)",
+   "xdeps": []
+  },
+  "scheduler-events:t27-ecosystem": {
+   "base": "56a01b5e0442a2b39f52422588fb24623811fdad",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t26-clients",
+    "scheduler-events:t14-enqueue"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/ecosystem.py",
+    "services/worker/tests/test_scheduler_ecosystem.py"
+   ],
+   "id": "t27-ecosystem",
+   "index": 27,
+   "key": "scheduler-events:t27-ecosystem",
+   "md_step": 27,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Ecosystem scan (tasks.md step 27)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "scheduler-events:t28-intake-signature": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t02-config"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/intake/__init__.py",
+    "services/worker/src/necromancer_worker/scheduler/intake/payload.py",
+    "services/worker/src/necromancer_worker/scheduler/intake/signature.py",
+    "services/worker/tests/test_scheduler_intake_signature.py"
+   ],
+   "id": "t28-intake-signature",
+   "index": 28,
+   "key": "scheduler-events:t28-intake-signature",
+   "md_step": 28,
+   "note": "merged-needs-lint-mypy-fix",
+   "note_tr": "lint ve tip hatalar\u0131 d\u00fczeltiliyor",
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Intake signature and payload (tasks.md step 28)",
+   "xdeps": []
+  },
+  "scheduler-events:t29-intake-service": {
+   "base": "56a01b5e0442a2b39f52422588fb24623811fdad",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t28-intake-signature",
+    "scheduler-events:t14-enqueue"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/intake/service.py",
+    "services/worker/tests/test_scheduler_intake.py"
+   ],
+   "id": "t29-intake-service",
+   "index": 29,
+   "key": "scheduler-events:t29-intake-service",
+   "md_step": 29,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Intake service (tasks.md step 29)",
+   "xdeps": []
+  },
+  "scheduler-events:t30-intake-http": {
+   "base": "9587a34ecc13becbc8662b9b0d113882377c6198",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t29-intake-service"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/intake/http.py",
+    "services/worker/tests/test_scheduler_intake_http.py"
+   ],
+   "id": "t30-intake-http",
+   "index": 30,
+   "key": "scheduler-events:t30-intake-http",
+   "md_step": 30,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Intake HTTP app (tasks.md step 30)",
+   "xdeps": []
+  },
+  "scheduler-events:t31-target-reader": {
+   "base": "4e86d5a0ae8ff40319482af3a0b4035c3c3e4c03",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t12-pg-store"
+   ],
+   "files": [
+    "necromancer_worker/resolver/targets.py",
+    "services/worker/src/necromancer_worker/scheduler/adapters/__init__.py",
+    "services/worker/src/necromancer_worker/scheduler/adapters/target_reader.py",
+    "services/worker/tests/test_scheduler_target_reader.py"
+   ],
+   "id": "t31-target-reader",
+   "index": 31,
+   "key": "scheduler-events:t31-target-reader",
+   "md_step": 31,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Postgres target reader (tasks.md step 31)",
+   "xdeps": []
+  },
+  "scheduler-events:t32-code-pulse-ports": {
+   "base": "4e86d5a0ae8ff40319482af3a0b4035c3c3e4c03",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t12-pg-store"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/adapters/critical_cells.py",
+    "services/worker/src/necromancer_worker/scheduler/adapters/paper_store.py",
+    "services/worker/src/necromancer_worker/scheduler/adapters/run_level_writer.py",
+    "services/worker/tests/test_scheduler_adapters.py"
+   ],
+   "id": "t32-code-pulse-ports",
+   "index": 32,
+   "key": "scheduler-events:t32-code-pulse-ports",
+   "md_step": 32,
+   "plan": "scheduler-events",
+   "refs": [
+    "code-pulse <- code_pulse/ports.py",
+    "code-pulse <- code_pulse/types.py"
+   ],
+   "slot": "4",
+   "state": "done",
+   "title": "Code-pulse ports: run level writer, paper store, critical cells (tasks.md step 32)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "scheduler-events:t33-code-source": {
+   "base": "cf641efbd6d0ebce990438c3a76babf26260aa0d",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t32-code-pulse-ports"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/resolver/adapters/*.py",
+    "services/worker/src/necromancer_worker/scheduler/adapters/code_source.py",
+    "services/worker/tests/test_scheduler_code_source.py"
+   ],
+   "id": "t33-code-source",
+   "index": 33,
+   "key": "scheduler-events:t33-code-source",
+   "md_step": 33,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Code-pulse port: code source (tasks.md step 33)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "scheduler-events:t34-wiring-resolver": {
+   "base": "f57d7ddf7e250c9be6433923185846bfce748fe1",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t31-target-reader",
+    "scheduler-events:t25-target-check",
+    "scheduler-events:t23-schedules",
+    "scheduler-events:t16-registry"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/wiring/resolver.py",
+    "services/worker/tests/test_scheduler_wiring_resolver.py"
+   ],
+   "id": "t34-wiring-resolver",
+   "index": 34,
+   "key": "scheduler-events:t34-wiring-resolver",
+   "md_step": 34,
+   "plan": "scheduler-events",
+   "refs": [
+    "necromancer-mcp-1 <- necromancer_worker.mcp_sources"
+   ],
+   "slot": "4",
+   "state": "done",
+   "title": "Resolver wiring (tasks.md step 34)",
+   "xdeps": []
+  },
+  "scheduler-events:t35-wiring-code-pulse": {
+   "base": "f082c31f08b6399ef526394b184e9e30df5ecf63",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t33-code-source",
+    "scheduler-events:t34-wiring-resolver"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/wiring/code_pulse.py",
+    "services/worker/tests/test_scheduler_wiring_code_pulse.py"
+   ],
+   "id": "t35-wiring-code-pulse",
+   "index": 35,
+   "key": "scheduler-events:t35-wiring-code-pulse",
+   "md_step": 35,
+   "plan": "scheduler-events",
+   "refs": [
+    "code-pulse <- code_pulse/stage.py"
+   ],
+   "slot": "3",
+   "state": "running",
+   "title": "Code-pulse wiring (tasks.md step 35)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "scheduler-events:t36-worker": {
+   "base": "dd7b5b8a7c546692fa9eee96fb089e22be120d70",
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t22-cleanup",
+    "scheduler-events:t24-catch-up",
+    "scheduler-events:t27-ecosystem"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/worker.py",
+    "services/worker/tests/test_scheduler_worker.py"
+   ],
+   "id": "t36-worker",
+   "index": 36,
+   "key": "scheduler-events:t36-worker",
+   "md_step": 36,
+   "plan": "scheduler-events",
+   "refs": [],
+   "slot": "1",
+   "state": "running",
+   "title": "Worker loop and heartbeats (tasks.md step 36)",
+   "xdeps": []
+  },
+  "scheduler-events:t37-cli-compose": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t36-worker",
+    "scheduler-events:t30-intake-http",
+    "scheduler-events:t35-wiring-code-pulse"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/__main__.py",
+    "services/worker/tests/test_scheduler_cli.py",
+    "services/worker/tests/test_scheduler_compose.py"
+   ],
+   "id": "t37-cli-compose",
+   "index": 37,
+   "key": "scheduler-events:t37-cli-compose",
+   "md_step": 37,
+   "plan": "scheduler-events",
+   "refs": [],
+   "state": "todo",
+   "title": "CLI and compose services per pool (tasks.md step 37, edits docker-compose.yml)",
+   "xdeps": []
+  },
+  "scheduler-events:t38-end-to-end": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t37-cli-compose"
+   ],
+   "files": [
+    "services/worker/tests/test_scheduler_end_to_end.py"
+   ],
+   "id": "t38-end-to-end",
+   "index": 38,
+   "key": "scheduler-events:t38-end-to-end",
+   "md_step": 38,
+   "plan": "scheduler-events",
+   "refs": [],
+   "state": "todo",
+   "title": "End-to-end with fakes (tasks.md step 38)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "scheduler-events:t39-boundaries": {
+   "deletes_data": false,
+   "deps": [
+    "scheduler-events:t38-end-to-end"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/scheduler/adapters/run_level_writer.py",
+    "services/worker/src/necromancer_worker/scheduler/cleanup.py",
+    "services/worker/src/necromancer_worker/scheduler/config.py",
+    "services/worker/src/necromancer_worker/scheduler/registry.py",
+    "services/worker/tests/test_scheduler_boundaries.py"
+   ],
+   "id": "t39-boundaries",
+   "index": 39,
+   "key": "scheduler-events:t39-boundaries",
+   "md_step": 39,
+   "plan": "scheduler-events",
+   "refs": [
+    "code-pulse <- necromancer_worker.code_pulse"
+   ],
+   "state": "todo",
+   "title": "Boundary tests (tasks.md step 39)",
+   "xdeps": [
+    "code-pulse"
+   ]
+  },
+  "verifier:fx01-rejected-fixes": {
+   "deletes_data": false,
+   "deps": [
+    "verifier:t16-stage"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/ports.py",
+    "services/worker/src/necromancer_worker/verifier/testing.py",
+    "services/worker/src/necromancer_worker/verifier/stage.py",
+    "services/worker/tests/test_verifier_stage.py"
+   ],
+   "id": "fx01-rejected-fixes",
+   "index": 99,
+   "key": "verifier:fx01-rejected-fixes",
+   "md_step": "",
+   "plan": "verifier",
+   "prompt": "",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "review fix",
+   "xdeps": []
+  },
+  "verifier:rf01-registry-api": {
+   "deletes_data": false,
+   "deps": [
+    "verifier:t21-cli-boundaries"
+   ],
+   "files": [
+    "T/test_verifier_wiring.py"
+   ],
+   "id": "rf01-registry-api",
+   "index": 22,
+   "key": "verifier:rf01-registry-api",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "state": "todo",
+   "title": "review-followup: register and read through scheduler-events' Registry API",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "verifier:t01-deps": {
+   "commit": "80bccd5338c3b62d3ecdcf48565446300c29ad0e",
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "SHARED:deps",
+    "SHARED:env-example"
+   ],
+   "id": "t01-deps",
+   "index": 1,
+   "key": "verifier:t01-deps",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "state": "done",
+   "title": "Needs a shell: add pillow and pypdfium2 to the worker.",
+   "xdeps": []
+  },
+  "verifier:t02-types-config": {
+   "commit": "8b84a087bba9d4960d2d1d2c5a24da8df0fd91fe",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t01-deps"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/__init__.py",
+    "services/worker/src/necromancer_worker/verifier/config.py",
+    "services/worker/src/necromancer_worker/verifier/types.py",
+    "services/worker/tests/test_verifier_config.py"
+   ],
+   "id": "t02-types-config",
+   "index": 2,
+   "key": "verifier:t02-types-config",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "state": "done",
+   "title": "Verifier types and settings.",
+   "xdeps": []
+  },
+  "verifier:t03-numbers-tolerance": {
+   "commit": "5822058fd106cd8b0e52a93bc77eeeb7dce9ccfa",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t02-types-config"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/numbers.py",
+    "services/worker/src/necromancer_worker/verifier/tolerance.py",
+    "services/worker/tests/test_verifier_numbers.py",
+    "services/worker/tests/test_verifier_tolerance.py"
+   ],
+   "id": "t03-numbers-tolerance",
+   "index": 3,
+   "key": "verifier:t03-numbers-tolerance",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "state": "done",
+   "title": "Number parsing, normalization and tolerances.",
+   "xdeps": []
+  },
+  "verifier:t04-ports-fakes": {
+   "base": "5822058fd106cd8b0e52a93bc77eeeb7dce9ccfa",
+   "builder": "75b5d09da0e81394",
+   "commit": "923756d82047d3ff8a7d80ce419cafaf241f1929",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t03-numbers-tolerance"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/ports.py",
+    "services/worker/src/necromancer_worker/verifier/testing.py",
+    "services/worker/tests/test_verifier_testing.py"
+   ],
+   "id": "t04-ports-fakes",
+   "index": 4,
+   "key": "verifier:t04-ports-fakes",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Verifier ports and in-memory fakes.",
+   "xdeps": []
+  },
+  "verifier:t05-papertext": {
+   "base": "923756d82047d3ff8a7d80ce419cafaf241f1929",
+   "builder": "93f08720a828e2e9",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t04-ports-fakes"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/papertext.py",
+    "services/worker/tests/test_verifier_papertext.py"
+   ],
+   "id": "t05-papertext",
+   "index": 5,
+   "key": "verifier:t05-papertext",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "Plain text and figure environments from arXiv source and PDF.",
+   "xdeps": []
+  },
+  "verifier:t06-extraction": {
+   "builder": "5c0a92eefbc570ce",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t05-papertext"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/extraction.py",
+    "services/worker/tests/test_verifier_extraction.py"
+   ],
+   "id": "t06-extraction",
+   "index": 6,
+   "key": "verifier:t06-extraction",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "3",
+   "state": "done",
+   "title": "Claim extraction through ModelPort.",
+   "xdeps": []
+  },
+  "verifier:t07-locators": {
+   "base": "f5ef1a7cec97433091d4ad955edc7a1e1134105d",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t06-extraction"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/locators.py",
+    "services/worker/tests/test_verifier_locators.py"
+   ],
+   "id": "t07-locators",
+   "index": 7,
+   "key": "verifier:t07-locators",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Output locators and reading the produced value.",
+   "xdeps": []
+  },
+  "verifier:t08-mapping-deterministic": {
+   "base": "f5ef1a7cec97433091d4ad955edc7a1e1134105d",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t07-locators"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/mapping.py",
+    "services/worker/tests/test_verifier_mapping.py"
+   ],
+   "id": "t08-mapping-deterministic",
+   "index": 8,
+   "key": "verifier:t08-mapping-deterministic",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Deterministic claim-to-cell mapping.",
+   "xdeps": []
+  },
+  "verifier:t09-mapping-fallback": {
+   "base": "b03c92afaeb92ec74795683b43338c8e18a30d9b",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t08-mapping-deterministic"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/mapping.py",
+    "services/worker/tests/test_verifier_mapping_llm.py"
+   ],
+   "id": "t09-mapping-fallback",
+   "index": 9,
+   "key": "verifier:t09-mapping-fallback",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "5",
+   "state": "done",
+   "title": "Mapping fallback through ModelPort and unmapped claims.",
+   "xdeps": []
+  },
+  "verifier:t10-critical": {
+   "base": "f5ef1a7cec97433091d4ad955edc7a1e1134105d",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t09-mapping-fallback"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/critical.py",
+    "services/worker/tests/test_verifier_critical.py"
+   ],
+   "id": "t10-critical",
+   "index": 10,
+   "key": "verifier:t10-critical",
+   "md_step": null,
+   "note_tr": "merge-bekliyor",
+   "plan": "verifier",
+   "refs": [],
+   "slot": "8",
+   "state": "done",
+   "title": "critical_cells record.",
+   "xdeps": []
+  },
+  "verifier:t11-compare": {
+   "base": "05ce686428e65d6d2c2c8e8e1cc6fbc1fe46002b",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t10-critical"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/compare.py",
+    "services/worker/tests/test_verifier_compare.py"
+   ],
+   "id": "t11-compare",
+   "index": 11,
+   "key": "verifier:t11-compare",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Numeric comparison by measurement.",
+   "xdeps": []
+  },
+  "verifier:t12-precedence-results": {
+   "base": "f3cc824f463e1799d89bcfc2e1274e7180f59f76",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t11-compare"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/precedence.py",
+    "services/worker/src/necromancer_worker/verifier/results.py",
+    "services/worker/tests/test_verifier_precedence.py",
+    "services/worker/tests/test_verifier_results.py"
+   ],
+   "id": "t12-precedence-results",
+   "index": 12,
+   "key": "verifier:t12-precedence-results",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "6",
+   "state": "done",
+   "title": "Verdict precedence and result rows.",
+   "xdeps": []
+  },
+  "verifier:t13-cheat": {
+   "base": "f3cc824f463e1799d89bcfc2e1274e7180f59f76",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t12-precedence-results"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/cheat.py",
+    "services/worker/tests/test_verifier_cheat.py"
+   ],
+   "id": "t13-cheat",
+   "index": 13,
+   "key": "verifier:t13-cheat",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "4",
+   "state": "done",
+   "title": "Cheat check over repair diffs.",
+   "xdeps": []
+  },
+  "verifier:t14-paper-figures": {
+   "base": "f3cc824f463e1799d89bcfc2e1274e7180f59f76",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t13-cheat"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/figures.py",
+    "services/worker/tests/test_verifier_figures.py"
+   ],
+   "id": "t14-paper-figures",
+   "index": 14,
+   "key": "verifier:t14-paper-figures",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Paper figure extraction.",
+   "xdeps": []
+  },
+  "verifier:t15-figure-qualitative": {
+   "base": "2fe41e00c810ddaf6fed5c35e93d3e1d29dfa2ea",
+   "deletes_data": false,
+   "deps": [
+    "verifier:t14-paper-figures"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/figures.py",
+    "services/worker/src/necromancer_worker/verifier/qualitative.py",
+    "services/worker/tests/test_verifier_figures_compare.py",
+    "services/worker/tests/test_verifier_qualitative.py"
+   ],
+   "id": "t15-figure-qualitative",
+   "index": 15,
+   "key": "verifier:t15-figure-qualitative",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "Figure comparison and qualitative assessment.",
+   "xdeps": []
+  },
+  "verifier:t16-stage": {
+   "base": "627a68494b3d2b097ed675d06643b1c64d74d870",
+   "deletes_data": true,
+   "deps": [
+    "verifier:t15-figure-qualitative"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/stage.py",
+    "services/worker/tests/test_verifier_cleanup.py",
+    "services/worker/tests/test_verifier_stage.py"
+   ],
+   "id": "t16-stage",
+   "index": 16,
+   "key": "verifier:t16-stage",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "slot": "7",
+   "state": "done",
+   "title": "ATTENDED, data deletion: stage functions claim_mapping, verifying, cleanup.",
+   "xdeps": []
+  },
+  "verifier:t17-migration": {
+   "deletes_data": false,
+   "deps": [
+    "verifier:t16-stage"
+   ],
+   "files": [
+    "services/worker/tests/test_verifier_migration.py",
+    "supabase/migrations/20261205010000_verifier_tables.sql"
+   ],
+   "id": "t17-migration",
+   "index": 17,
+   "key": "verifier:t17-migration",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "state": "todo",
+   "title": "New migration: verifier tables, constraints, grants, cleanup function.",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "verifier:t18-pg-store": {
+   "deletes_data": true,
+   "deps": [
+    "verifier:t17-migration"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/pg_store.py",
+    "services/worker/tests/test_verifier_pg_store.py"
+   ],
+   "id": "t18-pg-store",
+   "index": 18,
+   "key": "verifier:t18-pg-store",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "state": "todo",
+   "title": "ATTENDED, data deletion: Postgres VerifierStore.",
+   "xdeps": []
+  },
+  "verifier:t19-adapters": {
+   "deletes_data": false,
+   "deps": [
+    "verifier:t18-pg-store"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/adapters.py",
+    "services/worker/tests/test_verifier_adapters.py"
+   ],
+   "id": "t19-adapters",
+   "index": 19,
+   "key": "verifier:t19-adapters",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [
+    "repair-loop-1 <- necromancer_worker.model"
+   ],
+   "state": "todo",
+   "title": "Production adapters of the verifier's other-spec ports.",
+   "xdeps": [
+    "repair-loop-1",
+    "scheduler-events",
+    "code-pulse"
+   ]
+  },
+  "verifier:t20-wiring": {
+   "deletes_data": true,
+   "deps": [
+    "verifier:t19-adapters"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/wiring.py",
+    "services/worker/tests/test_verifier_wiring.py"
+   ],
+   "id": "t20-wiring",
+   "index": 20,
+   "key": "verifier:t20-wiring",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [],
+   "state": "todo",
+   "title": "Wires data deletion: verifier wiring for the scheduler registry.",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "verifier:t21-cli-boundaries": {
+   "deletes_data": false,
+   "deps": [
+    "verifier:t20-wiring"
+   ],
+   "files": [
+    "services/worker/src/necromancer_worker/verifier/__main__.py",
+    "services/worker/tests/test_verifier_boundaries.py",
+    "supabase/config.toml"
+   ],
+   "id": "t21-cli-boundaries",
+   "index": 21,
+   "key": "verifier:t21-cli-boundaries",
+   "md_step": null,
+   "plan": "verifier",
+   "refs": [
+    "code-pulse <- necromancer_worker.code_pulse",
+    "repair-loop-1 <- necromancer_worker.model",
+    "scheduler-events <- necromancer_worker.scheduler"
+   ],
+   "state": "todo",
+   "title": "CLI entry and boundary tests.",
+   "xdeps": [
+    "repair-loop-1",
+    "scheduler-events",
+    "code-pulse"
+   ]
+  },
+  "web-panel:t01-scaffold": {
+   "deletes_data": false,
+   "deps": [],
+   "files": [
+    "SHARED:deps",
+    "SHARED:env-example",
+    "apps/web/tests/e2e/global-setup.ts",
+    "supabase/config.toml",
+    "tests/unit/smoke.spec.ts"
+   ],
+   "id": "t01-scaffold",
+   "index": 1,
+   "key": "web-panel:t01-scaffold",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Needs a shell: add Supabase and Playwright dependencies, playwright.config.ts, supabase init.",
+   "xdeps": []
+  },
+  "web-panel:t02-theme": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t01-scaffold"
+   ],
+   "files": [
+    "apps/web/app/globals.css",
+    "apps/web/app/layout.tsx",
+    "apps/web/lib/labels.ts",
+    "apps/web/lib/motion.ts",
+    "apps/web/lib/types.ts",
+    "tests/unit/labels.spec.ts",
+    "tests/unit/tokens.spec.ts"
+   ],
+   "id": "t02-theme",
+   "index": 2,
+   "key": "web-panel:t02-theme",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Tests for the existing theme: tokens, contrast, label glyphs, motion tokens.",
+   "xdeps": []
+  },
+  "web-panel:t03-env-clients": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t02-theme"
+   ],
+   "files": [
+    "apps/web/lib/env.ts",
+    "apps/web/lib/supabase/admin.ts",
+    "apps/web/lib/supabase/browser.ts",
+    "apps/web/lib/supabase/server.ts",
+    "tests/unit/bundle-scan.spec.ts"
+   ],
+   "id": "t03-env-clients",
+   "index": 3,
+   "key": "web-panel:t03-env-clients",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Environment module and Supabase clients.",
+   "xdeps": []
+  },
+  "web-panel:t04-inputs": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t03-env-clients"
+   ],
+   "files": [
+    "apps/web/components/targets/detect-format.ts",
+    "apps/web/lib/inputs.ts",
+    "tests/unit/inputs.spec.ts"
+   ],
+   "id": "t04-inputs",
+   "index": 4,
+   "key": "web-panel:t04-inputs",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Target input classification, shared with the existing client-side detection.",
+   "xdeps": []
+  },
+  "web-panel:t05-e2e-harness-ci": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t04-inputs"
+   ],
+   "files": [
+    "apps/web/tests/e2e/fakes/orcid-server.ts",
+    "apps/web/tests/e2e/global-setup.ts",
+    "apps/web/tests/e2e/harness.spec.ts",
+    "apps/web/tests/e2e/helpers.ts",
+    "apps/web/tests/e2e/seed.ts"
+   ],
+   "id": "t05-e2e-harness-ci",
+   "index": 5,
+   "key": "web-panel:t05-e2e-harness-ci",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "E2e harness, fake ORCID server, web-e2e CI job.",
+   "xdeps": []
+  },
+  "web-panel:t06-migration-tables": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t05-e2e-harness-ci"
+   ],
+   "files": [
+    "apps/web/tests/e2e/schema.spec.ts",
+    "apps/web/tests/e2e/seed.ts",
+    "supabase/migrations/20261205030000_web-panel_tables.sql"
+   ],
+   "id": "t06-migration-tables",
+   "index": 6,
+   "key": "web-panel:t06-migration-tables",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "New migration: panel tables, triggers and base privileges.",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "web-panel:t07-migration-rls": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t06-migration-tables"
+   ],
+   "files": [
+    "apps/web/tests/e2e/rls-smoke.spec.ts",
+    "apps/web/tests/e2e/seed.ts",
+    "supabase/migrations/20261205030100_web-panel_rls.sql"
+   ],
+   "id": "t07-migration-rls",
+   "index": 7,
+   "key": "web-panel:t07-migration-rls",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "New migration: RLS policies, engine-role grants, Realtime publication.",
+   "xdeps": [
+    "scheduler-events",
+    "reports"
+   ]
+  },
+  "web-panel:t08-migration-public-api": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t07-migration-rls"
+   ],
+   "files": [
+    "apps/web/tests/e2e/public-views.spec.ts",
+    "apps/web/tests/e2e/seed.ts",
+    "supabase/migrations/20261205030200_web-panel_public_api.sql"
+   ],
+   "id": "t08-migration-public-api",
+   "index": 8,
+   "key": "web-panel:t08-migration-public-api",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "New migration: six public definer functions for anon, incl. public_counters().",
+   "xdeps": [
+    "scheduler-events",
+    "reports",
+    "code-pulse"
+   ]
+  },
+  "web-panel:t09-migration-removals": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t08-migration-public-api"
+   ],
+   "files": [
+    "apps/web/tests/e2e/removal-sql.spec.ts",
+    "supabase/migrations/20261205030300_web-panel_removals.sql"
+   ],
+   "id": "t09-migration-removals",
+   "index": 9,
+   "key": "web-panel:t09-migration-removals",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "New migration: removal_requests and request_removal.",
+   "xdeps": []
+  },
+  "web-panel:t10-sign-in": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t09-migration-removals"
+   ],
+   "files": [
+    "apps/web/app/auth/callback/route.ts",
+    "apps/web/app/auth/confirm/route.ts",
+    "apps/web/app/sign-in/page.tsx",
+    "apps/web/components/common/SiteHeader.tsx",
+    "apps/web/tests/e2e/sign-in.spec.ts"
+   ],
+   "id": "t10-sign-in",
+   "index": 10,
+   "key": "web-panel:t10-sign-in",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Sign-in page, OAuth callback and email link.",
+   "xdeps": []
+  },
+  "web-panel:t11-orcid-sign-in": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t10-sign-in"
+   ],
+   "files": [
+    "apps/web/app/auth/orcid/callback/route.ts",
+    "apps/web/app/auth/orcid/start/route.ts",
+    "apps/web/lib/orcid.ts",
+    "apps/web/tests/e2e/orcid-sign-in.spec.ts"
+   ],
+   "id": "t11-orcid-sign-in",
+   "index": 11,
+   "key": "web-panel:t11-orcid-sign-in",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "ORCID sign-in routes.",
+   "xdeps": []
+  },
+  "web-panel:t12-orcid-link": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t11-orcid-sign-in"
+   ],
+   "files": [
+    "apps/web/app/settings/account/page.tsx",
+    "apps/web/components/common/SpecimenFields.tsx",
+    "apps/web/tests/e2e/orcid-link.spec.ts"
+   ],
+   "id": "t12-orcid-link",
+   "index": 12,
+   "key": "web-panel:t12-orcid-link",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "ORCID linking in account settings.",
+   "xdeps": []
+  },
+  "web-panel:t13-enqueue": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t12-orcid-link"
+   ],
+   "files": [
+    "apps/web/components/common/QueuedNotice.tsx",
+    "apps/web/components/ui/alert.tsx",
+    "apps/web/lib/enqueue.ts",
+    "apps/web/tests/e2e/daily-limit.spec.ts",
+    "tests/unit/enqueue.spec.ts"
+   ],
+   "id": "t13-enqueue",
+   "index": 13,
+   "key": "web-panel:t13-enqueue",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Enqueue wrapper and queued notice.",
+   "xdeps": [
+    "scheduler-events"
+   ]
+  },
+  "web-panel:t14-add-paper-person": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t13-enqueue"
+   ],
+   "files": [
+    "apps/web/app/targets/page.tsx",
+    "apps/web/components/board/BoardTable.tsx",
+    "apps/web/components/common/EmptyState.tsx",
+    "apps/web/components/targets/AddTargetTabs.tsx",
+    "apps/web/components/ui/table.tsx",
+    "apps/web/lib/enqueue.ts",
+    "apps/web/lib/queries/targets.ts",
+    "apps/web/tests/e2e/add-target.spec.ts"
+   ],
+   "id": "t14-add-paper-person",
+   "index": 14,
+   "key": "web-panel:t14-add-paper-person",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Add target: wire the existing Paper and Person tabs.",
+   "xdeps": []
+  },
+  "web-panel:t15-institution-subunit": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t14-add-paper-person"
+   ],
+   "files": [
+    "apps/web/app/targets/[id]/approval/page.tsx",
+    "apps/web/components/common/SpecimenFields.tsx",
+    "apps/web/components/targets/AddTargetTabs.tsx",
+    "apps/web/components/targets/ApprovalScreen.tsx",
+    "apps/web/lib/queries/institutions.ts",
+    "apps/web/tests/e2e/subunit.spec.ts"
+   ],
+   "id": "t15-institution-subunit",
+   "index": 15,
+   "key": "web-panel:t15-institution-subunit",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Wire the Institution and Sub-unit tabs; new approval screen.",
+   "xdeps": []
+  },
+  "web-panel:t16-target-settings": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t15-institution-subunit"
+   ],
+   "files": [
+    "apps/web/app/targets/[id]/page.tsx",
+    "apps/web/components/status/FailedCheckNote.tsx",
+    "apps/web/components/targets/TargetSettingsForm.tsx",
+    "apps/web/lib/destinations.ts",
+    "apps/web/lib/queries/targets.ts",
+    "apps/web/lib/supabase/admin.ts",
+    "apps/web/tests/e2e/target-settings.spec.ts",
+    "tests/unit/destinations.spec.ts"
+   ],
+   "id": "t16-target-settings",
+   "index": 16,
+   "key": "web-panel:t16-target-settings",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Target settings on the existing register page: frequency, level requests, channel incl. None.",
+   "xdeps": []
+  },
+  "web-panel:t17-status-components": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t16-target-settings"
+   ],
+   "files": [
+    "apps/web/components/status/StatusBadge.tsx",
+    "apps/web/lib/labels.ts",
+    "apps/web/lib/queries/pulse.ts",
+    "apps/web/tests/e2e/status-components.spec.ts",
+    "tests/unit/pulse-points.spec.ts"
+   ],
+   "id": "t17-status-components",
+   "index": 17,
+   "key": "web-panel:t17-status-components",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Wire the existing status and pulse components to data.",
+   "xdeps": [
+    "reports"
+   ]
+  },
+  "web-panel:t18-board": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t17-status-components"
+   ],
+   "files": [
+    "apps/web/app/board/loading.tsx",
+    "apps/web/app/board/page.tsx",
+    "apps/web/app/explore/page.tsx",
+    "apps/web/components/board/BoardTable.tsx",
+    "apps/web/components/common/EmptyState.tsx",
+    "apps/web/components/status/PulseLine.tsx",
+    "apps/web/lib/queries/board.ts",
+    "apps/web/tests/e2e/board.spec.ts"
+   ],
+   "id": "t18-board",
+   "index": 18,
+   "key": "web-panel:t18-board",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Own pulse board with filters, on the existing board components.",
+   "xdeps": []
+  },
+  "web-panel:t19-landing-explore": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t18-board"
+   ],
+   "files": [
+    "apps/web/app/explore/page.tsx",
+    "apps/web/app/page.tsx",
+    "apps/web/components/board/BoardTable.tsx",
+    "apps/web/components/landing/LinkBox.tsx",
+    "apps/web/components/landing/LiveCounter.tsx",
+    "apps/web/lib/live.ts",
+    "apps/web/lib/queries/public-board.ts",
+    "apps/web/tests/e2e/landing.spec.ts",
+    "apps/web/tests/e2e/public-board.spec.ts"
+   ],
+   "id": "t19-landing-explore",
+   "index": 19,
+   "key": "web-panel:t19-landing-explore",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Landing page from existing components; public board and counters on real data.",
+   "xdeps": []
+  },
+  "web-panel:t20-public-page": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t19-landing-explore"
+   ],
+   "files": [
+    "apps/web/lib/queries/public-paper.ts",
+    "apps/web/tests/e2e/public-page.spec.ts"
+   ],
+   "id": "t20-public-page",
+   "index": 20,
+   "key": "web-panel:t20-public-page",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Public paper page: replace fixtures with public_paper.",
+   "xdeps": []
+  },
+  "web-panel:t21-removals": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t20-public-page"
+   ],
+   "files": [
+    "apps/web/app/operator/removals/page.tsx",
+    "apps/web/app/p/[paperId]/actions.ts",
+    "apps/web/components/common/EmptyState.tsx",
+    "apps/web/components/report/RemovalRequest.tsx",
+    "apps/web/components/ui/table.tsx",
+    "apps/web/lib/removal.ts",
+    "apps/web/tests/e2e/removal.spec.ts"
+   ],
+   "id": "t21-removals",
+   "index": 21,
+   "key": "web-panel:t21-removals",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Removal requests and operator review.",
+   "xdeps": []
+  },
+  "web-panel:t22-report-header-findings": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t21-removals"
+   ],
+   "files": [
+    "apps/web/app/reports/[reportId]/page.tsx",
+    "apps/web/components/common/SpecimenFields.tsx",
+    "apps/web/components/report/FindingCard.tsx",
+    "apps/web/components/status/StatusBadge.tsx",
+    "apps/web/lib/queries/report.ts",
+    "apps/web/tests/e2e/report.spec.ts"
+   ],
+   "id": "t22-report-header-findings",
+   "index": 22,
+   "key": "web-panel:t22-report-header-findings",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Report page header and finding cards from existing components.",
+   "xdeps": []
+  },
+  "web-panel:t23-report-sections": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t22-report-header-findings"
+   ],
+   "files": [
+    "apps/web/app/reports/[reportId]/page.tsx",
+    "apps/web/components/common/CopyButton.tsx",
+    "apps/web/components/report/ClaimTable.tsx",
+    "apps/web/lib/queries/report.ts",
+    "apps/web/tests/e2e/report-sections.spec.ts"
+   ],
+   "id": "t23-report-sections",
+   "index": 23,
+   "key": "web-panel:t23-report-sections",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Wire existing claim, environment, links and current-version components into the report page.",
+   "xdeps": []
+  },
+  "web-panel:t24-history-pdf-spec": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t23-report-sections"
+   ],
+   "files": [
+    "apps/web/app/papers/[paperId]/reports/page.tsx",
+    "apps/web/app/reports/[reportId]/pdf/route.ts",
+    "apps/web/app/reports/[reportId]/spec/page.tsx",
+    "apps/web/components/common/EmptyState.tsx",
+    "apps/web/components/status/StatusBadge.tsx",
+    "apps/web/components/ui/table.tsx",
+    "apps/web/lib/signed-urls.ts",
+    "apps/web/lib/supabase/admin.ts",
+    "apps/web/tests/e2e/report-history.spec.ts",
+    "tests/unit/signed-urls.spec.ts"
+   ],
+   "id": "t24-history-pdf-spec",
+   "index": 24,
+   "key": "web-panel:t24-history-pdf-spec",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Signed-URL module, report history, PDF route, resurrection spec page.",
+   "xdeps": []
+  },
+  "web-panel:t25-timeline": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t24-history-pdf-spec"
+   ],
+   "files": [
+    "apps/web/app/runs/[runId]/logs/[stageId]/route.ts",
+    "apps/web/app/runs/[runId]/page.tsx",
+    "apps/web/components/common/EmptyState.tsx",
+    "apps/web/components/timeline/Timeline.tsx",
+    "apps/web/components/ui/collapsible.tsx",
+    "apps/web/lib/live.ts",
+    "apps/web/lib/queries/run.ts",
+    "apps/web/lib/signed-urls.ts",
+    "apps/web/tests/e2e/timeline.spec.ts",
+    "tests/unit/signed-urls.spec.ts"
+   ],
+   "id": "t25-timeline",
+   "index": 25,
+   "key": "web-panel:t25-timeline",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Wire the existing Timeline to run_stages with live updates and signed stage-log links.",
+   "xdeps": [
+    "scheduler-events",
+    "reports"
+   ]
+  },
+  "web-panel:t26-badge": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t25-timeline"
+   ],
+   "files": [
+    "apps/web/app/badge/[paperId]/route.ts",
+    "apps/web/app/badge/criteria/page.tsx",
+    "apps/web/components/report/BadgePreview.tsx",
+    "apps/web/lib/badge.ts",
+    "apps/web/lib/format.ts",
+    "apps/web/tests/e2e/badge.spec.ts",
+    "tests/unit/badge.spec.ts"
+   ],
+   "id": "t26-badge",
+   "index": 26,
+   "key": "web-panel:t26-badge",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Badge SVG endpoint and criteria page.",
+   "xdeps": []
+  },
+  "web-panel:t27-spaces": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t26-badge"
+   ],
+   "files": [
+    "apps/web/app/spaces/[spaceId]/page.tsx",
+    "apps/web/app/spaces/page.tsx",
+    "apps/web/components/board/BoardTable.tsx",
+    "apps/web/components/common/EmptyState.tsx",
+    "apps/web/components/status/StatusBadge.tsx",
+    "apps/web/components/ui/table.tsx",
+    "apps/web/lib/queries/spaces.ts",
+    "apps/web/tests/e2e/spaces.spec.ts"
+   ],
+   "id": "t27-spaces",
+   "index": 27,
+   "key": "web-panel:t27-spaces",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Journal editor spaces.",
+   "xdeps": []
+  },
+  "web-panel:t28-engine-banner": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t27-spaces"
+   ],
+   "files": [
+    "apps/web/app/layout.tsx",
+    "apps/web/components/common/EngineBanner.tsx",
+    "apps/web/components/ui/alert.tsx",
+    "apps/web/tests/e2e/engine-down.spec.ts"
+   ],
+   "id": "t28-engine-banner",
+   "index": 28,
+   "key": "web-panel:t28-engine-banner",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Engine banner and engine-down behaviour.",
+   "xdeps": []
+  },
+  "web-panel:t29-rls-suite": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t28-engine-banner"
+   ],
+   "files": [
+    "apps/web/tests/e2e/rls.spec.ts"
+   ],
+   "id": "t29-rls-suite",
+   "index": 29,
+   "key": "web-panel:t29-rls-suite",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "RLS and grants test suite.",
+   "xdeps": [
+    "scheduler-events",
+    "reports",
+    "verifier",
+    "link-pulse",
+    "repair-loop-1"
+   ]
+  },
+  "web-panel:t30-design-suite": {
+   "deletes_data": false,
+   "deps": [
+    "web-panel:t29-rls-suite"
+   ],
+   "files": [
+    "apps/web/tests/e2e/design.spec.ts"
+   ],
+   "id": "t30-design-suite",
+   "index": 30,
+   "key": "web-panel:t30-design-suite",
+   "md_step": null,
+   "plan": "web-panel",
+   "refs": [],
+   "state": "todo",
+   "title": "Design compliance suite from DESIGN.md.",
+   "xdeps": []
+  }
+ }
+}
