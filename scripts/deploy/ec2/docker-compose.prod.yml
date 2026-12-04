@@ -3,9 +3,9 @@
 #   docker compose -f docker-compose.yml -f scripts/deploy/ec2/docker-compose.prod.yml ...
 #
 # Production concerns only: log rotation, memory and CPU caps, graceful stop timeouts, and
-# pool-scoped S3 addressing style forwarding. It does not widen pool secret allow-lists, touch
-# networks/volumes/sandbox policy, or mount the Docker socket into any worker (only `gate`
-# mounts it in the root file).
+# pool-scoped S3 addressing style and model pricing forwarding. It does not widen pool secret
+# allow-lists, touch networks/volumes/sandbox policy, or mount the Docker socket into any worker
+# (only `gate` mounts it in the root file).
 #
 # Memory plan for 8 GB RAM + 4 GB swap (created by setup.sh):
 # - Ubuntu + dockerd: ~1024m
@@ -33,6 +33,7 @@ services:
       NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE: ${NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE:-}
       NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE: ${NECRO_BLOB_PAPER_TEXTS_S3_ADDRESSING_STYLE:-}
       NECRO_BLOB_REPORTS_S3_ADDRESSING_STYLE: ${NECRO_BLOB_REPORTS_S3_ADDRESSING_STYLE:-}
+      MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
     mem_limit: 1024m
     cpus: 1.0
     stop_grace_period: 30s
@@ -45,6 +46,7 @@ services:
   worker-repairer:
     environment:
       NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE: ${NECRO_BLOB_MAIN_S3_ADDRESSING_STYLE:-}
+      MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
     mem_limit: 768m
     cpus: 1.0
     stop_grace_period: 30s
