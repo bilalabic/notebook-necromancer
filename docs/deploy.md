@@ -6,13 +6,13 @@ Steps a person must do are marked **[HUMAN]**. Secrets are named here, never sho
 
 ## What is ready and what waits
 
-| Part | State on `main` (2026-12-03) | Effect on this runbook |
+| Part | State on `main` (2026-12-04) | Effect on this runbook |
 | --- | --- | --- |
-| Migrations | worker-foundation (roles, schemas) and resolver (core, private) | Step 1 applies these three files. Later specs add files; rerun step 1 after each lands. |
+| Migrations | 7 files on `main`: worker-foundation, resolver (core, private), engine RLS, code-pulse, repair-loop part 1 | Step 1 applies these seven files. Later specs add files; rerun step 1 after each lands. |
 | Reports, scheduler-events, web-panel tables | not landed | `seed` import of reports stops with a message until the reports and scheduler-events migrations are applied. |
 | Web panel | screens read fixtures from `lib/demo/`; no Supabase client yet | The Vercel project builds and serves the fixtures. The variables in step 3 are unused until the web-panel plan wires Supabase. |
 | Worker | `python -m necromancer_worker` exits 2 ("no stage selected"); the `worker` subcommand and pool services come with scheduler-events | The EC2 service would restart in a loop until then. Do steps 1 to 3 and the EC2 setup now; start the service when scheduler-events lands. |
-| Sandbox, gate, egress | open as PR #7 (`kirocrew/task/plan_1796301290726206800`) | `compose.sh` adds `docker-compose.prod.gate.yml` by itself once the root compose defines `gate`. |
+| Sandbox, gate, egress | landed on `main` (PR #7, PR #9) | `compose.sh` layers `docker-compose.prod.gate.yml` automatically and passes the host Docker socket GID (`DOCKER_GID`) into `gate`. |
 
 ## 0. Prerequisites
 
@@ -31,7 +31,7 @@ python scripts/deploy/migrate.py --apply    # applies the pending files in order
 
 The script checks every file name, then runs `npx supabase@3.5.0 db push --remote=<ref>` with `--dry-run` or `--yes`. The CLI records each file in `supabase_migrations.schema_migrations`, so a later `supabase db push` agrees with this script. Credentials reach the CLI through the environment only.
 
-Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows the three files, and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
+Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows the seven files, and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
 
 Roll back: migrations are forward-only. A mistake is fixed by a new migration file, never by editing an applied one.
 
@@ -156,7 +156,7 @@ Verify: the production URL loads `/explore`; `/p/<unknown id>` returns 404. Roll
 
 | Setting | Value |
 | --- | --- |
-| AMI | Ubuntu Server 24.04 LTS, 64-bit (Arm), Canonical |
+| AMI | Ubuntu Server 24.04 or 26.04 LTS, 64-bit (Arm), Canonical |
 | Type | t4g.large (2 vCPU, 8 GB, arm64) |
 | Root volume | 40 GiB gp3, encrypted (Docker images, the `necro_envs` and `necro_runs` volumes, and build cache; raise it if `df -h /` passes 70%) |
 | Key pair | an ed25519 key pair you hold |
@@ -188,7 +188,7 @@ sudo bash /tmp/necro/scripts/deploy/ec2/setup.sh --ref origin/main --env-file ~/
 
 `setup.sh` is idempotent. It installs Docker Engine and the compose plugin from Docker's apt repository, writes Docker log rotation (10 MB x 5), creates the `necro` user (member of the `docker` group, which is root-equivalent on this host, so keep the box single-purpose), makes a 4 GB swap file, clones the repository to `/opt/notebook-necromancer` at `--ref` (a branch as `origin/<name>`, a tag or a commit), installs `.env`, validates the compose files, and enables `necromancer.service`. Add `--start` to start it.
 
-The service runs `scripts/deploy/ec2/compose.sh`, which layers `docker-compose.prod.yml` (restart, log limits, memory 1.5 GB for the worker, 30 s stop grace) on the root `docker-compose.yml`. Images are built on the box, so they are arm64. The override does not touch the sandbox policy and does not mount the Docker socket into the worker; once the code-pulse compose lands, only the `gate` service mounts it.
+The service runs `scripts/deploy/ec2/compose.sh`, which layers `docker-compose.prod.yml` (restart, log limits, memory 1.5 GB for the worker, 30 s stop grace) and `docker-compose.prod.gate.yml` (log limits, CPU/memory caps, and host Docker socket `group_add` for `gate` via auto-detected `DOCKER_GID`) on the root `docker-compose.yml`. Images are built on the box for the host architecture (arm64). The override does not touch the sandbox policy and does not mount the Docker socket into the worker; only the `gate` service mounts it. Note that `compose.sh build` only builds `notebook-necromancer/sandbox:py3.12` (and `sandbox:local` for `egress`); older sandbox tags (`py3.7`–`py3.11`) allow-listed by `gate` must be built locally on EC2 with `--build-arg PAPER_PYTHON=<ver>`, pulled and retagged from GHCR (`.github/workflows/release-images.yml`), or restricted via `CODE_PULSE_PYTHON_IMAGES=3.12`.
 
 Verify:
 
@@ -265,5 +265,5 @@ None of these steps blocks tonight's work: the plans are built and tested agains
 
 - **For the orchestrator session (worker-foundation owner), blocks starting the engine on EC2:** `core.db.connect` must accept the Supavisor session pooler (1a). Change: accept a DSN user of `<role>` or `<role>.<project ref>` (20 lowercase letters), and set `TimeZone` and `statement_timeout` with `SET` after connecting instead of the `options` startup parameter. Covers worker-foundation's DSN-per-role rule unchanged: the role is still checked, only the pooler's suffix is allowed.
 - `reports` shares Supabase Storage with `main`, so the repairer's `main` key can read it (1b). Decide whether `reports` moves to its own AWS S3 bucket with the 1c recipe.
-- The worker and pool services (scheduler-events) and the gate and egress services (PR #7) are not on `main`; the unit and override were validated against PR #7's compose file, not run.
+- The worker and pool services (scheduler-events) are not on `main` yet; `gate` and `egress` are on `main`, and once scheduler-events lands `docker-compose.prod.yml` will also need resource caps for `worker-verifier`, `worker-repairer`, and `intake`.
 - None of the scripts has talked to the live Supabase project, Vercel or AWS; the Vercel REST calls and the Supabase CLI flags follow the vendors' current documentation and `--help` output.
