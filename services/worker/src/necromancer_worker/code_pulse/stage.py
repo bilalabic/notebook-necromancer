@@ -84,6 +84,7 @@ from necromancer_worker.code_pulse.levels import (
     run_levels,
 )
 from necromancer_worker.code_pulse.notebooks import (
+    MISSING_NOTEBOOK,
     cells_of,
     load_notebook,
     record_notebooks,
@@ -662,10 +663,12 @@ def _building(ctx: StageContext, svc: StageServices) -> StageResult:
         max(ctx.clock.monotonic() - started, 0.0),
     )
     labels = list(notebooks.labels)
+    if not runnable and not labels:
+        labels.append(MISSING_NOTEBOOK)
     if not level0.achieved:
         labels.append(level0.label)
     label = "; ".join(labels) if labels else level0.label
-    achieved0 = level0.achieved and not notebooks.labels
+    achieved0 = bool(runnable) and level0.achieved and not notebooks.labels
     svc.store.update_code_run(run_id, level0_label=label, scan=_scan_json(scan_result))
     if achieved0:
         record_achieved(
@@ -682,8 +685,13 @@ def _building(ctx: StageContext, svc: StageServices) -> StageResult:
         "unresolved_requirements": list(deps.missing),
     }
     if not runnable:
+        svc.store.update_code_run(run_id, reason_code=ReasonCode.CODE_UNAVAILABLE)
         _write_plan(blob, run_id, _empty_plan(snapshot_id))
-        return _completed({**base_details, "reason": REASON_NO_NOTEBOOK})
+        return StageResult(
+            outcome="data_missing",
+            reason_code=ReasonCode.CODE_UNAVAILABLE.value,
+            details={**base_details, "reason": REASON_NO_NOTEBOOK},
+        )
 
     try:
         cutoff: date | None = cutoff_date(paper, snap.revision, deps_source == "imports")
@@ -870,7 +878,12 @@ def _running(ctx: StageContext, svc: StageServices) -> StageResult:
     trial = TrialPlan.from_json(raw)
     extra: Mapping[str, Any] = json.loads(raw.decode("utf-8"))
     if not trial.notebooks:
-        return _completed({"reason": REASON_NO_NOTEBOOK, "achieved_level": _achieved(svc, run_id)})
+        svc.store.update_code_run(run_id, reason_code=ReasonCode.CODE_UNAVAILABLE)
+        return StageResult(
+            outcome="data_missing",
+            reason_code=ReasonCode.CODE_UNAVAILABLE.value,
+            details={"reason": REASON_NO_NOTEBOOK, "achieved_level": _achieved(svc, run_id)},
+        )
 
     lock = svc.store.code_run(run_id).lock_hash
     env = svc.store.find_environment(lock) if lock else None

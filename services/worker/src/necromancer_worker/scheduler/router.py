@@ -49,7 +49,13 @@ from necromancer_worker.scheduler.claimability import RUN_KINDS
 from necromancer_worker.scheduler.config import SchedulerSettings
 from necromancer_worker.scheduler.costs import run_totals
 from necromancer_worker.scheduler.interpret import CodeRunFacts, interpret
-from necromancer_worker.scheduler.outcome import OutcomeError, decide, signals_from_rows
+from necromancer_worker.scheduler.outcome import (
+    OutcomeError,
+    decide,
+    is_missing_code_label,
+    missing_reason_from_code_run,
+    signals_from_rows,
+)
 from necromancer_worker.scheduler.registry import Registry
 from necromancer_worker.scheduler.statemachine import StageEvent, Step
 from necromancer_worker.scheduler.store import SchedulerStore
@@ -606,14 +612,33 @@ def _store_outcome(job: Job, run: Run, store: SchedulerStore, now: datetime, por
     """Decide and store the outcome of a code run that enters ``reported``; ``False`` if refused.
 
     The decision reads the stored stage rows only and is made by ``outcome.decide``, so a
-    ``data_missing`` row can only give ``data_missing`` (necro-rules rule 6). A run that has an
-    outcome keeps it. A row the rule refuses (R7.10) closes the run ``check_failed`` instead
-    of storing a guessed outcome.
+    ``data_missing`` row can only give ``data_missing`` (necro-rules rule 6). When ``code_runs``
+    facts are available, a run where no runnable code executed can never fall through to
+    ``working``. A run that has an outcome keeps it. A row the rule refuses (R7.10) closes the
+    run ``check_failed`` instead of storing a guessed outcome.
     """
     if run.run_type is RunType.LINK_PULSE or run.outcome is not None:
         return True
     try:
-        outcome, reason = decide(signals_from_rows(store.stage_rows(run.id)))
+        signals = signals_from_rows(store.stage_rows(run.id))
+        if signals.data_missing_reason is None and ports.code_run_facts is not None:
+            facts = ports.code_run_facts(run.id)
+            if facts is not None:
+                missing = missing_reason_from_code_run(
+                    facts.level0_label,
+                    facts.levels_completed,
+                    requested_level=run.requested_level,
+                )
+                has_repair_outcome = (
+                    signals.fix_rejected
+                    or signals.fixes_tested
+                    or signals.repair_reason is not None
+                )
+                if missing is not None and (
+                    is_missing_code_label(facts.level0_label) or not has_repair_outcome
+                ):
+                    signals = replace(signals, data_missing_reason=missing)
+        outcome, reason = decide(signals)
     except OutcomeError:
         _LOG.exception("run %s: the stage rows give no valid outcome", run.id)
         _check_failed(job, run, "reported", _REASON_OUTCOME_INVALID, store, now, ports)

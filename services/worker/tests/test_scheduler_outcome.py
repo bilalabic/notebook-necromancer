@@ -13,6 +13,8 @@ from necromancer_worker.scheduler.outcome import (
     OutcomeError,
     OutcomeSignals,
     decide,
+    is_missing_code_label,
+    missing_reason_from_code_run,
     signals_from_rows,
     validate,
 )
@@ -284,3 +286,115 @@ def test_data_missing_never_becomes_a_better_outcome(
     later = [*rows, _row("verifying", "completed", details={"fix_rejected": False}, minute=99)]
     outcome, _ = decide(signals_from_rows([lost, *later]))
     assert outcome is Outcome.DATA_MISSING
+
+
+@pytest.mark.parametrize(
+    ("stage", "details"),
+    [
+        ("building_environment", {"reason": "no_runnable_notebook"}),
+        ("running", {"reason": "no_runnable_notebook"}),
+        ("building_environment", {"notebooks": [], "level0_label": "missing: notebook"}),
+        ("building_environment", {"level0_label": "missing: notebook"}),
+        ("building_environment", {"level0_label": "missing: code link"}),
+    ],
+)
+def test_completed_row_with_no_runnable_notebook_never_gives_working(
+    stage: StageName, details: dict[str, JsonValue]
+) -> None:
+    """Covers scheduler-events R7.1, R7.7 and necro-rules 6: 0 notebooks maps to data_missing."""
+    rows = [
+        _row(stage, "completed", details=details),
+        _row("verifying", "completed", details={"fix_rejected": False}, minute=1),
+    ]
+    assert decide(signals_from_rows(rows)) == (Outcome.DATA_MISSING, "code_unavailable")
+
+
+def test_mixed_kernel_repo_with_runnable_python_notebook_stays_working() -> None:
+    """Covers scheduler-events R7.1: a non-empty runnable notebook list is not missing code."""
+    rows = [
+        _row(
+            "building_environment",
+            "completed",
+            details={"notebooks": ["main.ipynb"], "level0_label": "missing: Python kernel (r)"},
+        ),
+        _row("running", "completed", minute=1),
+        _row("verifying", "completed", details={"fix_rejected": False}, minute=2),
+    ]
+    assert decide(signals_from_rows(rows)) == (Outcome.WORKING, None)
+
+
+def test_missing_reason_from_code_run_enforces_honesty_invariant() -> None:
+    """Covers scheduler-events R7.1, R7.7 and necro-rules 6 for engine.code_runs facts."""
+    assert is_missing_code_label("missing: notebook") is True
+    assert is_missing_code_label("missing: code link") is True
+    assert is_missing_code_label("missing: Python kernel (r)") is False
+    assert is_missing_code_label("Ready to run") is False
+
+    assert missing_reason_from_code_run("missing: notebook", (), requested_level=0) == (
+        "code_unavailable"
+    )
+    assert missing_reason_from_code_run("missing: code link", (), requested_level=1) == (
+        "code_unavailable"
+    )
+    assert missing_reason_from_code_run("missing: Python kernel (r)", (), requested_level=1) == (
+        "code_unavailable"
+    )
+    assert (
+        missing_reason_from_code_run("missing: Python kernel (r)", (1,), requested_level=1) is None
+    )
+    assert (
+        missing_reason_from_code_run("missing: readable notebook (x.ipynb)", (), requested_level=0)
+        == "code_unavailable"
+    )
+    assert (
+        missing_reason_from_code_run(
+            "missing: data links: https://example.test/d.csv", (), requested_level=1
+        )
+        == "data_unavailable"
+    )
+    assert missing_reason_from_code_run("missing: files: table.csv", (), requested_level=0) == (
+        "data_unavailable"
+    )
+    assert missing_reason_from_code_run("Ready to run", (), requested_level=1) == (
+        "code_unavailable"
+    )
+    assert missing_reason_from_code_run("Ready to run", (), requested_level=0) is None
+    assert missing_reason_from_code_run("Ready to run", (1,), requested_level=1) is None
+
+
+@given(
+    row_lists(),
+    st.sampled_from(
+        [
+            _row("building_environment", "data_missing", "code_unavailable", minute=-1),
+            _row("running", "data_missing", "code_unavailable", minute=-1),
+            _row(
+                "building_environment",
+                "completed",
+                details={"reason": "no_runnable_notebook", "notebooks": []},
+                minute=-1,
+            ),
+            _row("running", "completed", details={"reason": "no_runnable_notebook"}, minute=-1),
+            _row("building_environment", "completed", details={"notebooks": []}, minute=-1),
+            _row(
+                "building_environment",
+                "completed",
+                details={"level0_label": "missing: notebook"},
+                minute=-1,
+            ),
+        ]
+    ),
+)
+def test_zero_runnable_notebook_rows_never_decide_working(
+    rows: list[StageRow], no_notebook_row: StageRow
+) -> None:
+    """Covers scheduler-events R7.2, R7.7 and necro-rules 6: 0-notebook runs never map working."""
+    combined = [
+        no_notebook_row,
+        *rows,
+        _row("verifying", "completed", details={"fix_rejected": False}, minute=99),
+    ]
+    outcome, reason = decide(signals_from_rows(combined))
+    assert outcome is Outcome.DATA_MISSING
+    assert reason in DATA_MISSING_CODES
+    assert decide(signals_from_rows(list(reversed(combined)))) == (outcome, reason)
