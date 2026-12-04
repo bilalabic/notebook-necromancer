@@ -2,6 +2,8 @@
 
 Ilynt Labs · Kiroween 2026 · Category: Resurrection
 
+> **Shipped status (2026-12-04):** This brief captures the product vision and architecture targets written at project kickoff. All **10** implementation specs (including `worker-foundation`) are now landed on `main` (`274/274` DAG steps), deployed live on Vercel/Supabase/EC2, and tested end-to-end across **9** curated demo papers ([docs/demo-papers.md](demo-papers.md), [docs/deploy-status.md](deploy-status.md)); `necromancer-crew` shipped **11** skills and the single fail-closed `necro-guard` hook.
+
 ## Summary
 
 Notebook Necromancer is a web panel that continuously monitors the links and code published alongside scientific papers, which quietly die over time. A user adds a paper, a person or an institution; the system checks all the code and data underneath at the chosen interval, tries to repair whatever broke inside a sandbox, and delivers the result as a report with notifications. It never touches the user's code: the report contains fixes that were tried and proven to work.

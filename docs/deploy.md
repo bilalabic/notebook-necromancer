@@ -1,6 +1,6 @@
 # Deploy runbook
 
-Ordered steps to put the panel (Vercel), the database (Supabase) and the engine (AWS EC2 t4g.large) online for the judging period in `docs/roadmap.md`. Everything under `scripts/deploy/` is prepared and tested offline. None of it has been run against the live Supabase project, Vercel or AWS. Each step says how to verify it and how to undo it.
+Ordered steps to put the panel (Vercel), the database (Supabase) and the engine (AWS EC2 t4g.large) online for the judging period in `docs/roadmap.md`. Everything under `scripts/deploy/` is tested offline and verified against the live rollout tracked in [docs/deploy-status.md](deploy-status.md). Each step says how to verify it and how to undo it.
 
 Steps a person must do are marked **[HUMAN]**. Secrets are named here, never shown; they live in the shell environment, in `.env` on the server, or in SSM Parameter Store.
 
@@ -8,11 +8,11 @@ Steps a person must do are marked **[HUMAN]**. Secrets are named here, never sho
 
 | Part | State on `main` (2026-12-04) | Effect on this runbook |
 | --- | --- | --- |
-| Migrations | 10 files on `main`: worker-foundation, resolver (core, private), engine RLS, code-pulse, repair-loop part 1, scheduler-events (3 files) | Step 1 applies these ten files. Later specs add files; rerun step 1 after each lands. |
-| Reports, web-panel tables | not landed (`scheduler-events` tables landed) | `seed` import of reports stops with a message until the reports migrations are applied. |
-| Web panel | screens read fixtures from `lib/demo/`; no Supabase client yet | The Vercel project builds and serves the fixtures. The variables in step 3 are unused until the web-panel plan wires Supabase. |
-| Worker & pools | `scheduler-events` landed (`worker`, `worker-verifier`, `worker-repairer`, `intake` with per-pool allow-lists); Supavisor + Supabase Storage fixes landed | Workers intentionally refuse to start until `repair-loop` part 2 registers `recipe_learning`. Provision the host now (`--skip-env` or `.env`); start `necromancer.service` once `recipe_learning` lands. |
-| Sandbox, gate, egress | landed on `main` (PR #7, PR #9) | `compose.sh` layers `docker-compose.prod.gate.yml` automatically and passes the host Docker socket GID (`DOCKER_GID`) into `gate`. |
+| Migrations | 18 `.sql` files on `main` (14 engine + 4 `web-panel`) | Step 1 applies all pending migrations idempotently (`migrate.py --apply`). |
+| Reports, web-panel tables | landed (`reports`, `web-panel`, `public.paper_status`, `public.targets`) | Full schema and seed import are live (`docs/deploy-status.md`). |
+| Web panel | live Next.js panel reading Supabase RPCs on Vercel; `/design` renders offline fixtures | Set the 7 Vercel environment variables in step 3 before production builds. |
+| Worker & pools | all 10 feature plans landed (`worker`, `worker-verifier`, `worker-repairer`, `intake`); Supavisor + S3 addressing fixes landed | `setup.sh` / `update.sh` starts all 6 permanent services (`worker`, `worker-verifier`, `worker-repairer`, `intake`, `gate`, `egress`). |
+| Sandbox, gate, egress | landed on `main` with 5 multi-arch GHCR images (`py3.8`–`py3.12`) | `compose.sh` layers `docker-compose.prod.gate.yml` automatically and passes `DOCKER_GID` into `gate`. |
 
 ## 0. Prerequisites
 
@@ -31,11 +31,11 @@ python scripts/deploy/migrate.py --apply    # applies the pending files in order
 
 The script checks every file name, then runs `npx supabase@3.5.0 db push --remote=<ref>` with `--dry-run` or `--yes`. The CLI records each file in `supabase_migrations.schema_migrations`, so a later `supabase db push` agrees with this script. Credentials reach the CLI through the environment only.
 
-Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows the ten files, and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
+Verify: rerun without `--apply`; it lists nothing pending. In the SQL editor: `select version, name from supabase_migrations.schema_migrations order by version;` shows all applied migration files (18 on `main`), and `select rolname from pg_roles where rolname like 'necro_%';` shows seven roles.
 
 Roll back: migrations are forward-only. A mistake is fixed by a new migration file, never by editing an applied one.
 
-Unverified: whether the CLI needs a `supabase/config.toml` for `--workdir` (web-panel's first attended step creates it with `supabase init`); the flags come from the CLI's own `--help`.
+`supabase/config.toml` is present on `main` and `migrate.py --apply` has been verified live against the hosted project (`docs/deploy-status.md`).
 
 ### 1a. Role passwords and the worker's connection strings
 
@@ -122,7 +122,7 @@ Undo: `aws s3 rb s3://$B --force` deletes the bucket and every object in it, for
 | Email link | nothing; Supabase's built-in mailer is rate limited, so add custom SMTP under Authentication for the judging period | none |
 | ORCID | a public API client at orcid.org (Developer Tools) | `https://<your-vercel-domain>/auth/orcid/callback`; the id and secret go to Vercel (step 3) as `ORCID_CLIENT_ID` and `ORCID_CLIENT_SECRET`, not to Supabase (Supabase has no ORCID provider) |
 
-Verify: the sign-in page shows four buttons and each completes a round trip. This needs the web-panel auth routes, which are not on `main` yet.
+Verify: the sign-in page shows four buttons and each completes a round trip (auth routes landed on `main` with `web-panel`; provider keys are set in Supabase Dashboard and Vercel).
 
 ## 3. Panel: Vercel
 
@@ -200,7 +200,7 @@ sudo -u necro /opt/notebook-necromancer/scripts/deploy/ec2/compose.sh ps
 journalctl -u necromancer -n 100 --no-pager
 ```
 
-and in the SQL editor `select worker_id, pool, state, last_seen_at from public.worker_heartbeats;` (created by the `scheduler-events` migration; workers start reporting heartbeats once `repair-loop` part 2 registers `recipe_learning`).
+and in the SQL editor `select worker_id, pool, state, last_seen_at from public.worker_heartbeats;` (all three pools: `general`, `repairer`, `verifier`).
 
 ### 4c. Update and roll back
 
@@ -232,7 +232,7 @@ python scripts/deploy/seed/reports_seed.py import --demo-papers            # dry
 python scripts/deploy/seed/reports_seed.py import --demo-papers --apply
 ```
 
-The export takes public papers (not confidential, no accepted removal request) that have a public report, with their artifacts, authorships, runs, run stages, report, findings and badge. It never reads `claims`. It leaves out `runs.target_id`, `runs.journal_space_id` and `papers.submission_id`, which point at the source database's owners. The file is written to the path you give; do not commit it unless you have checked it. The import checks the row counts, refuses confidential rows and unknown tables, stops with the name of the owning migration if a table is missing in the target, runs as one transaction, and leaves existing rows untouched (`ON CONFLICT DO NOTHING`). It is written against the resolver, scheduler-events and reports designs; the `reports` tables are not on `main` yet, so the import of reports is still untested against a real schema.
+The export takes public papers (not confidential, no accepted removal request) that have a public report, with their artifacts, authorships, runs, run stages, report, findings and badge. It never reads `claims`. It leaves out `runs.target_id`, `runs.journal_space_id` and `papers.submission_id`, which point at the source database's owners. The file is written to the path you give; do not commit it unless you have checked it. The import checks the row counts, refuses confidential rows and unknown tables, stops with the name of the owning migration if a table is missing in the target, runs as one transaction, and leaves existing rows untouched (`ON CONFLICT DO NOTHING`). Live seed results are tracked in `docs/deploy-status.md`.
 
 Undo: the demo papers are removable with `delete from public.papers where doi in (<the nine DOIs>);` (only while nothing references them). Imported reports are immutable by design; remove the paper's rows by hand if a wrong file was loaded.
 
@@ -249,7 +249,7 @@ Undo: the demo papers are removable with `delete from public.papers where doi in
 | 7 | AWS | launch the instance (default VPC, IPv4), security group, key pair; optional IAM role for SSM; the 150 USD budget alert (4) |
 | 8 | Your shell | export the variables named in each step; nothing is stored in the repository |
 
-None of these steps blocks tonight's work: the plans are built and tested against local databases, and the E2E job runs in GitHub Actions. They are needed only for the deploy itself.
+Live progress against these human setup items (Supabase migrations, Storage/Auth, Vercel, EC2, and M5 seed/run verification) is recorded in [docs/deploy-status.md](deploy-status.md).
 
 ## 7. Secrets and where each lives
 
@@ -267,5 +267,5 @@ None of these steps blocks tonight's work: the plans are built and tested agains
 
 - **Resolved (2026-12-04, `eed0686`):** `core.db.connect` now accepts `<role>.<project-ref>` for the Supavisor session pooler, sets `TimeZone=UTC` and `statement_timeout` with post-connect `SET` statements, disables server-side prepared statements, and `core.blobstore` defaults to `path` addressing for Supabase Storage (with `virtual` for AWS S3).
 - **Storage bucket isolation:** Supabase Storage S3 keys reach every bucket of the project (1b, 1c). Decide whether `paper_texts` and/or `reports` stay in Supabase Storage (`path` addressing) or move to dedicated AWS S3 buckets (`virtual` addressing, 1c recipe) for strict IAM separation from `worker-repairer`.
-- **Starting the engine on EC2:** `scheduler-events` (`b4ae96f`) landed all four worker/intake services and `docker-compose.prod.yml` sets their resource caps, but workers intentionally refuse to start until `repair-loop` part 2 registers the `recipe_learning` handler. Also note root `docker-compose.yml` does not yet list `NECRO_BLOB_*_S3_ADDRESSING_STYLE` (currently forwarded by `docker-compose.prod.yml` for EC2).
+- **Resolved (2026-12-04):** `repair-loop` part 2 registered `recipe_learning`, `reports` and `web-panel` landed, root `docker-compose.yml` forwards `NECRO_BLOB_*_S3_ADDRESSING_STYLE` and `MODEL_PRICES_JSON`, and all 6 EC2 services plus the Vercel panel are verified live in `docs/deploy-status.md`.
 - Live verification of Supabase migrations, Vercel project/env setup, and EC2 runtime smoke tests is tracked in `docs/deploy-status.md`.

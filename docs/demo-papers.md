@@ -2,7 +2,9 @@
 
 Candidate papers for the demo and the first public board. Each one has a public GitHub repo with Jupyter notebooks that run on a CPU. Five are expected to fail today and four may run as published, so the demo shows every outcome.
 
-Checked on 2026-12-03. The lead confirmed, for all nine, that the DOI resolves (Crossref or DataCite), that the repo is public and not archived, and that the listed notebook paths exist (GitHub tree API). The "what likely breaks" items come from necro-scout and are marked **verified** (seen in the code, the README or an HTTP response) or **suspected** (likely, not run). Nothing here has been executed; the engine's own runs decide the real result.
+Checked on 2026-12-03. The lead confirmed, for all nine, that the DOI resolves (Crossref or DataCite), that the repo is public and not archived, and that the listed notebook paths exist (GitHub tree API). The "what likely breaks" items below preserve necro-scout's pre-run 2026-12-03 notes and are marked **verified** (seen in the code, the README or an HTTP response) or **suspected** (likely, not run at scouting time).
+
+> **Live M5 execution update (2026-12-04):** All nine curated papers completed a clean end-to-end live run on EC2 (`9/9` reported with PDFs and SVG badges in `8m 53s`, `154` claims extracted, `0` false `Reproducible` badges). See [docs/deploy-status.md](deploy-status.md#m5-clean-live-end-to-end-rerun-9-curated-papers-on-9ffed72-2026-12-04) for the observed outcomes.
 
 Wording follows the product's honesty rules: these notes describe the published code and data links, not the science. No result value from any paper is copied here.
 

@@ -2,6 +2,8 @@
 
 Ilynt Labs · Kiroween 2026
 
+> **Shipped status (2026-12-04):** This roadmap was written on 2026-12-02 before implementation started and is kept intact as historical planning context. Differences in the shipped build: **10** specs landed instead of 9 (`worker-foundation` was added as the shared core layer), **9** curated demo papers were run end-to-end in M5 ([docs/deploy-status.md](deploy-status.md), with **10** public papers currently live on the board), and `necromancer-crew` consolidated onto **1** fail-closed hook (`necro-guard`) and **11** skills (`3` original + `8` vendored).
+
 ## Summary
 
 **Deadline:** December 4, 14:00 PT = **December 5, 01:00 Istanbul time (UTC+3)**. Target submission: December 4, 23:00 Istanbul time. **Scope is never cut for time.** Every feature in `docs/product.md` is in the plan; speed comes from Kiro Crew's parallel execution (3 concurrent Task Runner runs, sub-agents, a night shift).
@@ -556,6 +558,6 @@ Fallback plans never shrink the scope; they reach the same feature by another ro
 Open setup items that must not get lost. Remove an item when it is done.
 
 1. **necromancer-mcp in `mcp.json`:** Once `packages/necromancer-mcp` runs, add its server entry to `.kiro/settings/mcp.json`. `necro-scout` already selects `@necromancer-mcp`, which loads nothing until then. Agents cannot write `.kiro/settings/`, so the human adds the entry.
-2. **Crew wiring for necro-pm (in `necromancer-crew`):** necro-pm's Telegram and scheduler tools, and the Crew MCP servers that provide them, are configured in the `necromancer-crew` repo, not here. The workspace profile `.kiro/agents/necro-pm.json` only carries GitHub, read and sub-agent tools.
+2. **Resolved — Crew wiring for necro-pm (in `necromancer-crew`):** `crew/agents/overlays.json` and `scripts/sync_crew.py` sync all 7 agents and bind `necro-pm`'s Crew skills (`necro-task-runner`, `necro-review`, `kiroween-submission`) and tools.
 3. **Hooks not yet triggered live:** PostTaskExec and PostFileCreate hooks not yet triggered live; verify on the first real spec task and the first recipe file.
 4. **Hook output does not reach the agent (Kiro CLI 3.5):** PostFileSave and PostToolUse command output never reached the agent in CLI V3 tests (exit 1, exit 2, or stdout with exit 0), while SessionStart stdout did. The hooks still run (the CLI reports them as completed). Re-check in the IDE and after Kiro updates; if feedback is needed, switch the save hooks to an agent action that asks the agent to run the script.
