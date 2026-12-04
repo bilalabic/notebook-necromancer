@@ -39,7 +39,7 @@ _DOI_URL_PREFIX = "https://doi.org/"
 @dataclass(frozen=True)
 class OpenAlexAuthorship:
     position: str
-    author_id: str
+    author_id: str | None
     name: str
     orcid: str | None
     raw_affiliation_strings: tuple[str, ...]
@@ -115,24 +115,71 @@ def _location_urls(data: dict[str, JsonValue]) -> tuple[str, ...]:
     return tuple(urls)
 
 
+def _valid_pdf_url(loc: JsonValue) -> str | None:
+    if not isinstance(loc, dict):
+        return None
+    raw = _opt_str(loc.get("pdf_url"))
+    if raw is None:
+        return None
+    checked = validate_url(raw)
+    return checked if isinstance(checked, str) else None
+
+
+def _open_access_pdf_url(data: dict[str, JsonValue]) -> str | None:
+    """Best open-access HTTP(S) PDF URL, falling back from best_oa_location to locations[]."""
+    best = data.get("best_oa_location")
+    if isinstance(best, dict) and best.get("is_oa") is not False:
+        pdf = _valid_pdf_url(best)
+        if pdf is not None:
+            return pdf
+
+    candidates: list[dict[str, JsonValue]] = []
+    primary = data.get("primary_location")
+    if isinstance(primary, dict):
+        candidates.append(primary)
+    extra = data.get("locations")
+    if isinstance(extra, list):
+        candidates.extend(loc for loc in extra if isinstance(loc, dict))
+
+    for loc in candidates:
+        if loc.get("is_oa") is True:
+            pdf = _valid_pdf_url(loc)
+            if pdf is not None:
+                return pdf
+
+    oa_block = data.get("open_access")
+    work_closed = isinstance(oa_block, dict) and oa_block.get("is_oa") is False
+    if not work_closed:
+        for loc in candidates:
+            if loc.get("is_oa") is None:
+                pdf = _valid_pdf_url(loc)
+                if pdf is not None:
+                    return pdf
+    return None
+
+
 def _parse_authorship(raw: JsonValue) -> OpenAlexAuthorship | None:
     if not isinstance(raw, dict):
         return None
     author = raw.get("author")
-    if not isinstance(author, dict):
+    if author is not None and not isinstance(author, dict):
         return None
-    author_id = _opt_str(author.get("id"))
-    if author_id is None:
+    author_dict = author if isinstance(author, dict) else {}
+    author_id = _opt_str(author_dict.get("id")) or None
+    affil = raw.get("raw_affiliation_strings")
+    if affil is None:
+        affil_items: tuple[str, ...] = ()
+    elif isinstance(affil, list):
+        affil_items = tuple(a for a in affil if isinstance(a, str))
+    else:
         return None
-    affil = raw.get("raw_affiliation_strings", [])
-    if not isinstance(affil, list):
-        return None
+    name = _opt_str(author_dict.get("display_name")) or _opt_str(raw.get("raw_author_name")) or ""
     return OpenAlexAuthorship(
         _opt_str(raw.get("author_position")) or "",
         author_id,
-        _opt_str(author.get("display_name")) or "",
-        _opt_str(author.get("orcid")),
-        tuple(a for a in affil if isinstance(a, str)),
+        name,
+        _opt_str(author_dict.get("orcid")),
+        affil_items,
     )
 
 
@@ -144,20 +191,20 @@ def parse_work(data: JsonValue) -> OpenAlexWork | None:
     if openalex_id is None:
         return None
     raw_authorships = data.get("authorships", [])
+    if raw_authorships is None:
+        raw_authorships = []
     if not isinstance(raw_authorships, list):
         return None
     authorships: list[OpenAlexAuthorship] = []
     for raw in raw_authorships:
         parsed = _parse_authorship(raw)
-        if parsed is None:
-            return None
-        authorships.append(parsed)
+        if parsed is not None:
+            authorships.append(parsed)
     doi = _opt_str(data.get("doi"))
     if doi is not None and doi.lower().startswith(_DOI_URL_PREFIX):
         doi = doi[len(_DOI_URL_PREFIX) :]
     year = data.get("publication_year")
-    best = data.get("best_oa_location")
-    pdf = _opt_str(best.get("pdf_url")) if isinstance(best, dict) else None
+    pdf = _open_access_pdf_url(data)
     return OpenAlexWork(
         openalex_id,
         doi,
@@ -211,7 +258,7 @@ def _decode_work(data: JsonValue) -> OpenAlexWork:
         authorships.append(
             OpenAlexAuthorship(
                 str(a["position"]),
-                str(a["author_id"]),
+                _opt_str(a.get("author_id")) or None,
                 str(a["name"]),
                 _opt_str(a["orcid"]),
                 tuple(str(s) for s in a["raw_affiliation_strings"]),

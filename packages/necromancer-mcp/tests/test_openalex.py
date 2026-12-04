@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 
-from necromancer_mcp.cache import CacheTtls
+from necromancer_mcp.cache import CacheTtls, ResultCache
 from necromancer_mcp.config import McpSettings
 from necromancer_mcp.openalex import OpenAlexClient, rebuild_abstract
 from necromancer_mcp.results import InvalidInput, NotFound, Ok
@@ -200,3 +201,123 @@ def test_no_mailto_when_not_configured() -> None:
     router = Router(lambda r: httpx.Response(200, json=_work()))
     make(router).work(doi="10.1234/synthetic")
     assert "mailto" not in router.requests[0].url.params
+
+
+def test_work_with_null_or_missing_author_id_parses_cleanly(tmp_path: Path) -> None:
+    """Covers R7.1: authorships with null/missing author.id do not reject the work."""
+    body = _work()
+    body["authorships"] = [
+        {
+            "author_position": "first",
+            "author": {"id": None, "display_name": "Unlinked First", "orcid": None},
+            "raw_affiliation_strings": ["Synthetic Dept"],
+        },
+        {
+            "author_position": "middle",
+            "author": {"display_name": "Missing Id"},
+            "raw_affiliation_strings": None,
+        },
+        {
+            "author_position": "middle",
+            "author": None,
+            "raw_author_name": "Raw Name Only",
+            "raw_affiliation_strings": [],
+        },
+        "malformed-entry",
+        {
+            "author_position": "last",
+            "author": {
+                "id": "https://openalex.org/A2",
+                "display_name": "Linked Last",
+                "orcid": f"https://orcid.org/{ORCID}",
+            },
+            "raw_affiliation_strings": ["Synthetic Lab"],
+        },
+    ]
+    router = Router(lambda r: httpx.Response(200, json=body))
+    limiter = RateLimiter(
+        McpSettings(min_intervals_s={"openalex": 0.0}),
+        clock=lambda: 0.0,
+        sleep=lambda s: None,
+    )
+    fetcher = Fetcher(
+        HttpPolicy(),
+        limiter,
+        transport=httpx.MockTransport(router),
+        sleep=lambda s: None,
+        now=lambda: NOW,
+    )
+    cache = ResultCache(tmp_path / "cache", now=lambda: NOW)
+    client = OpenAlexClient(fetcher, cache, CacheTtls(), lambda: NOW)
+
+    first = client.work(doi="10.1234/synthetic")
+    cached = client.work(doi="10.1234/synthetic")
+    assert isinstance(first, Ok)
+    assert isinstance(cached, Ok)
+    assert cached.provenance.from_cache is True
+    assert len(router.requests) == 1
+    for work in (first.value, cached.value):
+        got = [
+            (a.position, a.author_id, a.name, a.raw_affiliation_strings) for a in work.authorships
+        ]
+        assert got == [
+            ("first", None, "Unlinked First", ("Synthetic Dept",)),
+            ("middle", None, "Missing Id", ()),
+            ("middle", None, "Raw Name Only", ()),
+            ("last", "https://openalex.org/A2", "Linked Last", ("Synthetic Lab",)),
+        ]
+
+
+def test_open_access_pdf_falls_back_to_oa_location_when_best_oa_has_no_pdf() -> None:
+    """Covers R7.1: fallback from best_oa_location.pdf_url=None to is_oa=True locations[]."""
+    body = _work()
+    body["primary_location"] = {
+        "is_oa": True,
+        "landing_page_url": "https://journal.example.org/1",
+        "pdf_url": None,
+    }
+    body["best_oa_location"] = {
+        "is_oa": True,
+        "landing_page_url": "https://journal.example.org/1",
+        "pdf_url": None,
+    }
+    body["locations"] = [
+        {"is_oa": False, "pdf_url": "https://closed.example.org/paywalled.pdf"},
+        {"is_oa": True, "pdf_url": "ftp://invalid.example.org/not-http.pdf"},
+        {"is_oa": True, "pdf_url": ""},
+        {"is_oa": None, "pdf_url": "https://unknown.example.org/maybe.pdf"},
+        {"is_oa": True, "pdf_url": "https://repo.example.org/oa-copy.pdf"},
+    ]
+    result = make(Router(lambda r: httpx.Response(200, json=body))).work(doi="10.1234/synthetic")
+    assert isinstance(result, Ok)
+    assert result.value.open_access_pdf_url == "https://repo.example.org/oa-copy.pdf"
+
+
+def test_open_access_pdf_falls_back_to_primary_location_when_is_oa() -> None:
+    """Covers R7.1: primary_location with is_oa=True and valid PDF URL is used."""
+    body = _work()
+    body["best_oa_location"] = None
+    body["primary_location"] = {
+        "is_oa": True,
+        "landing_page_url": "https://journal.example.org/1",
+        "pdf_url": "https://journal.example.org/1.pdf",
+    }
+    body["locations"] = []
+    result = make(Router(lambda r: httpx.Response(200, json=body))).work(doi="10.1234/synthetic")
+    assert isinstance(result, Ok)
+    assert result.value.open_access_pdf_url == "https://journal.example.org/1.pdf"
+
+
+def test_open_access_pdf_ignores_paywalled_locations() -> None:
+    """Covers R7.1: closed/paywalled locations never populate open_access_pdf_url."""
+    body = _work()
+    body["best_oa_location"] = None
+    body["open_access"] = {"is_oa": False}
+    body["primary_location"] = {"is_oa": False, "pdf_url": "https://closed.example.org/a.pdf"}
+    body["locations"] = [
+        {"is_oa": False, "pdf_url": "https://closed.example.org/a.pdf"},
+        {"pdf_url": "https://closed.example.org/missing-flag.pdf"},
+    ]
+    result = make(Router(lambda r: httpx.Response(200, json=body))).work(doi="10.1234/synthetic")
+    assert isinstance(result, Ok)
+    assert result.value.open_access_pdf_url is None
