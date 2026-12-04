@@ -29,6 +29,7 @@ from necromancer_worker.model.testing import (
     MemoryTokenCounterStore,
 )
 from necromancer_worker.model.types import (
+    DEFAULT_MAX_OUTPUT_TOKENS,
     KeyProject,
     KeyUnavailable,
     Message,
@@ -497,3 +498,50 @@ def test_the_adapter_imports_nothing_from_repair_or_verifier() -> None:
             imported.extend(alias.name for alias in node.names)
     forbidden = ("necromancer_worker.repair", "necromancer_worker.verifier", "openai")
     assert not [name for name in imported if name.startswith(forbidden)]
+
+
+def test_default_max_output_tokens_is_4096() -> None:
+    """Covers repair-loop R16.5: default output budget leaves room for reasoning plus JSON."""
+    request = ModelRequest(
+        purpose=Purpose.CLAIM_EXTRACTION,
+        tier=SMALL,
+        confidential=False,
+        run_id="run-1",
+        job_id="job-1",
+        messages=(Message("user", (TextPart("synthetic"),)),),
+    )
+    assert DEFAULT_MAX_OUTPUT_TOKENS == 4096
+    assert request.max_output_tokens == 4096
+    assert request.reasoning_effort is None
+
+
+def test_incomplete_provider_result_is_propagated_logged_and_accounted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Covers repair-loop R16.5, R18.1: incomplete replies propagate reason and record usage."""
+    truncated = ProviderResult(
+        text='{"partial":',
+        tool_calls=(),
+        input_tokens=120,
+        output_tokens=4096,
+        incomplete_reason="max_output_tokens",
+    )
+    rig = Rig(
+        script=[truncated],
+        settings_env={"MODEL_QUOTA_SMALL_PUBLIC": "10000"},
+    )
+    with caplog.at_level(logging.WARNING):
+        response = rig.adapter.call(
+            _request(
+                purpose=Purpose.CLAIM_EXTRACTION,
+                tier=SMALL,
+                max_output_tokens=4096,
+            )
+        )
+    assert response.incomplete_reason == "max_output_tokens"
+    assert (response.input_tokens, response.output_tokens) == (120, 4096)
+    assert len(rig.calls.rows) == 1
+    assert rig.counters.used(TODAY, SMALL, PUBLIC) == 4216
+    assert "max_output_tokens" in caplog.text
+    assert PUBLIC_KEY not in caplog.text
+    assert '{"partial":' not in caplog.text

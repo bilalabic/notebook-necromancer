@@ -62,19 +62,28 @@ def _usage(input_tokens: int, output_tokens: int) -> dict[str, Any]:
     }
 
 
-def _response(output: list[dict[str, Any]], usage: dict[str, Any] | None) -> dict[str, Any]:
-    return {
+def _response(
+    output: list[dict[str, Any]],
+    usage: dict[str, Any] | None,
+    *,
+    status: str = "completed",
+    incomplete_details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
         "id": "resp_synthetic",
         "object": "response",
         "created_at": 0,
         "model": MODEL_ID,
-        "status": "completed",
+        "status": status,
         "output": output,
         "parallel_tool_calls": True,
         "tool_choice": "auto",
         "tools": [],
         "usage": usage,
     }
+    if incomplete_details is not None:
+        body["incomplete_details"] = incomplete_details
+    return body
 
 
 def _text_item(text: str) -> dict[str, Any]:
@@ -99,15 +108,24 @@ def _call_item(call_id: str, name: str, arguments: str) -> dict[str, Any]:
 
 
 def _ok(
-    output: list[dict[str, Any]], usage: dict[str, Any] | None
+    output: list[dict[str, Any]],
+    usage: dict[str, Any] | None,
+    *,
+    status: str = "completed",
+    incomplete_details: dict[str, Any] | None = None,
 ) -> Callable[[], httpx2.Response]:
-    return lambda: httpx2.Response(200, json=_response(output, usage))
-
-
-def _status(code: int, message: str = "synthetic failure") -> Callable[[], httpx2.Response]:
     return lambda: httpx2.Response(
-        code, json={"error": {"message": message, "type": "synthetic", "code": None}}
+        200, json=_response(output, usage, status=status, incomplete_details=incomplete_details)
     )
+
+
+def _status(
+    code: int, message: str = "synthetic failure", *, param: str | None = None
+) -> Callable[[], httpx2.Response]:
+    error: dict[str, Any] = {"message": message, "type": "synthetic", "code": None}
+    if param is not None:
+        error["param"] = param
+    return lambda: httpx2.Response(code, json={"error": error})
 
 
 def _request(**changes: Any) -> ModelRequest:
@@ -265,6 +283,68 @@ def test_json_schema_is_sent_as_text_format() -> None:
     text_format = recorder.body()["text"]["format"]
     assert text_format["type"] == "json_schema"
     assert text_format["schema"] == schema
+
+
+def test_reasoning_effort_is_sent_only_when_requested() -> None:
+    """Covers repair-loop R16.1: reasoning effort maps to Responses API reasoning.effort."""
+    without = Recorder(_ok([_text_item("ok")], _usage(1, 1)))
+    _complete(without, _request(reasoning_effort=None))
+    assert "reasoning" not in without.body()
+
+    with_low = Recorder(_ok([_text_item("ok")], _usage(1, 1)))
+    _complete(with_low, _request(reasoning_effort="low"))
+    assert with_low.body()["reasoning"] == {"effort": "low"}
+
+
+def test_unsupported_reasoning_400_retries_once_without_reasoning() -> None:
+    """Covers repair-loop R16.1: models rejecting reasoning.effort fall back cleanly once."""
+    recorder = Recorder(
+        _status(
+            400,
+            "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+            param="reasoning.effort",
+        ),
+        _ok([_text_item('{"ok": true}')], _usage(4, 2)),
+    )
+    result = _complete(recorder, _request(reasoning_effort="low"))
+    assert result.text == '{"ok": true}'
+    assert len(recorder.requests) == 2
+    assert recorder.body(0)["reasoning"] == {"effort": "low"}
+    assert "reasoning" not in recorder.body(1)
+
+
+def test_unrelated_400_raises_model_error_without_retry() -> None:
+    """Covers repair-loop R16.4: a 400 unrelated to reasoning is not retried."""
+    recorder = Recorder(_status(400, "Invalid schema syntax", param="text.format"))
+    with pytest.raises(ModelError):
+        _complete(recorder, _request(reasoning_effort="low"))
+    assert len(recorder.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "details", "expected"),
+    [
+        ("completed", None, None),
+        ("incomplete", {"reason": "max_output_tokens"}, "max_output_tokens"),
+        ("incomplete", {"reason": "content_filter"}, "content_filter"),
+        ("incomplete", None, "incomplete"),
+    ],
+)
+def test_incomplete_status_maps_to_incomplete_reason(
+    status: str, details: dict[str, Any] | None, expected: str | None
+) -> None:
+    """Covers repair-loop R16.4: incomplete Responses API replies surface their reason."""
+    recorder = Recorder(
+        _ok(
+            [_text_item('{"claims": [')],
+            _usage(50, 2048),
+            status=status,
+            incomplete_details=details,
+        )
+    )
+    result = _complete(recorder)
+    assert result.incomplete_reason == expected
+    assert result.output_tokens == 2048
 
 
 def test_missing_usage_counts_as_zero() -> None:

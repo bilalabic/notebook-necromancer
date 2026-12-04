@@ -10,6 +10,11 @@ from typing import Literal
 
 from necromancer_worker.core.stage import JsonValue
 
+# Default output token budget per call; leaves headroom for reasoning tokens plus JSON output.
+DEFAULT_MAX_OUTPUT_TOKENS = 4096
+
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high"]
+
 
 class Tier(StrEnum):
     """Model size class; the adapter maps a tier to a model ID from the settings."""
@@ -95,8 +100,9 @@ class ModelRequest:
     job_id: str
     messages: tuple[Message, ...]
     tools: tuple[ToolSpec, ...] = ()
-    max_output_tokens: int = 2048
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     json_schema: Mapping[str, JsonValue] | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +115,7 @@ class ModelResponse:
     output_tokens: int
     model_id: str
     call_id: str
+    incomplete_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
