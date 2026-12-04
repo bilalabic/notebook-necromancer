@@ -194,6 +194,8 @@ def run_reported(ctx: StageContext, deps: ReportsDeps) -> StageResult:
         if run.type is RunType.LINK_PULSE or not isinstance(overall_raw, str)
         else OverallStatus(overall_raw)
     )
+    reason_raw = summary_map.get("reason_code")
+    reason_code_col = reason_raw if isinstance(reason_raw, str) else run.reason_code
     public_raw = summary_map.get("public_label")
     public_label_col = None if ctx.confidential or not isinstance(public_raw, str) else public_raw
 
@@ -207,7 +209,7 @@ def run_reported(ctx: StageContext, deps: ReportsDeps) -> StageResult:
             confidential=ctx.confidential,
             checked_at=ended_at,
             overall_status=overall_status,
-            reason_code=run.reason_code,
+            reason_code=reason_code_col,
             public_label=public_label_col,
             achieved_level=run.achieved_level,
         )
@@ -658,11 +660,14 @@ def _guarded_texts(
     deps: ReportsDeps,
 ) -> dict[str, str]:
     phrases = banned_phrases(deps.settings)
-    data_missing = run.outcome is RunOutcome.DATA_MISSING
-    texts: dict[str, str] = {}
-
     summary_section = baseline_report.get("summary")
     summary_map = summary_section if isinstance(summary_section, Mapping) else {}
+    data_missing = (
+        run.outcome is RunOutcome.DATA_MISSING
+        or summary_map.get("overall_status") == OverallStatus.DATA_MISSING.value
+    )
+    texts: dict[str, str] = {}
+
     template_changes = str(summary_map.get("changes_since_previous") or "")
     if not template_changes:
         template_changes = changes_text(outbox.diff_from_json(diff_json))

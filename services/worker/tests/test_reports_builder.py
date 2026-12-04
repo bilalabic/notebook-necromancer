@@ -39,6 +39,7 @@ from necromancer_worker.reports.types import (
     FixStatus,
     LinkState,
     LinkView,
+    OverallStatus,
     PaperView,
     Priority,
     ReportInputs,
@@ -309,6 +310,100 @@ def test_link_pulse_report_has_summary_and_links_only() -> None:
     assert "links" in built.report
     assert "code_pulse" in _summary(built)
     validate_report(built.report)
+
+
+def test_link_pulse_without_outcome_builds_valid_honest_reports() -> None:
+    """Covers reports R1.5, R17.2, R19.3: real link_pulse runs carry outcome=None."""
+    link_run = RunView(
+        id=RUN,
+        paper_id=PAPER,
+        type=RunType.LINK_PULSE,
+        confidential=False,
+        requested_level=0,
+        outcome=None,
+        reason_code=None,
+        achieved_level=None,
+        started_at=WHEN,
+        ended_at=WHEN,
+    )
+    first = build_report(
+        _inputs(link_run, links=(LinkView("https://a.b/c", "code", LinkState.ALIVE),)),
+        SETTINGS,
+    )
+    validate_report(first.report)
+    assert cast(dict[str, Any], first.report["run"])["outcome"] is None
+    assert _summary(first)["overall_status"] is None
+    assert _summary(first)["public_label"] == "Not checked yet"
+    assert _summary(first)["level_label"] == "Not checked yet"
+    assert first.badge is None
+    assert first.resurrection is None
+    assert "environment" not in first.report
+    assert "result_comparison" not in first.report
+    assert "Reproducible" not in json.dumps(first.report)
+
+    # A second link_pulse report diffs cleanly against the first with no bogus status change.
+    first_stored = StoredReport(
+        id=first.report_id,
+        run_id=link_run.id,
+        paper_id=PAPER,
+        run_type=RunType.LINK_PULSE,
+        schema_version=1,
+        report=first.report,
+        confidential=False,
+        checked_at=WHEN,
+        overall_status=None,
+        reason_code=None,
+        public_label="Not checked yet",
+        achieved_level=None,
+    )
+    second_run = replace(link_run, id=str(uuid.UUID(int=13)), ended_at=LATER)
+    second = build_report(
+        _inputs(
+            second_run,
+            links=(LinkView("https://a.b/c", "code", LinkState.DEAD),),
+            previous=first_stored,
+        ),
+        SETTINGS,
+    )
+    validate_report(second.report)
+    assert second.change_set.status is None
+    assert second.change_set.level is None
+    assert dict(second.change_set.links_changed) == {"https://a.b/c": ("alive", "dead")}
+    assert "1 link state changed." in _summary(second)["changes_since_previous"]
+
+    # Confidential link_pulse without outcome never leaks any public label.
+    conf_run = replace(link_run, id=str(uuid.UUID(int=14)), confidential=True)
+    conf = build_report(_inputs(conf_run), SETTINGS)
+    validate_report(conf.report)
+    assert conf.badge is None
+    assert _summary(conf)["public_label"] is None
+    assert _summary(conf)["status_text"] == "not_checked"
+    assert not any(label in json.dumps(_summary(conf)) for label in PUBLIC_LABELS.values())
+
+    # After a data_missing code_pulse, a link_pulse repeats data_missing without forbidden labels.
+    dm_run = _run(RunOutcome.DATA_MISSING, achieved=0, run_id=str(uuid.UUID(int=15)))
+    dm_built = build_report(_inputs(dm_run), SETTINGS)
+    dm_stored = StoredReport(
+        id=dm_built.report_id,
+        run_id=dm_run.id,
+        paper_id=PAPER,
+        run_type=RunType.CODE_PULSE,
+        schema_version=1,
+        report=dm_built.report,
+        confidential=False,
+        checked_at=WHEN,
+        overall_status=OverallStatus.DATA_MISSING,
+        reason_code="synthetic_reason",
+        public_label=PUBLIC_LABELS["data_missing"],
+        achieved_level=0,
+    )
+    after_dm = build_report(_inputs(second_run, previous=dm_stored), SETTINGS)
+    validate_report(after_dm.report)
+    assert after_dm.badge is None
+    assert _summary(after_dm)["overall_status"] == "data_missing"
+    assert _summary(after_dm)["reason_code"] == "synthetic_reason"
+    assert _summary(after_dm)["achieved_level"] == 0
+    assert not any(label in json.dumps(after_dm.report) for label in FORBIDDEN_LABELS)
 
 
 def test_resurrection_spec_id_is_in_the_json_and_documents_exist() -> None:
@@ -657,3 +752,85 @@ def test_no_data_missing_report_reads_as_replicated_or_partial(
     else:
         assert not any(label in json.dumps(built.report) for label in FORBIDDEN_LABELS)
     assert built.badge is None or "Reproducible" not in built.badge.text
+
+
+@_PROPERTY
+@given(
+    previous=_inputs_strategy(run_id=str(uuid.UUID(int=97))),
+    links=st.lists(_links(), max_size=4),
+    findings=st.lists(_cards(), max_size=4),
+    confidential=st.booleans(),
+    has_previous=st.booleans(),
+)
+def test_outcome_less_link_pulse_always_validates_and_never_emits_badge(
+    previous: ReportInputs,
+    links: list[LinkView],
+    findings: list[FindingCard],
+    confidential: bool,
+    has_previous: bool,
+) -> None:
+    """Covers reports R1.2, R1.5, R17.2, R19.3: real link_pulse (outcome=None) always validates."""
+    prev_stored: StoredReport | None = None
+    effective_conf = confidential
+    if has_previous:
+        prev_built = build_report(previous, SETTINGS)
+        prev_sum = _summary(prev_built)
+        prev_status_raw = prev_sum.get("overall_status")
+        prev_stored = StoredReport(
+            id=prev_built.report_id,
+            run_id=previous.run.id,
+            paper_id=PAPER,
+            run_type=previous.run.type,
+            schema_version=1,
+            report=prev_built.report,
+            confidential=previous.run.confidential,
+            checked_at=WHEN,
+            overall_status=(
+                None
+                if previous.run.type is RunType.LINK_PULSE or not isinstance(prev_status_raw, str)
+                else OverallStatus(prev_status_raw)
+            ),
+            reason_code=previous.run.reason_code,
+            public_label=(
+                None
+                if previous.run.confidential or not isinstance(prev_sum.get("public_label"), str)
+                else str(prev_sum["public_label"])
+            ),
+            achieved_level=previous.run.achieved_level,
+        )
+        effective_conf = confidential or previous.run.confidential
+
+    lp_run = RunView(
+        id=RUN,
+        paper_id=PAPER,
+        type=RunType.LINK_PULSE,
+        confidential=effective_conf,
+        requested_level=0,
+        outcome=None,
+        reason_code=None,
+        achieved_level=None,
+        started_at=LATER,
+        ended_at=LATER,
+    )
+    built = build_report(
+        ReportInputs(
+            run=lp_run,
+            paper=PaperView(id=PAPER, title="Synthetic paper", publication_date_source=None),
+            links=tuple(links),
+            findings=tuple(findings),
+            environment=None,
+            claims=(),
+            previous=prev_stored,
+        ),
+        SETTINGS,
+    )
+    validate_report(built.report)
+    assert built.badge is None
+    assert built.report["badge"] is None
+    assert built.resurrection is None
+    assert cast(dict[str, Any], built.report["run"])["outcome"] is None
+    if effective_conf:
+        assert _summary(built)["public_label"] is None
+        assert not any(label in json.dumps(_summary(built)) for label in PUBLIC_LABELS.values())
+    if _summary(built)["overall_status"] == "data_missing":
+        assert not any(label in json.dumps(built.report) for label in FORBIDDEN_LABELS)

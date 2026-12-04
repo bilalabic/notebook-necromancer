@@ -361,6 +361,95 @@ def test_run_reported_link_pulse_repeats_code_pulse_and_creates_no_badge_or_spec
     assert store.get_badge(PAPER_ID) == badge_before
 
 
+def test_run_reported_link_pulse_with_null_outcome_succeeds_without_and_with_code_pulse() -> None:
+    """Covers reports R1.1, R1.5, R14.1, R19.3: real link_pulse runs carry outcome=None."""
+    # 1. Paper with no prior code check -> "Not checked yet", no badge, valid inline PDF.
+    first_link = _run(
+        RUN_1,
+        run_type=RunType.LINK_PULSE,
+        outcome=None,
+        reason_code=None,
+        achieved_level=None,
+        ended_at=START - timedelta(hours=2),
+    )
+    deps, clock, store, _outbox, blobs, _wire = _rig(
+        runs=(first_link,),
+        links={RUN_1: (LinkView("https://example.org/code", "code", LinkState.ALIVE),)},
+    )
+    res1 = run_reported(_ctx(run_id=RUN_1, clock=clock), deps)
+    assert res1.outcome == "completed"
+    assert res1.details["pdf_state"] == PdfState.DONE.value
+    rep1 = store.get_report(RUN_1)
+    assert rep1 is not None
+    assert rep1.overall_status is None
+    assert rep1.reason_code is None
+    assert rep1.public_label == "Not checked yet"
+    assert rep1.achieved_level is None
+    assert store.get_badge(PAPER_ID) is None
+    assert store.get_resurrection_spec(RUN_1) is None
+    assert blobs.exists(pdf_blob_key(RUN_1))
+    pdf_text = _extract_pdf_text(blobs.get(pdf_blob_key(RUN_1)))
+    assert "Not checked yet" in pdf_text
+    assert "Reproducible" not in pdf_text
+
+    # 2. Paper with a prior code_pulse -> link_pulse (outcome=None) repeats state/reason/level/date
+    #    and preserves the existing badge untouched.
+    code_run = _run(
+        RUN_1,
+        run_type=RunType.CODE_PULSE,
+        outcome=RunOutcome.REPAIRED,
+        reason_code="fix_tested",
+        achieved_level=1,
+        ended_at=START - timedelta(hours=1),
+    )
+    followup_link = _run(
+        RUN_2,
+        run_type=RunType.LINK_PULSE,
+        outcome=None,
+        reason_code=None,
+        achieved_level=None,
+        ended_at=START,
+    )
+    deps2, clock2, store2, _outbox2, blobs2, _wire2 = _rig(
+        runs=(code_run, followup_link),
+        links={
+            RUN_1: (LinkView("https://example.org/d.csv", "data", LinkState.ALIVE),),
+            RUN_2: (LinkView("https://example.org/d.csv", "data", LinkState.DEAD),),
+        },
+    )
+    run_reported(_ctx(run_id=RUN_1, clock=clock2), deps2)
+    badge_before = store2.get_badge(PAPER_ID)
+    assert badge_before is not None
+
+    res2 = run_reported(_ctx(run_id=RUN_2, clock=clock2), deps2)
+    assert res2.outcome == "completed"
+    assert res2.details["pdf_state"] == PdfState.DONE.value
+    rep2 = store2.get_report(RUN_2)
+    assert rep2 is not None
+    assert rep2.overall_status is None
+    assert rep2.reason_code == "fix_tested"
+    assert rep2.public_label == "Reproducible with a tested fix"
+    assert rep2.achieved_level is None
+    assert store2.get_badge(PAPER_ID) == badge_before
+    assert store2.get_resurrection_spec(RUN_2) is None
+    summary2 = cast(dict[str, JsonValue], rep2.report["summary"])
+    assert summary2["overall_status"] == "repairable"
+    assert summary2["reason_code"] == "fix_tested"
+    assert summary2["achieved_level"] == 1
+    assert summary2["level_label"] == "Code runs"
+    assert summary2["code_pulse"] == {
+        "overall_status": "repairable",
+        "public_label": "Reproducible with a tested fix",
+        "reason_code": "fix_tested",
+        "checked_at": (START - timedelta(hours=1)).isoformat(),
+    }
+    diff2 = cast(dict[str, JsonValue], rep2.report["diff"])
+    assert diff2["status"] is None
+    assert diff2["level"] is None
+    assert diff2["links_changed"] == {"https://example.org/d.csv": ["alive", "dead"]}
+    assert blobs2.exists(pdf_blob_key(RUN_2))
+
+
 def test_run_reported_skips_check_failed_run_and_preserves_badge() -> None:
     """Covers reports R2.6, R19.5."""
     failed = FailedRunView(

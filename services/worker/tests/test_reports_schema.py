@@ -402,3 +402,98 @@ def test_data_missing_with_forbidden_label_fails() -> None:
         match="data_missing status cannot contain label 'Fully replicated'",
     ):
         validate_report(report)
+
+
+def _link_pulse_doc(
+    *,
+    outcome: str | None = None,
+    overall_status: str | None = None,
+    public_label: str | None = "Not checked yet",
+    level_label: str = "Not checked yet",
+    badge: dict[str, object] | None = None,
+) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "run": {
+            "id": str(uuid4()),
+            "type": "link_pulse",
+            "outcome": outcome,
+            "reason_code": None,
+            "requested_level": 0,
+            "achieved_level": None,
+            "confidential": False,
+            "started_at": "2026-12-01T10:00:00Z",
+            "ended_at": "2026-12-01T10:01:00Z",
+        },
+        "paper": {
+            "id": str(uuid4()),
+            "title": "Test Paper",
+        },
+        "summary": {
+            "overall_status": overall_status,
+            "public_label": public_label,
+            "reason_code": None,
+            "requested_level": 0,
+            "achieved_level": None,
+            "level_label": level_label,
+            "changes_since_previous": "First report for this paper.",
+        },
+        "findings": [],
+        "links": {"checked": [], "code_link_not_found": False},
+        "badge": badge,
+        "resurrection_spec_id": None,
+    }
+
+
+def test_link_pulse_without_outcome_validates_with_and_without_repeated_status() -> None:
+    """Covers reports R1.2, R1.5: link_pulse allows null outcome and null or repeated status."""
+    validate_report(_link_pulse_doc(outcome=None, overall_status=None))
+    validate_report(
+        _link_pulse_doc(
+            outcome=None,
+            overall_status="repairable",
+            public_label="Reproducible with a tested fix",
+            level_label="Code runs",
+        )
+    )
+
+
+@pytest.mark.parametrize("run_type", ["code_pulse", "full_replication"])
+def test_code_runs_still_require_non_null_outcome_and_overall_status(run_type: str) -> None:
+    """Covers reports R1.2: null outcome or overall_status is rejected for code runs."""
+    doc_null_outcome = _link_pulse_doc(
+        outcome=None,
+        overall_status="working",
+        public_label="Reproducible",
+        level_label="Code runs",
+    )
+    assert isinstance(doc_null_outcome["run"], dict)
+    doc_null_outcome["run"]["type"] = run_type
+    with pytest.raises(ValidationError):
+        validate_report(doc_null_outcome)
+
+    doc_null_status = _link_pulse_doc(outcome="working", overall_status=None)
+    assert isinstance(doc_null_status["run"], dict)
+    doc_null_status["run"]["type"] = run_type
+    with pytest.raises(ValidationError):
+        validate_report(doc_null_status)
+
+
+def test_link_pulse_honesty_semantic_rules_reject_badge_and_fake_code_labels() -> None:
+    """Covers reports R1.2, R19.3: link_pulse never carries a badge or unchecked code labels."""
+    with pytest.raises(ValidationError, match="badge"):
+        validate_report(
+            _link_pulse_doc(
+                badge={
+                    "text": "Necromancer: Reproducible",
+                    "level_label": "Code runs",
+                    "checked_at": "2026-12-01",
+                    "issuer": "Notebook Necromancer, Ilynt Labs",
+                    "criteria_path": "/badge/criteria",
+                }
+            )
+        )
+    with pytest.raises(ValidationError, match="public_label"):
+        validate_report(_link_pulse_doc(overall_status=None, public_label="Reproducible"))
+    with pytest.raises(ValidationError, match="level_label"):
+        validate_report(_link_pulse_doc(overall_status=None, level_label="Code runs"))

@@ -7,7 +7,7 @@ can carry a notebook value is masked with ``masking.mask_text``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -47,10 +47,22 @@ _STATUS_OF_OUTCOME: dict[RunOutcome, OverallStatus] = {
     RunOutcome.UNREPAIRABLE: OverallStatus.UNREPAIRABLE,
     RunOutcome.DATA_MISSING: OverallStatus.DATA_MISSING,
 }
+_OUTCOME_OF_STATUS: dict[OverallStatus, RunOutcome] = {
+    status: outcome for outcome, status in _STATUS_OF_OUTCOME.items()
+}
+_CODE_RUN_TYPES = (RunType.CODE_PULSE, RunType.FULL_REPLICATION)
+_FORBIDDEN_DATA_MISSING_LABELS = frozenset(
+    {
+        "Replicated on critical cells",
+        "Fully replicated",
+        "Reproducible",
+        "Reproducible with a tested fix",
+    }
+)
 
 
 def _changes_since(
-    previous: StoredReport | None, status: OverallStatus, achieved: int | None
+    previous: StoredReport | None, status: OverallStatus | None, achieved: int | None
 ) -> str:
     """Describe what changed since the previous stored report, from stored fields only.
 
@@ -62,7 +74,8 @@ def _changes_since(
     parts: list[str] = []
     if previous.overall_status != status:
         before = previous.overall_status.value if previous.overall_status else "none"
-        parts.append(f"Status changed from {before} to {status.value}.")
+        after = status.value if status else "none"
+        parts.append(f"Status changed from {before} to {after}.")
     if previous.achieved_level != achieved:
         parts.append(
             f"Verification level changed from {_level_number(previous.achieved_level)} "
@@ -75,10 +88,93 @@ def _level_number(level: int | None) -> str:
     return "none" if level is None else str(level)
 
 
+def _repeated_level_label(
+    previous: StoredReport,
+    status: OverallStatus | None,
+    achieved: int | None,
+) -> str:
+    """Return the achieved level label repeated from the latest code-pulse report (R1.5)."""
+    prev_summary = previous.report.get("summary") if isinstance(previous.report, Mapping) else None
+    raw_label = prev_summary.get("level_label") if isinstance(prev_summary, Mapping) else None
+    if (
+        isinstance(raw_label, str)
+        and raw_label.strip()
+        and (
+            status is not OverallStatus.DATA_MISSING
+            or raw_label not in _FORBIDDEN_DATA_MISSING_LABELS
+        )
+    ):
+        return raw_label
+    if status is OverallStatus.DATA_MISSING:
+        safe_level = 0 if achieved is None or achieved >= 2 else achieved
+        return level_label(safe_level, ())
+    if achieved is None:
+        return public_label(None)
+    return level_label(achieved, ())
+
+
+def _link_pulse_summary(inputs: ReportInputs) -> JsonValue:
+    """Build the Summary section for a ``link_pulse`` run without a code outcome (R1.5)."""
+    run = inputs.run
+    prev = inputs.previous
+    if prev is not None and prev.run_type in _CODE_RUN_TYPES:
+        status = prev.overall_status
+        reason = prev.reason_code
+        achieved = prev.achieved_level
+        if status is OverallStatus.DATA_MISSING and achieved is not None and achieved >= 2:
+            achieved = 0
+        prev_outcome = _OUTCOME_OF_STATUS[status] if status is not None else None
+        if prev.confidential:
+            pub_label: str | None = None
+            status_code = status.value if status is not None else "not_checked"
+            label_text = f"{status_code} ({reason})" if reason else status_code
+        else:
+            pub_label = prev.public_label or public_label(prev_outcome)
+            if status is OverallStatus.DATA_MISSING and pub_label in _FORBIDDEN_DATA_MISSING_LABELS:
+                pub_label = public_label(RunOutcome.DATA_MISSING)
+            label_text = f"{pub_label} ({reason})" if reason else pub_label
+        shown_level_label = _repeated_level_label(prev, status, achieved)
+        repairable_note = REPAIRABLE_NOTE if status is OverallStatus.REPAIRABLE else None
+    else:
+        status = None
+        reason = None
+        achieved = None
+        pub_label = public_label(None)
+        label_text = pub_label
+        shown_level_label = pub_label
+        repairable_note = None
+
+    return {
+        "overall_status": status.value if status is not None else None,
+        "public_label": pub_label,
+        "status_text": label_text,
+        "reason_code": reason,
+        "requested_level": run.requested_level,
+        "achieved_level": achieved,
+        "level_label": shown_level_label,
+        "changes_since_previous": _changes_since(prev, status, achieved),
+        "repairable_note": repairable_note,
+        "current_version": (
+            {"commit": run.current_version, "note": CURRENT_VERSION_NOTE}
+            if run.current_version
+            else None
+        ),
+        "publication_date": (
+            inputs.paper.publication_date.isoformat() if inputs.paper.publication_date else None
+        ),
+        "publication_date_source": inputs.paper.publication_date_source,
+        "revision": str(run.revision),
+        "revision_reason": run.revision_reason,
+        "code_pulse": _latest_code_pulse(prev),
+    }
+
+
 def summary(inputs: ReportInputs) -> JsonValue:
     """Build the Summary section (R2)."""
     run = inputs.run
     if run.outcome is None:
+        if run.type is RunType.LINK_PULSE:
+            return _link_pulse_summary(inputs)
         raise ValueError("a report needs a completed run outcome")
     status = _STATUS_OF_OUTCOME[run.outcome]
     label_text = status_text(run.outcome, run.reason_code)  # raises without a reason code
@@ -120,11 +216,13 @@ def summary(inputs: ReportInputs) -> JsonValue:
 
 def _latest_code_pulse(previous: StoredReport | None) -> JsonValue:
     """Repeat the latest code-pulse report's status and date (R1.5)."""
-    if previous is None or previous.run_type is not RunType.CODE_PULSE:
+    if previous is None or previous.run_type not in _CODE_RUN_TYPES:
         return {"public_label": public_label(None), "checked_at": None}
     return {
         "overall_status": previous.overall_status.value if previous.overall_status else None,
-        "public_label": previous.public_label or public_label(None),
+        "public_label": (
+            None if previous.confidential else (previous.public_label or public_label(None))
+        ),
         "reason_code": previous.reason_code,
         "checked_at": previous.checked_at.isoformat(),
     }

@@ -226,3 +226,80 @@ def test_link_pulse_repeats_latest_code_pulse_report() -> None:
     none = build(run_type=RunType.LINK_PULSE)
     assert none["code_pulse"] == {"public_label": "Not checked yet", "checked_at": None}
     assert "code_pulse" not in build(previous=prev)
+
+
+def test_link_pulse_without_outcome_handles_unchecked_and_repeated_code_reports() -> None:
+    """Covers reports R1.5, R13.1, R13.5: link_pulse runs arrive with outcome=None."""
+    unchecked = build(run_type=RunType.LINK_PULSE, outcome=None, achieved=None, requested=0)
+    assert unchecked["overall_status"] is None
+    assert unchecked["public_label"] == "Not checked yet"
+    assert unchecked["status_text"] == "Not checked yet"
+    assert unchecked["reason_code"] is None
+    assert unchecked["achieved_level"] is None
+    assert unchecked["level_label"] == "Not checked yet"
+    assert unchecked["repairable_note"] is None
+    assert unchecked["code_pulse"] == {"public_label": "Not checked yet", "checked_at": None}
+
+    prev_link = stored(
+        None, run_type=RunType.LINK_PULSE, achieved=None, label=PUBLIC_LABELS["not_checked"]
+    )
+    second_link = build(
+        run_type=RunType.LINK_PULSE, outcome=None, achieved=None, requested=0, previous=prev_link
+    )
+    assert second_link["overall_status"] is None
+    assert second_link["public_label"] == "Not checked yet"
+    assert second_link["changes_since_previous"] == "No change since the previous report."
+
+    prev_full = stored(
+        OverallStatus.REPAIRABLE,
+        run_type=RunType.FULL_REPLICATION,
+        achieved=3,
+        label=PUBLIC_LABELS["repaired"],
+    )
+    repeated = build(
+        run_type=RunType.LINK_PULSE, outcome=None, achieved=None, requested=0, previous=prev_full
+    )
+    assert repeated["overall_status"] == "repairable"
+    assert repeated["public_label"] == "Reproducible with a tested fix"
+    assert repeated["status_text"] == "Reproducible with a tested fix (x)"
+    assert repeated["reason_code"] == "x"
+    assert repeated["achieved_level"] == 3
+    assert repeated["level_label"] == "Fully replicated"
+    assert repeated["repairable_note"] == REPAIRABLE_NOTE
+    assert repeated["code_pulse"] == {
+        "overall_status": "repairable",
+        "public_label": "Reproducible with a tested fix",
+        "reason_code": "x",
+        "checked_at": NOW.isoformat(),
+    }
+
+    prev_dm = StoredReport(
+        id=str(uuid.UUID(int=19)),
+        run_id=str(uuid.UUID(int=18)),
+        paper_id=PAPER,
+        run_type=RunType.CODE_PULSE,
+        schema_version=1,
+        report={"summary": {"level_label": "missing: dataset.csv"}},
+        confidential=False,
+        checked_at=NOW,
+        overall_status=OverallStatus.DATA_MISSING,
+        reason_code="data_unavailable",
+        public_label=PUBLIC_LABELS["data_missing"],
+        achieved_level=0,
+        pdf_state=PdfState.DONE,
+    )
+    repeated_dm = build(
+        run_type=RunType.LINK_PULSE, outcome=None, achieved=None, requested=0, previous=prev_dm
+    )
+    assert repeated_dm["overall_status"] == "data_missing"
+    assert repeated_dm["public_label"] == "Code or data unavailable"
+    assert repeated_dm["reason_code"] == "data_unavailable"
+    assert repeated_dm["achieved_level"] == 0
+    assert repeated_dm["level_label"] == "missing: dataset.csv"
+    assert repeated_dm["repairable_note"] is None
+
+
+def test_full_replication_without_outcome_is_still_refused() -> None:
+    """Covers reports R2.1."""
+    with pytest.raises(ValueError, match="outcome"):
+        build(run_type=RunType.FULL_REPLICATION, outcome=None)

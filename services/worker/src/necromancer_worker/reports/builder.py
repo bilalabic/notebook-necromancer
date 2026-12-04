@@ -26,7 +26,7 @@ from necromancer_worker.reports.badge import BadgeData, badge_data
 from necromancer_worker.reports.config import ReportsSettings
 from necromancer_worker.reports.diff import ReportDiff, diff, finding_key, is_empty
 from necromancer_worker.reports.findings import order, priority, to_mapping, validate_card
-from necromancer_worker.reports.labels import public_label
+from necromancer_worker.reports.labels import PUBLIC_LABELS, public_label
 from necromancer_worker.reports.masking import mask_document
 from necromancer_worker.reports.resurrection import ResurrectionDocs, resurrection_documents
 from necromancer_worker.reports.schema import validate_report
@@ -145,14 +145,14 @@ def _cards(inputs: ReportInputs) -> list[dict[str, JsonValue]]:
 
 
 def _run_section(run: RunView) -> dict[str, JsonValue]:
-    if run.outcome is None:
+    if run.outcome is None and run.type is not RunType.LINK_PULSE:
         raise ValueError("a report needs a completed run outcome")
     if run.started_at is None or run.ended_at is None:
         raise ValueError("a report needs the run start and end time")
     return {
         "id": run.id,
         "type": run.type.value,
-        "outcome": run.outcome.value,
+        "outcome": None if run.outcome is None else run.outcome.value,
         "reason_code": run.reason_code,
         "requested_level": run.requested_level,
         "achieved_level": run.achieved_level,
@@ -182,10 +182,13 @@ def _paper_section(paper: PaperView) -> dict[str, JsonValue]:
 
 def _hide_public_label(section: dict[str, JsonValue]) -> None:
     """Replace the public label of a confidential Summary by status and reason code (R17.2)."""
-    status = str(section["overall_status"])
+    raw_status = section.get("overall_status")
+    status = raw_status if isinstance(raw_status, str) and raw_status else "not_checked"
     code = section.get("reason_code")
     section["public_label"] = None
     section["status_text"] = f"{status} ({code})" if code else status
+    if section.get("level_label") in PUBLIC_LABELS.values():
+        section["level_label"] = "not_checked"
     pulse = section.get("code_pulse")
     if isinstance(pulse, dict):
         pulse["public_label"] = None
@@ -280,13 +283,16 @@ def build_report(inputs: ReportInputs, settings: ReportsSettings) -> BuiltReport
     """
     run = inputs.run
     outcome = run.outcome
-    if outcome is None:
+    if outcome is None and run.type is not RunType.LINK_PULSE:
         raise ValueError("a report needs a completed run outcome")
-    status = _status(outcome)
     report_id = report_id_for(run.id)
 
     summary_section = _summary_section(inputs)
-    badge = badge_data(run, report_id, public_label(outcome), str(summary_section["level_label"]))
+    badge = (
+        None
+        if outcome is None
+        else badge_data(run, report_id, public_label(outcome), str(summary_section["level_label"]))
+    )
     spec_id = None if run.type is RunType.LINK_PULSE else resurrection_spec_id_for(run.id)
 
     doc: dict[str, JsonValue] = {
@@ -300,6 +306,8 @@ def build_report(inputs: ReportInputs, settings: ReportsSettings) -> BuiltReport
         "resurrection_spec_id": spec_id,
     }
     if run.type is not RunType.LINK_PULSE:
+        assert outcome is not None
+        status = _status(outcome)
         doc["environment"] = environment_section(inputs.environment, run.achieved_level)
         doc["result_comparison"] = result_comparison(inputs.claims, status)
 
