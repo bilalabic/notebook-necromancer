@@ -6,6 +6,7 @@ Covers link-pulse R7.
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import UTC, date, datetime
 
 import pytest
@@ -288,5 +289,8 @@ def test_in_memory_sink_records_cards() -> None:
 def test_card_validates_against_reports_schema() -> None:
     """Covers link-pulse R7.1. When reports is importable, every card passes validate_card."""
     findings = pytest.importorskip("necromancer_worker.reports.findings")
+    run_id = str(uuid.UUID(int=1))
     for result in _all_cards():
-        assert findings.validate_card(_card(result)) == []
+        card = card_for(_artifact(), result, "row-1", run_id)
+        assert card is not None
+        assert findings.validate_card(card) == []

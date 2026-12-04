@@ -5,6 +5,7 @@ Covers link-pulse R10.4 and R13.1.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
@@ -290,7 +291,7 @@ def test_build_deps_assembles_live_components_and_closes_resources(
 def test_build_deps_with_none_registry_returns_none_when_reports_sink_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Covers link-pulse R10.4. Without a registry or reports sink, finding_sink returns None."""
+    """Covers link-pulse R10.4. Without a registry, missing DSN or sink module yields None."""
     dummy_store = PgLinkCheckStore(cast("Any", object()))
     dummy_reader = PgArtifactReader(cast("Any", object()))
     monkeypatch.setattr(
@@ -301,9 +302,57 @@ def test_build_deps_with_none_registry_returns_none_when_reports_sink_absent(
     )
     monkeypatch.setattr(wiring, "client_from_env", lambda _env=None: object())
 
-    deps = build_deps({"NECRO_CACHE_DIR": str(tmp_path / "cache")}, None)
+    # Absent NECRO_DB_URL_LINK_PULSE returns None even when reports.finding_sink is importable.
+    deps_no_dsn = build_deps({"NECRO_CACHE_DIR": str(tmp_path / "cache")}, None)
     try:
-        assert deps.checker.finding_sink() is None
+        assert deps_no_dsn.checker.finding_sink() is None
+    finally:
+        close_deps(deps_no_dsn)
+
+    # Absent reports.finding_sink module returns None even when NECRO_DB_URL_LINK_PULSE is set.
+    dsn = "postgresql://necro_link_pulse:pw@db.invalid:5432/app"
+    real_import = importlib.import_module
+
+    def missing_sink(name: str, package: str | None = None) -> object:
+        if name == wiring._REPORTS_SINK_MODULE:
+            raise ModuleNotFoundError(name)
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", missing_sink)
+    deps_no_mod = build_deps(
+        {"NECRO_CACHE_DIR": str(tmp_path / "cache"), "NECRO_DB_URL_LINK_PULSE": dsn}, None
+    )
+    try:
+        assert deps_no_mod.checker.finding_sink() is None
+    finally:
+        close_deps(deps_no_mod)
+
+
+def test_build_deps_with_none_registry_resolves_real_reports_sink_for_link_pulse_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Covers link-pulse R10.4. CLI resolves PgFindingSink with link-pulse DSN only."""
+    pytest.importorskip("necromancer_worker.reports.finding_sink")
+    dummy_store = PgLinkCheckStore(cast("Any", object()))
+    dummy_reader = PgArtifactReader(cast("Any", object()))
+    monkeypatch.setattr(
+        PgLinkCheckStore, "from_env", classmethod(lambda cls, env=None: dummy_store)
+    )
+    monkeypatch.setattr(
+        PgArtifactReader, "from_env", classmethod(lambda cls, env=None: dummy_reader)
+    )
+    monkeypatch.setattr(wiring, "client_from_env", lambda _env=None: object())
+
+    env = {
+        "NECRO_CACHE_DIR": str(tmp_path / "cache"),
+        "NECRO_DB_URL_LINK_PULSE": "postgresql://necro_link_pulse:pw@db.invalid:5432/app",
+        "NECRO_DB_URL_REPORTER": "postgresql://necro_reporter:pw@db.invalid:5432/app",
+    }
+    deps = build_deps(env, None)
+    try:
+        sink = deps.checker.finding_sink()
+        assert sink is not None
+        assert repr(sink) == "PgFindingSink(stages=[link_check])"
     finally:
         close_deps(deps)
 
