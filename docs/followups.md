@@ -259,3 +259,17 @@ Security and exposure:
 - Link-pulse dedup note: `public.findings` has no `UNIQUE` constraint on `(run_id, finding_key)` or `(run_id, evidence->>'log_location')` and non-reporter stage roles are INSERT-only, so `PgFindingSink` inserts without `RETURNING`; if dedup on `link_checks/<row id>` is desired, add a partial unique index and `ON CONFLICT DO NOTHING`.
 - Confidential first-report notice: `outbox.immediate_row` returns `None` when `first_report=True` (zero change counts, R15.3); confirm whether R15.7 should emit a first-report notice for confidential runs.
 - `reports/__init__.py` does not export `render_pdf` / `PdfRenderError` yet (callers import from `reports.pdf`).
+
+## web-panel (landing review)
+
+- `supabase/migrations/20261205030300_web-panel_removals.sql:90`: `request_removal` hardcodes `v_daily_limit constant int := 5`, whereas `apps/web/lib/removal.ts:107` reads `PANEL_REMOVAL_REQUESTS_PER_DAY`; lowering below 5 works in app code, while raising above 5 remains capped at 5 in SQL until `daily_limit` is passed or configured in DB.
+- `apps/web/lib/removal.ts:60-83`: `isVerifiedAuthorForPaper` queries `authorships` via `createAdminClient()` without checking `is_public_paper(paperId)` first; adding that check prevents direct `checkRemovalEligibility(uuid)` probes against non-public paper UUIDs (UUIDv4 is unguessable and `request_removal` gates writes).
+- `apps/web/lib/queries/public-paper.ts:878-882`: validate `http:`/`https:` scheme on `repoUrl` and `notebookUrl` before rendering `<a href>` on `/p/[paperId]` for defense-in-depth.
+- `apps/web/app/targets/new/actions.ts:167-176`: reuse `lib/destinations.ts:validateDestination` instead of `detect-format.ts:checkDestination` so Telegram (1-4 digit chat IDs) and Slack URL validation match `targets/[id]` and `spaces/[spaceId]`.
+- `apps/web/lib/queries/targets.ts:388-399`: `getTargetDetail` does not exclude `journal_space_id IS NOT NULL`, so a space editor opening `/targets/<submissionTargetId>` sees the non-space target layout with `/p/<id>` links instead of redirecting to `/spaces/<spaceId>` (no leak; RLS restricts to editors).
+- `apps/web/lib/signed-url-keys.ts:71`: normalize `runId.toLowerCase()` in `expectedPrefix` so uppercase UUID path params match lowercase storage keys.
+- `apps/web/tests/unit/bundle-scan.spec.ts:11`: add `"REMOVAL_IP_SALT"` to `SECRET_NAMES` alongside `SUPABASE_SERVICE_ROLE_KEY` and `ORCID_CLIENT_SECRET`.
+- `supabase/config.toml` was generated with `supabase@2.122.1` (`supabase@3.5.0` loads it cleanly; `3.5.0`'s `init` defaults to `config.jsonc` while specs/tests expect `config.toml`).
+- `t04` tightened notebook URL classification to mirror the resolver (`example.com .ipynb`, legacy `kaggle.com/<owner>/<slug>`, and GitHub non-`.ipynb` blobs classify as `unknown`).
+- `DESIGN.md` lists `--rose` as `#e2a1a6` while `/design` no longer prints raw hex values.
+- `PgSubmissionTargets` (`scheduler-events`): `t07` granted `necro_scheduler` `SELECT` on `public.journal_space_editors`/`public.journal_spaces` and `SELECT`/`INSERT` on `public.targets` with matching RLS policies; a journal space without `intake_owner_id` still returns 500 rather than a defined 503 unless decided otherwise.

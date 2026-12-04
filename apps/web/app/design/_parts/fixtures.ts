@@ -72,29 +72,23 @@ export function tagFieldsFor(paper: PaperRecord): TagField[] {
   ];
 }
 
-/** Text pairs on the gold tag, with the ratios computed from the hex values in globals.css. */
+/** Text pairs on the gold tag, with the ratios documented in DESIGN.md section 2. */
 export const tagContrast: {
   id: string;
   text: string;
-  fg: string;
-  bg: string;
   ratio: string;
   used: string;
 }[] = [
   {
     id: "ink",
     text: "gold-ink",
-    fg: "#1d1708",
-    bg: "#d9b45f",
-    ratio: "9.0 to 1",
+    ratio: "8.0 to 1",
     used: "Label, accession number, field values, monospace repository and notebook paths",
   },
   {
     id: "soft",
     text: "gold-ink-soft",
-    fg: "#33290c",
-    bg: "#d9b45f",
-    ratio: "7.3 to 1",
+    ratio: "6.7 to 1",
     used: "Field names (Published, Venue, Repository, Notebook, Condition) and the line above the number",
   },
 ];

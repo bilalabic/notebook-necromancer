@@ -26,14 +26,25 @@ OWNER = uuid4()
 DECIDER = uuid4()
 
 
-def _standins(conn: Conn) -> None:
+def _has_resolver_select_policy(conn: Conn, table: str) -> bool:
+    row = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = %s "
+        "AND permissive = 'PERMISSIVE' AND cmd IN ('SELECT', 'ALL') "
+        "AND 'necro_resolver' = ANY(roles))",
+        (table,),
+    ).fetchone()
+    return bool(row and row[0])
+
+
+def _standins(conn: Conn, *, add_resolver_policies: bool = True) -> None:
     """Create web-panel's tables with its column names, when its migration is absent."""
     conn.execute(
         "CREATE TABLE IF NOT EXISTS public.targets ("
         "id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL, "
         "type text NOT NULL CHECK (type IN ('paper', 'person', 'institution', 'sub_unit')), "
         "identifier text NOT NULL, ror_id text, subunit_selection jsonb, "
-        "link_frequency text, code_frequency text, journal_space_id uuid, "
+        "link_frequency text NOT NULL DEFAULT 'weekly', "
+        "code_frequency text NOT NULL DEFAULT 'monthly', journal_space_id uuid, "
         "active boolean NOT NULL DEFAULT true, UNIQUE (owner_id, type, identifier))"
     )
     conn.execute(
@@ -42,12 +53,24 @@ def _standins(conn: Conn) -> None:
         "decision text NOT NULL CHECK (decision IN ('approved', 'rejected')), "
         "decided_by uuid NOT NULL, decided_at timestamptz NOT NULL DEFAULT now())"
     )
-    # web-panel's second migration grants necro_resolver select on both tables.
+    if conn.execute("SELECT to_regclass('auth.users')").fetchone() not in (None, (None,)):
+        for user_id in (OWNER, DECIDER):
+            conn.execute(
+                "INSERT INTO auth.users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING", (user_id,)
+            )
+    # web-panel's second migration grants necro_resolver select and RLS policies on both tables.
     conn.execute("GRANT SELECT ON public.targets, public.subunit_approvals TO necro_resolver")
+    if add_resolver_policies:
+        for table in ("targets", "subunit_approvals"):
+            if not _has_resolver_select_policy(conn, table):
+                conn.execute(
+                    f"CREATE POLICY resolver_standin_read ON public.{table} FOR SELECT "
+                    "TO necro_resolver USING (true)"
+                )
 
 
 @contextmanager
-def _database() -> Iterator[str]:
+def _database(*, add_resolver_policies: bool = True) -> Iterator[str]:
     """A migrated database with the stand-ins.
 
     ``subunit_author_matches`` is the resolver's own table: the engine RLS migration gives
@@ -56,7 +79,7 @@ def _database() -> Iterator[str]:
     with fresh_database(os.environ["NECRO_TEST_DATABASE_URL"]) as url:
         with psycopg.connect(url) as conn:
             apply_migrations(conn)
-            _standins(conn)
+            _standins(conn, add_resolver_policies=add_resolver_policies)
         yield url
 
 
@@ -157,7 +180,7 @@ def test_row_level_security_without_policy_hides_rows_from_the_resolver_role() -
     ``subunit_approvals`` are web-panel's: the test adds, one table at a time, the select
     policies web-panel's migration owns.
     """
-    with _database() as url, psycopg.connect(url) as admin:
+    with _database(add_resolver_policies=False) as url, psycopg.connect(url) as admin:
         target_id = _target(admin, "paper", "10.0000/synthetic-rls")
         admin.execute(
             "INSERT INTO public.subunit_approvals (target_id, decision, decided_by) "
@@ -171,6 +194,24 @@ def test_row_level_security_without_policy_hides_rows_from_the_resolver_role() -
         )
         admin.execute("ALTER TABLE public.targets ENABLE ROW LEVEL SECURITY")
         admin.execute("ALTER TABLE public.subunit_approvals ENABLE ROW LEVEL SECURITY")
+        admin.commit()
+
+        # Verify web-panel's shipped necro_resolver policies work out of the box, then drop them
+        # inside this throwaway DB to verify fail-closed RLS when policies are absent.
+        assert _has_resolver_select_policy(admin, "targets")
+        assert _has_resolver_select_policy(admin, "subunit_approvals")
+        with _resolver_reader(url) as reader:
+            assert reader.target(target_id) == TargetRef(
+                target_id, "paper", "10.0000/synthetic-rls"
+            )
+            assert reader.subunit_approval(target_id) == SubunitApproval(
+                target_id, "approved", ("A1",)
+            )
+
+        admin.execute("DROP POLICY IF EXISTS engine_necro_resolver_select ON public.targets")
+        admin.execute(
+            "DROP POLICY IF EXISTS engine_necro_resolver_select ON public.subunit_approvals"
+        )
         admin.commit()
 
         with _resolver_reader(url) as reader:

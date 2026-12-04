@@ -100,16 +100,30 @@ def _standins(conn: Conn) -> None:
         "id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL, "
         "type text NOT NULL CHECK (type IN ('paper', 'person', 'institution', 'sub_unit')), "
         "identifier text NOT NULL, ror_id text, subunit_selection jsonb, "
-        "link_frequency text, code_frequency text, journal_space_id uuid, "
+        "link_frequency text NOT NULL DEFAULT 'weekly', "
+        "code_frequency text NOT NULL DEFAULT 'monthly', "
+        "journal_space_id uuid, submission_id text, "
         "active boolean NOT NULL DEFAULT true, UNIQUE (owner_id, type, identifier))"
     )
 
 
 def _target(conn: Conn, owner: str, *, space: str | None = None) -> str:
+    if conn.execute("SELECT to_regclass('auth.users')").fetchone() not in (None, (None,)):
+        conn.execute(
+            "INSERT INTO auth.users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING", (owner,)
+        )
+    submission_id: str | None = None
+    if space is not None:
+        conn.execute(
+            "INSERT INTO public.journal_spaces (id, name) VALUES (%s, 'Synthetic Space') "
+            "ON CONFLICT (id) DO NOTHING",
+            (space,),
+        )
+        submission_id = f"SUB-{_uuid()}"
     row = conn.execute(
-        "INSERT INTO public.targets (owner_id, type, identifier, journal_space_id) "
-        "VALUES (%s, 'paper', %s, %s) RETURNING id::text",
-        (owner, f"synthetic:{_uuid()}", space),
+        "INSERT INTO public.targets (owner_id, type, identifier, journal_space_id, submission_id) "
+        "VALUES (%s, 'paper', %s, %s, %s) RETURNING id::text",
+        (owner, f"synthetic:{_uuid()}", space, submission_id),
     ).fetchone()
     assert row is not None
     return str(row[0])

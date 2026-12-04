@@ -665,6 +665,11 @@ def test_channel_destinations_resolves_at_call_time_without_caching(
     chat_id = "SYNTH-CHAT-99001"
 
     with psycopg.connect(admin_url) as admin:
+        if admin.execute("SELECT to_regclass('auth.users')").fetchone() not in (None, (None,)):
+            admin.execute(
+                "INSERT INTO auth.users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
+                (owner_id,),
+            )
         admin.execute(
             "INSERT INTO public.channel_destinations (id, owner_id, channel, value)"
             " VALUES (%s, %s, 'slack', %s), (%s, %s, 'telegram', %s)",
@@ -678,7 +683,7 @@ def test_channel_destinations_resolves_at_call_time_without_caching(
         admin.execute(
             "INSERT INTO public.targets"
             " (id, owner_id, type, identifier, channel, destination_id, journal_space_id)"
-            " VALUES (%s, %s, 'author', 'orcid:0000-0001-2345-6789', 'slack', %s, NULL),"
+            " VALUES (%s, %s, 'person', 'orcid:0000-0001-2345-6789', 'slack', %s, NULL),"
             "        (%s, %s, 'paper', 'doi:10.5555/none', NULL, NULL, NULL)",
             (target_id, owner_id, dest_slack, empty_target, owner_id),
         )

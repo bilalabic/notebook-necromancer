@@ -34,11 +34,32 @@ def _standins(conn: Conn) -> None:
         "id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL, "
         "type text NOT NULL CHECK (type IN ('paper', 'person', 'institution', 'sub_unit')), "
         "identifier text NOT NULL, ror_id text, subunit_selection jsonb, "
-        "link_frequency text, code_frequency text, journal_space_id uuid, "
+        "link_frequency text NOT NULL DEFAULT 'weekly', "
+        "code_frequency text NOT NULL DEFAULT 'monthly', "
+        "journal_space_id uuid, submission_id text, "
         "active boolean NOT NULL DEFAULT true, UNIQUE (owner_id, type, identifier))"
     )
     # Like web-panel's table: row level security on, no policy for the engine roles.
     conn.execute("ALTER TABLE public.targets ENABLE ROW LEVEL SECURITY")
+
+
+def _ensure_user(conn: Conn, user_id: str) -> None:
+    if conn.execute("SELECT to_regclass('auth.users')").fetchone() not in (None, (None,)):
+        conn.execute(
+            "INSERT INTO auth.users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING", (user_id,)
+        )
+
+
+def _ensure_space(conn: Conn, space_id: str) -> None:
+    if conn.execute("SELECT to_regclass('public.journal_spaces')").fetchone() not in (
+        None,
+        (None,),
+    ):
+        conn.execute(
+            "INSERT INTO public.journal_spaces (id, name) VALUES (%s, 'Synthetic Space') "
+            "ON CONFLICT (id) DO NOTHING",
+            (space_id,),
+        )
 
 
 def _target(
@@ -46,14 +67,20 @@ def _target(
     *,
     space: str | None = None,
     active: bool = True,
-    link: str | None = None,
-    code: str | None = None,
+    link: str = "weekly",
+    code: str = "monthly",
 ) -> str:
+    owner = _uuid()
+    _ensure_user(conn, owner)
+    submission_id: str | None = None
+    if space is not None:
+        _ensure_space(conn, space)
+        submission_id = f"SUB-{_uuid()}"
     row = conn.execute(
-        "INSERT INTO public.targets (owner_id, type, identifier, journal_space_id, active, "
-        "link_frequency, code_frequency) VALUES (%s, 'paper', %s, %s, %s, %s, %s) "
+        "INSERT INTO public.targets (owner_id, type, identifier, journal_space_id, submission_id, "
+        "active, link_frequency, code_frequency) VALUES (%s, 'paper', %s, %s, %s, %s, %s, %s) "
         "RETURNING id::text",
-        (_uuid(), f"synthetic:{_uuid()}", space, active, link, code),
+        (owner, f"synthetic:{_uuid()}", space, submission_id, active, link, code),
     ).fetchone()
     assert row is not None
     return str(row[0])
@@ -150,7 +177,7 @@ def test_the_scheduler_role_reads_targets_through_the_function_only(db_conn: Con
     weekly = _target(db_conn, link="weekly", code="monthly")
     paused = _target(db_conn, active=False)
     awaiting = _target(db_conn)
-    _target(db_conn, space=_uuid())  # a submission target never reaches the schedule
+    submission = _target(db_conn, space=_uuid())  # a submission target never reaches the schedule
     db_conn.execute(
         "INSERT INTO public.target_resolutions (target_id, result, awaiting_approval) "
         "VALUES (%s, 'resolved', true)",
@@ -161,13 +188,17 @@ def test_the_scheduler_role_reads_targets_through_the_function_only(db_conn: Con
     by_id = {row[0]: row[1:] for row in rows}
     assert set(by_id) == {weekly, paused, awaiting}
     assert by_id[weekly] == (True, "weekly", "monthly", False)
-    assert by_id[paused] == (False, None, None, False)
-    assert by_id[awaiting] == (True, None, None, True)
+    assert by_id[paused] == (False, "weekly", "monthly", False)
+    assert by_id[awaiting] == (True, "weekly", "monthly", True)
 
-    # The role cannot read the table: no grant, and with a grant no policy lets a row through.
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        _as_scheduler(db_conn, "SELECT id FROM public.targets")
-    db_conn.rollback()
+    # Direct SELECT as necro_scheduler is scoped by web-panel's RLS to submission targets only;
+    # non-submission targets are never readable directly and must come through catalog_targets().
+    direct_rows = _as_scheduler(db_conn, "SELECT id::text FROM public.targets")
+    assert direct_rows == [(submission,)]
+    assert (
+        _as_scheduler(db_conn, "SELECT id::text FROM public.targets WHERE journal_space_id IS NULL")
+        == []
+    )
 
 
 def test_a_select_grant_without_a_policy_still_shows_no_row_and_the_function_still_works(
@@ -209,6 +240,6 @@ def test_pg_target_catalog_returns_facts_through_the_function(db_conn: Conn) -> 
     facts = catalog.targets()
     assert facts == {
         live: TargetFacts(live, True, "daily", "quarterly", False),
-        awaiting: TargetFacts(awaiting, True, None, None, True),
+        awaiting: TargetFacts(awaiting, True, "weekly", "monthly", True),
     }
     assert facts[awaiting].schedulable is False

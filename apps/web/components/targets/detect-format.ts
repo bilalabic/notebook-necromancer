@@ -5,6 +5,7 @@ import type {
   Frequency,
   TargetType,
 } from "@/lib/types";
+import { classify, orcidChecksumOk } from "@/lib/inputs";
 
 /**
  * Client-side format detection for the add-target form. It looks at the shape of what was typed
@@ -58,46 +59,12 @@ export function isChannel(value: string): value is ChannelType {
 
 /* ------------------------------------------------------------------ identifiers */
 
-const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i;
-const ARXIV =
-  /^(?:arxiv:\s*|https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/)?(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)(?:\.pdf)?$/i;
-const ORCID = /^(?:https?:\/\/orcid\.org\/)?(\d{4}-\d{4}-\d{4}-\d{3}[\dX])$/i;
-const ROR = /^(?:https?:\/\/ror\.org\/)?(0[0-9a-hjkmnp-tv-z]{6}\d{2})$/i;
-const GITHUB_PROFILE = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/?$/;
-
-/** ISO 7064 mod 11-2, the check ORCID applies to the last character of an iD. */
-export function orcidChecksumOk(id: string): boolean {
-  const digits = id.replace(/-/g, "").toUpperCase();
-  if (digits.length !== 16) return false;
-  let total = 0;
-  for (let i = 0; i < 15; i += 1) {
-    const d = Number(digits[i]);
-    if (Number.isNaN(d)) return false;
-    total = (total + d) * 2;
-  }
-  const result = (12 - (total % 11)) % 11;
-  const expected = result === 10 ? "X" : String(result);
-  return digits[15] === expected;
-}
-
-const NOTEBOOK_HOSTS = ["kaggle.com", "www.kaggle.com", "colab.research.google.com"];
-
-function notebookUrl(input: string): string | null {
-  if (!/^https?:\/\//i.test(input)) return null;
-  let url: URL;
-  try {
-    url = new URL(input);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  const host = url.hostname.toLowerCase();
-  const isNotebookFile = url.pathname.toLowerCase().endsWith(".ipynb");
-  if (isNotebookFile || NOTEBOOK_HOSTS.includes(host)) {
-    return `${url.protocol}//${host}${url.pathname}`;
-  }
-  return null;
-}
+/**
+ * The identifier forms, the ORCID check and the notebook links are classified by lib/inputs.ts,
+ * the panel's one classifier. This file maps its answer to the kinds the form shows and adds the
+ * name fallback.
+ */
+export { orcidChecksumOk };
 
 function looksLikeName(input: string): boolean {
   if (input.length < 2 || input.length > 120) return false;
@@ -110,28 +77,21 @@ export function detectFormat(raw: string): DetectedFormat {
   const input = raw.trim();
   if (input === "") return { kind: "unknown", normalized: "" };
 
-  const doi = DOI.exec(input);
-  if (doi) return { kind: "doi", normalized: doi[1] };
-
-  const arxiv = ARXIV.exec(input);
-  if (arxiv) return { kind: "arxiv", normalized: arxiv[1] };
-
-  const orcid = ORCID.exec(input);
-  if (orcid) {
-    const id = orcid[1].toUpperCase();
-    return orcidChecksumOk(id)
-      ? { kind: "orcid", normalized: id }
-      : { kind: "unknown", normalized: input };
+  const classified = classify(input);
+  switch (classified.kind) {
+    case "doi":
+    case "arxiv":
+    case "orcid":
+    case "ror":
+      return { kind: classified.kind, normalized: classified.value };
+    case "github_profile":
+      return { kind: "github_profile", normalized: classified.login };
+    case "notebook":
+      return { kind: "notebook_url", normalized: classified.url };
+    case "invalid":
+      // A well-formed iD with a wrong check character is not a name either.
+      if (classified.reason === "invalid_orcid") return { kind: "unknown", normalized: input };
   }
-
-  const ror = ROR.exec(input);
-  if (ror) return { kind: "ror", normalized: ror[1].toLowerCase() };
-
-  const github = GITHUB_PROFILE.exec(input);
-  if (github) return { kind: "github_profile", normalized: github[1] };
-
-  const notebook = notebookUrl(input);
-  if (notebook) return { kind: "notebook_url", normalized: notebook };
 
   if (looksLikeName(input)) return { kind: "name", normalized: input.replace(/\s+/g, " ") };
   return { kind: "unknown", normalized: input };
@@ -139,8 +99,8 @@ export function detectFormat(raw: string): DetectedFormat {
 
 /** True when the text has the shape of an ORCID iD but its last character does not match. */
 export function orcidTypo(raw: string): boolean {
-  const match = ORCID.exec(raw.trim());
-  return match !== null && !orcidChecksumOk(match[1]);
+  const classified = classify(raw);
+  return classified.kind === "invalid" && classified.reason === "invalid_orcid";
 }
 
 const KIND_TEXT: Record<DetectedKind, string> = {
