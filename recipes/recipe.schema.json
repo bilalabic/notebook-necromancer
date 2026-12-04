@@ -53,7 +53,7 @@
       "minimum": 0
     },
     "status": {
-      "description": "candidate: verified at least once; proposed: promoted by the engine, waits under recipes/proposed/ for a human commit; library: committed by a human under recipes/.",
+      "description": "candidate = verified once by the engine, proposed = promoted by the engine and exported for review (recipes/proposed/), library = committed by a human (recipes/).",
       "enum": ["candidate", "proposed", "library"]
     }
   }

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Notebook Necromancer pipeline</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #1e1913;
+      --color-ink: #eee4cf;
+      --color-muted: #b9ac93;
+      --font-serif: 'Iowan Old Style','Palatino Linotype',Georgia,serif;
+      --font-mono: ui-monospace,'Cascadia Mono',Consolas,monospace;
+    }
+    body {
+      font-family: var(--font-serif);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.8rem; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 600; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 1200px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Process, Notebook Necromancer</p>
+    <h1>Notebook Necromancer pipeline</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1200 760" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pipeline-title pipeline-desc">
+        <title id="pipeline-title">Notebook Necromancer pipeline</title>
+        <desc id="pipeline-desc">Six stages in order, resolver, link-pulse, code-pulse, repair-loop, verifier and reports, inside the scheduler-events queue, with necromancer-mcp feeding the first two.</desc>
+        <defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#b9ac93"/></marker><marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#86cdb4"/></marker></defs>
+        <rect width="100%" height="100%" fill="#1e1913"/>
+<rect x="40" y="168" width="1120" height="552" rx="8" fill="#eee4cf" fill-opacity="0.02" stroke="#4a4033" stroke-width="1.2"/>
+<text x="1144" y="204" fill="#eee4cf" font-size="22" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" text-anchor="end">scheduler-events</text>
+<text x="1144" y="230" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif" text-anchor="end">queue, schedules and run state</text>
+<path d="M232 128 L232 248" fill="none" stroke="#b9ac93" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M600 128 L600 248" fill="none" stroke="#b9ac93" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M392 308 L438 308" fill="none" stroke="#b9ac93" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M760 308 L806 308" fill="none" stroke="#b9ac93" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M968 368 L968 400 Q968 408 960 408 L240 408 Q232 408 232 416 L232 446" fill="none" stroke="#b9ac93" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M392 508 L438 508" fill="none" stroke="#86cdb4" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+<path d="M760 508 L806 508" fill="none" stroke="#b9ac93" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M232 568V608" stroke="#85775f" stroke-width="1.2" stroke-dasharray="5,4"/>
+<path d="M600 568V608" stroke="#85775f" stroke-width="1.2" stroke-dasharray="5,4"/>
+<rect x="72" y="40" width="600" height="88" rx="6" fill="#1e1913"/>
+<rect x="72" y="40" width="600" height="88" rx="6" fill="#28211a" stroke="#85775f" stroke-width="1.2"/>
+<text x="88" y="76" fill="#eee4cf" font-size="24" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" font-weight="600">necromancer-mcp</text>
+<text x="88" y="102" fill="#b9ac93" font-size="18" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">Wayback, Software Heritage, Zenodo, arXiv, OpenAlex</text>
+<rect x="72" y="248" width="320" height="120" rx="6" fill="#1e1913"/>
+<rect x="72" y="248" width="320" height="120" rx="6" fill="#28211a" stroke="#85775f" stroke-width="1.2"/>
+<text x="88" y="284" fill="#eee4cf" font-size="24" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" font-weight="600">resolver</text>
+<text x="88" y="312" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">finds a paper's code</text>
+<text x="88" y="338" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">and data links</text>
+<rect x="440" y="248" width="320" height="120" rx="6" fill="#1e1913"/>
+<rect x="440" y="248" width="320" height="120" rx="6" fill="#28211a" stroke="#85775f" stroke-width="1.2"/>
+<text x="456" y="284" fill="#eee4cf" font-size="24" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" font-weight="600">link-pulse</text>
+<text x="456" y="312" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">checks every link,</text>
+<text x="456" y="338" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">searches the archives</text>
+<rect x="808" y="248" width="320" height="120" rx="6" fill="#1e1913"/>
+<rect x="808" y="248" width="320" height="120" rx="6" fill="#28211a" stroke="#85775f" stroke-width="1.2"/>
+<text x="824" y="284" fill="#eee4cf" font-size="24" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" font-weight="600">code-pulse</text>
+<text x="824" y="312" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">rebuilds the environment</text>
+<text x="824" y="338" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">re-runs it in a sandbox</text>
+<rect x="72" y="448" width="320" height="120" rx="6" fill="#1e1913"/>
+<rect x="72" y="448" width="320" height="120" rx="6" fill="#28211a" stroke="#86cdb4" stroke-width="2"/>
+<text x="88" y="484" fill="#eee4cf" font-size="24" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" font-weight="600">repair-loop</text>
+<text x="88" y="512" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">fixes the plumbing,</text>
+<text x="88" y="538" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">keeps only tested fixes</text>
+<rect x="440" y="448" width="320" height="120" rx="6" fill="#1e1913"/>
+<rect x="440" y="448" width="320" height="120" rx="6" fill="#28211a" stroke="#85775f" stroke-width="1.2"/>
+<text x="456" y="484" fill="#eee4cf" font-size="24" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" font-weight="600">verifier</text>
+<text x="456" y="512" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">compares numbers</text>
+<text x="456" y="538" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">with the paper's</text>
+<rect x="808" y="448" width="320" height="120" rx="6" fill="#1e1913"/>
+<rect x="808" y="448" width="320" height="120" rx="6" fill="#28211a" stroke="#85775f" stroke-width="1.2"/>
+<text x="824" y="484" fill="#eee4cf" font-size="24" font-family="ui-monospace,'Cascadia Mono',Consolas,monospace" font-weight="600">reports</text>
+<text x="824" y="512" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">report, badge, PDF,</text>
+<text x="824" y="538" fill="#b9ac93" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">notifications</text>
+<rect x="72" y="608" width="320" height="80" rx="6" fill="none" stroke="#85775f" stroke-width="1.2" stroke-dasharray="5,4"/>
+<text x="88" y="640" fill="#eee4cf" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">Every fix runs in the</text>
+<text x="88" y="668" fill="#eee4cf" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">sandbox first.</text>
+<rect x="440" y="608" width="320" height="80" rx="6" fill="none" stroke="#85775f" stroke-width="1.2" stroke-dasharray="5,4"/>
+<text x="456" y="640" fill="#eee4cf" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">Only the verifier reads</text>
+<text x="456" y="668" fill="#eee4cf" font-size="20" font-family="'Iowan Old Style','Palatino Linotype',Georgia,serif">the claims table.</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
