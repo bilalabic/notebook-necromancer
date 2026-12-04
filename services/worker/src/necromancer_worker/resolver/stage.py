@@ -176,7 +176,9 @@ def make_stage_functions(
                 reason_code=ResolutionResult.RESOLVED.value,
                 details={"paper_id": str(paper_id)},
             )
-        outcome = resolve_paper(PaperInput(doi=identity.doi, arxiv_id=identity.arxiv_id), deps)
+        outcome = resolve_paper(
+            PaperInput(doi=identity.doi, arxiv_id=identity.arxiv_id), deps, paper_id=paper_id
+        )
         return _paper_result(outcome)
 
     def run_resolve_target(ctx: StageContext) -> StageResult:

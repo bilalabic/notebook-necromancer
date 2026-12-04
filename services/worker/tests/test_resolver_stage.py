@@ -27,6 +27,7 @@ from necromancer_worker.resolver.fakes import (
     InMemoryTargetReader,
     not_configured_sources,
 )
+from necromancer_worker.resolver.models import PaperIdentity, PaperRecord
 from necromancer_worker.resolver.sources import (
     OpenAlexWork,
     RorOrganization,
@@ -160,6 +161,49 @@ def test_resolving_refreshes_existing_paper_and_resume_keeps_counts() -> None:
     again = stages.run_resolving(ctx)
     assert again.outcome == "done"
     assert _counts(store) == before
+
+
+def test_resolving_queued_paper_updates_in_place_on_concept_doi_mismatch() -> None:
+    """Covers resolver R3.3, R3.5: run_resolving updates queued paper_id without duplicates."""
+    version_doi = "10.5281/zenodo.9000002"
+    concept_doi = "10.5281/zenodo.9000001"
+    work = OpenAlexWork(
+        doi=concept_doi,
+        arxiv_id=None,
+        openalex_id="https://openalex.org/W9001",
+        title="Synthetic Versioned Paper",
+        publication_date=None,
+        publication_date_precision=None,
+        is_journal_date=False,
+        authorships=(),
+    )
+    stages, store, _ = _setup(openalex=FakeOpenAlex(works={version_doi: work}))
+    queued_id = store.upsert_paper(
+        PaperRecord(
+            identity=PaperIdentity(
+                doi=version_doi,
+                arxiv_id=None,
+                openalex_id=None,
+                notebook_url=None,
+                submission_id=None,
+            ),
+            title="",
+            publication_date=None,
+            publication_date_precision=None,
+            publication_date_source=None,
+            first_arxiv_version_date=None,
+            confidential=False,
+        )
+    )
+    result = stages.run_resolving(_ctx(paper_id=str(queued_id)))
+    assert result.outcome == "done"
+    assert result.reason_code == "resolved"
+    assert result.details["paper_id"] == str(queued_id)
+    assert list(store.papers) == [queued_id]
+    stored = store.papers[queued_id]
+    assert stored.identity.doi == version_doi
+    assert stored.identity.openalex_id == "https://openalex.org/W9001"
+    assert stored.title == "Synthetic Versioned Paper"
 
 
 def test_resolving_bad_or_unknown_paper_id_is_invalid_job_input() -> None:

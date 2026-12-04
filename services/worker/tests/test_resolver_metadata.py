@@ -104,6 +104,17 @@ def test_field_mapping() -> None:
     assert record.confidential is False
 
 
+def test_preserves_requested_doi_when_openalex_returns_concept_doi() -> None:
+    """Covers resolver R2.1, R3.3: a requested version DOI is not replaced by a concept DOI."""
+    version_doi = "10.5281/zenodo.9000002"
+    concept_doi = "10.5281/zenodo.9000001"
+    work = oa_work(doi=concept_doi, openalex_id="https://openalex.org/W9001")
+    s = make_sources(openalex={version_doi: work})
+    meta = resolved(resolve_paper_metadata(PaperInput(doi=version_doi, arxiv_id=None), s))
+    assert meta.identity.doi == version_doi
+    assert meta.identity.openalex_id == "https://openalex.org/W9001"
+
+
 def test_crossref_fills_missing_title_and_date() -> None:
     """Covers resolver R2.2."""
     work = oa_work(title="", publication_date=None, publication_date_precision=None)
