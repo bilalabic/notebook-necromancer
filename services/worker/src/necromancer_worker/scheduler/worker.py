@@ -56,6 +56,7 @@ from necromancer_worker.scheduler.retry import Exhausted, RetryBudget, after_fai
 from necromancer_worker.scheduler.router import (
     CellsProbe,
     CodeRunSource,
+    ModelCostSource,
     ScheduleSink,
     begin_stage,
     route,
@@ -151,6 +152,7 @@ class WorkerDeps:
     code_run_facts: CodeRunSource | None = None
     cells_probe: CellsProbe | None = None
     schedules: ScheduleSink | None = None
+    model_costs: ModelCostSource | None = None
     poll_s: float = 2.0
     wait: Waiter = _real_wait
     install_signals: bool = True
@@ -267,6 +269,7 @@ class Worker:
             code_run_facts=d.code_run_facts,
             cells_probe=d.cells_probe,
             schedules=d.schedules,
+            model_costs=d.model_costs,
         )
 
     def _process(self, job: Job) -> None:

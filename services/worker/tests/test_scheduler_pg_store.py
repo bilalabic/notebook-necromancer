@@ -22,7 +22,7 @@ from test_scheduler_store import (
 
 from necromancer_worker.core.clock import FakeClock
 from necromancer_worker.core.migrate import as_role
-from necromancer_worker.core.stage import JsonValue, StageName
+from necromancer_worker.core.stage import ErrorClass, JsonValue, StageName
 from necromancer_worker.scheduler.cleanup import ALERT_KIND
 from necromancer_worker.scheduler.config import ClaimConfig, SchedulerSettings
 from necromancer_worker.scheduler.pg_store import PgSchedulerStore
@@ -637,3 +637,293 @@ def test_sync_config_rewrites_the_one_row_through_the_definer_function(
     ):
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             store.sync_config(bad)
+
+
+def test_recipe_learning_routes_from_job_result_on_check_failed_and_reported_runs(
+    rig: Rig, db_conn: Conn
+) -> None:
+    """Covers scheduler-events R8.6, R20.1, R20.5: derived routing reads public.jobs.result.
+
+    On a ``check_failed`` run Postgres has no ``reported`` row in ``public.run_stages``;
+    ``complete_phase`` writes the ``recipe_learning`` outcome onto ``public.jobs.result``, and
+    routing must finish the job ``done`` without raising ``RouterError``. On a ``reported`` run
+    a failing ``recipe_learning`` job must retry instead of reading the run's ``reported`` row.
+    """
+    store = _store(rig)
+    repairer = _queue(db_conn, "necro_repairer")
+
+    # 1. check_failed run with no `reported` stage row; recipe_learning returns outcome="done".
+    store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.CODE_PULSE,
+            source=RequestSource.PANEL,
+            requested_level=1,
+            target_id=P_TARGET,
+            paper_id=P_PAPER,
+            account_id=P_ACCOUNT,
+        ),
+        rig.now,
+    )
+    run_job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert run_job is not None
+    run = store.open_run(run_job, rig.now)
+    store.move_run(run.id, "resolving")
+    store.close_run(run.id, ClosedReason.CHECK_FAILED, None, RunTotals())
+    store.finish(run_job.id, JobStatus.CHECK_FAILED, {"run_id": run.id})
+
+    recipe_id = store.enqueue_follow_up(
+        JobKind.RECIPE_LEARNING,
+        run.id,
+        {"final_attempt": True, "reached_verifying": False, "confidential": False},
+    )
+    assert recipe_id is not None
+    claimed = repairer.claim("r1", rig.now)
+    assert claimed is not None and claimed.id == recipe_id
+    repairer.complete_phase(
+        claimed.id,
+        "r1",
+        StageRow(
+            run_id=run.id,
+            stage="reported",
+            outcome="done",
+            started_at=rig.now,
+            ended_at=rig.now + timedelta(seconds=1),
+            details={"skipped": True},
+        ),
+    )
+    routed = store.claim("w1", Pool.GENERAL, rig.now + timedelta(seconds=2))
+    assert routed is not None and routed.id == recipe_id and routed.phase == "route"
+    route(routed, store, Registry(), SchedulerSettings(), rig.now + timedelta(seconds=2))
+
+    finished = store.job(recipe_id)
+    assert finished.status is JobStatus.DONE
+    assert store.result(recipe_id) == {"run_id": run.id, "outcome": "done"}
+    assert not any(r.stage == "reported" for r in store.stage_rows(run.id))
+
+    # 2. reported run with a completed `reported` stage row while recipe_learning fails.
+    other_paper = str(uuid.uuid4())
+    store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.CODE_PULSE,
+            source=RequestSource.PANEL,
+            requested_level=1,
+            target_id=P_TARGET,
+            paper_id=other_paper,
+            account_id=P_ACCOUNT,
+        ),
+        rig.now,
+    )
+    run_job2 = store.claim("w1", Pool.GENERAL, rig.now)
+    assert run_job2 is not None
+    run2 = store.open_run(run_job2, rig.now)
+    for stage in ("resolving", "link_check", "verifying", "reported"):
+        store.move_run(run2.id, stage)
+    store.end_stage(
+        StageRow(
+            run_id=run2.id,
+            stage="reported",
+            outcome="completed",
+            started_at=rig.now,
+            ended_at=rig.now + timedelta(seconds=1),
+        )
+    )
+    store.set_outcome(run2.id, Outcome.WORKING, None)
+    store.close_run(run2.id, ClosedReason.REPORTED, None, RunTotals())
+    store.finish(run_job2.id, JobStatus.DONE, {"run_id": run2.id})
+
+    recipe2_id = store.enqueue_follow_up(
+        JobKind.RECIPE_LEARNING,
+        run2.id,
+        {"final_attempt": False, "reached_verifying": True, "confidential": False},
+    )
+    assert recipe2_id is not None
+    claimed2 = repairer.claim("r1", rig.now)
+    assert claimed2 is not None and claimed2.id == recipe2_id
+    repairer.complete_phase(
+        claimed2.id,
+        "r1",
+        StageRow(
+            run_id=run2.id,
+            stage="reported",
+            outcome="failed",
+            started_at=rig.now,
+            ended_at=rig.now + timedelta(seconds=1),
+            error_class=ErrorClass.INFRASTRUCTURE,
+        ),
+    )
+    routed2 = store.claim("w1", Pool.GENERAL, rig.now + timedelta(seconds=2))
+    assert routed2 is not None and routed2.id == recipe2_id
+    route(routed2, store, Registry(), SchedulerSettings(), rig.now + timedelta(seconds=2))
+
+    retried = store.job(recipe2_id)
+    assert retried.status is JobStatus.QUEUED
+    assert retried.phase == "repairer"
+    assert retried.attempt_count == 1
+
+
+def test_claim_mapping_routes_from_job_result_and_updates_building_row_in_place(
+    rig: Rig, db_conn: Conn
+) -> None:
+    """Covers scheduler-events R19.3: claim_mapping reads jobs.result and merges in place."""
+    store = _store(rig)
+    verifier = _queue(db_conn, "necro_verifier")
+    store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.CODE_PULSE,
+            source=RequestSource.PANEL,
+            requested_level=2,
+            target_id=P_TARGET,
+            paper_id=P_PAPER,
+            account_id=P_ACCOUNT,
+        ),
+        rig.now,
+    )
+    run_job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert run_job is not None
+    run = store.open_run(run_job, rig.now)
+    for stage in ("resolving", "link_check", "building_environment"):
+        store.move_run(run.id, stage)
+    store.end_stage(
+        StageRow(
+            run_id=run.id,
+            stage="building_environment",
+            outcome="completed",
+            started_at=rig.now,
+            ended_at=rig.now + timedelta(seconds=5),
+            details={"notebooks": ["a.ipynb"]},
+        )
+    )
+    store.move_run(run.id, "running")
+    store.end_stage(
+        StageRow(
+            run_id=run.id,
+            stage="running",
+            outcome="deferred",
+            started_at=rig.now + timedelta(seconds=6),
+            ended_at=rig.now + timedelta(seconds=7),
+            reason_code="critical_cells_pending",
+        )
+    )
+
+    mapping_id = store.enqueue_follow_up(JobKind.CLAIM_MAPPING, run.id, {})
+    assert mapping_id is not None
+    claimed = verifier.claim("v1", rig.now)
+    assert claimed is not None and claimed.id == mapping_id
+    verifier.complete_phase(
+        claimed.id,
+        "v1",
+        StageRow(
+            run_id=run.id,
+            stage="building_environment",
+            outcome="completed",
+            started_at=rig.now + timedelta(seconds=10),
+            ended_at=rig.now + timedelta(seconds=12),
+            reason_code="critical_cells",
+        ),
+    )
+    routed = store.claim("w1", Pool.GENERAL, rig.now + timedelta(seconds=12))
+    assert routed is not None and routed.id == mapping_id
+    route(routed, store, Registry(), SchedulerSettings(), rig.now + timedelta(seconds=12))
+
+    assert store.job(mapping_id).status is JobStatus.DONE
+    assert store.result(mapping_id) == {"run_id": run.id, "mapping_available": True}
+    rows = store.stage_rows(run.id)
+    assert [row.stage for row in rows] == ["building_environment", "running"]
+    assert rows[0].details == {"notebooks": ["a.ipynb"], "mapping_available": True}
+
+
+def test_model_costs_rolls_up_engine_model_calls_into_runs_on_close(
+    rig: Rig, db_conn: Conn
+) -> None:
+    """Covers scheduler-events R15.2: closing a run aggregates engine.model_calls into runs."""
+    store = _store(rig)
+    job, run_id = _code_job_at_reported(rig)
+    # Add overlapping stage-row tokens to verify no double-counting against engine.model_calls.
+    store.end_stage(
+        StageRow(
+            run_id=run_id,
+            stage="verifying",
+            outcome="completed",
+            started_at=rig.now + timedelta(seconds=2),
+            ended_at=rig.now + timedelta(seconds=3),
+            details={"fix_rejected": False},
+            cost={"tokens": {"model-a": 120}},
+        )
+    )
+    other_run_id = str(uuid.uuid4())
+    db_conn.execute(
+        "INSERT INTO engine.model_calls "
+        "(run_id, job_id, purpose, tier, model_id, key_project, input_tokens, output_tokens, cost) "
+        "VALUES "
+        "(%s::uuid, %s, 'qualitative_assessment', 'small', 'model-a', 'public', 80, 40, 0.001200), "
+        "(%s::uuid, %s, 'report_text', 'small', 'model-a', 'public', 300, 100, 0.004000), "
+        "(%s::uuid, %s, 'claim_mapping', 'large', 'model-b', 'public', 200, 50, NULL), "
+        "(%s::uuid, 'other-job', 'repair', 'large', 'model-z', 'public', 9000, 999, 9.990000)",
+        (run_id, job.id, run_id, job.id, run_id, job.id, other_run_id),
+    )
+
+    route(job, store, Registry(), SchedulerSettings(), rig.now + timedelta(seconds=10))
+
+    closed = db_conn.execute(
+        "SELECT tokens, cost_usd FROM public.runs WHERE id = %s::uuid",
+        (run_id,),
+    ).fetchone()
+    assert closed is not None
+    assert closed[0] == {"model-a": 520, "model-b": 250}
+    assert float(closed[1]) == pytest.approx(0.0052)
+
+    # Confirm necro_scheduler still cannot read prompt/response text columns.
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store._conn.execute("SELECT prompt_text FROM engine.model_calls")
+
+    # Also verify a check_failed close with unpriced model_calls persists tokens and 0.0 cost_usd.
+    fail_paper = str(uuid.uuid4())
+    store.enqueue(
+        EnqueueRequest(
+            kind=JobKind.CODE_PULSE,
+            source=RequestSource.PANEL,
+            requested_level=1,
+            target_id=P_TARGET,
+            paper_id=fail_paper,
+            account_id=P_ACCOUNT,
+        ),
+        rig.now,
+    )
+    fail_job = store.claim("w1", Pool.GENERAL, rig.now)
+    assert fail_job is not None
+    fail_run = store.open_run(fail_job, rig.now)
+    store.move_run(fail_run.id, "resolving")
+    store.end_stage(
+        StageRow(
+            run_id=fail_run.id,
+            stage="resolving",
+            outcome="failed",
+            started_at=rig.now,
+            ended_at=rig.now + timedelta(seconds=1),
+            error_class=ErrorClass.INFRASTRUCTURE,
+        )
+    )
+    db_conn.execute(
+        "INSERT INTO engine.model_calls "
+        "(run_id, job_id, purpose, tier, model_id, key_project, input_tokens, output_tokens, cost) "
+        "VALUES (%s::uuid, %s, 'repair', 'large', 'model-c', 'public', 600, 150, NULL)",
+        (fail_run.id, fail_job.id),
+    )
+    store.requeue(fail_job.id, phase="route", available_at=rig.now, reason=None, count_retry=False)
+    routed_fail = store.claim("w1", Pool.GENERAL, rig.now)
+    assert routed_fail is not None and routed_fail.id == fail_job.id
+    route(
+        routed_fail,
+        store,
+        Registry(),
+        replace(SchedulerSettings(), check_retry_limit=0),
+        rig.now + timedelta(seconds=5),
+    )
+    failed_row = db_conn.execute(
+        "SELECT closed_reason, tokens, cost_usd FROM public.runs WHERE id = %s::uuid",
+        (fail_run.id,),
+    ).fetchone()
+    assert failed_row is not None
+    assert failed_row[0] == "check_failed"
+    assert failed_row[1] == {"model-c": 750}
+    assert float(failed_row[2]) == 0.0

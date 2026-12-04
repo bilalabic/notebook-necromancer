@@ -28,7 +28,7 @@ from psycopg.types.json import Jsonb
 
 from necromancer_worker.core.clock import ensure_aware
 from necromancer_worker.core.stage import JsonValue
-from necromancer_worker.scheduler.costs import normalize_cost
+from necromancer_worker.scheduler.costs import stage_result_payload
 from necromancer_worker.scheduler.store import Heartbeat, LeaseError, StoreError
 from necromancer_worker.scheduler.types import (
     EnqueueRequest,
@@ -111,27 +111,7 @@ def job_from_row(row: Sequence[Any]) -> Job:
 
 def stage_result(row: StageRow) -> dict[str, JsonValue]:
     """Return the ``p_result`` object of ``engine.complete_phase`` for a stage row."""
-    cost = normalize_cost(row.cost)
-    duration = (
-        max(0.0, (row.ended_at - row.started_at).total_seconds())
-        if row.ended_at is not None
-        else None
-    )
-    return {
-        "stage": row.stage,
-        "started_at": ensure_aware(row.started_at).isoformat(),
-        "ended_at": ensure_aware(row.ended_at).isoformat() if row.ended_at is not None else None,
-        "duration_s": duration,
-        "outcome": row.outcome,
-        "error_class": row.error_class.value if row.error_class is not None else None,
-        "reason_code": row.reason_code,
-        "details": dict(row.details),
-        "log_store": row.log_store,
-        "log_key": row.log_key,
-        "tokens": cost.get("tokens"),
-        "cost_usd": cost.get("usd"),
-        "cpu_s": cost.get("cpu_s"),
-    }
+    return stage_result_payload(row)
 
 
 def _enqueue_result(answer: Mapping[str, Any]) -> EnqueueResult:

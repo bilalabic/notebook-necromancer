@@ -8,7 +8,13 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from necromancer_worker.core.stage import JsonValue, StageResult
-from necromancer_worker.scheduler.costs import normalize_cost, run_totals, stage_cost
+from necromancer_worker.scheduler.costs import (
+    ModelRunCost,
+    merge_model_costs,
+    normalize_cost,
+    run_totals,
+    stage_cost,
+)
 from necromancer_worker.scheduler.types import StageRow
 
 T0 = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
@@ -126,3 +132,51 @@ def test_token_totals_equal_the_sum_of_rows(spec: list[tuple[int, int, int]]) ->
     totals = run_totals(rows)
     assert totals.tokens.get("m", 0) == sum(tokens for _, _, tokens in spec)
     assert totals.active_s <= totals.elapsed_s
+
+
+def test_merge_model_costs_combines_without_double_counting() -> None:
+    """Covers scheduler-events R15.2: model_calls fills missing tokens/usd without doubling."""
+    stage = run_totals([_row(0, 10, cost={"tokens": {"model-a": 150}, "usd": 0.01, "cpu_s": 2.0})])
+    model = ModelRunCost(tokens={"model-a": 550, "model-b": 90}, cost_usd=0.045)
+    merged = merge_model_costs(stage, model)
+    assert merged.tokens == {"model-a": 550, "model-b": 90}
+    assert merged.cost_usd == 0.045
+    assert merged.elapsed_s == stage.elapsed_s
+    assert merged.active_s == stage.active_s
+    assert merged.cpu_s == stage.cpu_s
+
+    unpriced = merge_model_costs(stage, ModelRunCost(tokens={"model-b": 20}, cost_usd=None))
+    assert unpriced.tokens == {"model-a": 150, "model-b": 20}
+    assert unpriced.cost_usd == 0.01
+    assert merge_model_costs(stage, None) == stage
+
+
+@given(
+    stage_tokens=st.dictionaries(
+        st.sampled_from(["model-a", "model-b"]), st.integers(min_value=0, max_value=10_000)
+    ),
+    model_tokens=st.dictionaries(
+        st.sampled_from(["model-a", "model-b", "model-c"]),
+        st.integers(min_value=0, max_value=10_000),
+    ),
+    stage_usd=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
+    model_usd=st.one_of(
+        st.none(),
+        st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
+    ),
+)
+def test_merge_model_costs_uses_per_model_maximum(
+    stage_tokens: dict[str, int],
+    model_tokens: dict[str, int],
+    stage_usd: float,
+    model_usd: float | None,
+) -> None:
+    """Covers scheduler-events R15.2: merged totals never double-count or lose model costs."""
+    base = run_totals([_row(0, 5, cost={"tokens": dict(stage_tokens), "usd": stage_usd})])
+    merged = merge_model_costs(base, ModelRunCost(tokens=model_tokens, cost_usd=model_usd))
+    for name in set(stage_tokens) | set(model_tokens):
+        expected = max(stage_tokens.get(name, 0), model_tokens.get(name, 0))
+        if expected > 0:
+            assert merged.tokens[name] == expected
+    expected_usd = stage_usd if model_usd is None else max(stage_usd, model_usd)
+    assert merged.cost_usd == expected_usd
